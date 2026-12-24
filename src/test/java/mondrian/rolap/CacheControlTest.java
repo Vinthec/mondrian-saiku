@@ -1455,6 +1455,77 @@ public class CacheControlTest extends FoodMartTestCase {
     }
 
     /**
+     * Tests that a flush also reaches the lists of members and tuples that
+     * were computed from the fact table: they are computed again afterwards.
+     */
+    public void testFlushForgetsListsComputedFromFacts() {
+        checkListsAfterFlush(false);
+    }
+
+    /**
+     * Tests that a list is not kept if the flush happens while its SQL is
+     * running.
+     */
+    public void testFlushWhileComputingListsFromFacts() {
+        checkListsAfterFlush(true);
+    }
+
+    private void checkListsAfterFlush(boolean whileRunning) {
+        if (propSaver.props.DisableCaching.get()) {
+            return;
+        }
+        final String states = "[Store].[Stores].[Store State].Members";
+        final String[] sets = {
+            "TopCount(" + states + ", 2, [Measures].[Unit Sales])",
+            "Filter(" + states + ", [Measures].[Unit Sales] > 100)",
+            "NON EMPTY " + states,
+            "NON EMPTY [Store].[Stores].[USA].Children",
+            "NON EMPTY Crossjoin(" + states + ", [Gender].[Gender].Members)"
+        };
+        final TestContext testContext = getTestContext();
+        final CacheControl cacheControl =
+            testContext.getConnection().getCacheControl(null);
+        final CellRegion region =
+            cacheControl.createMeasuresRegion(salesCube(testContext));
+        for (String set : sets) {
+            // The slicer differs, so that neither case finds lists of the
+            // other.
+            final String query =
+                "select {[Measures].[Unit Sales]} on columns, " + set
+                + " on rows from [Sales] where [Time].[1997].["
+                + (whileRunning ? "Q3" : "Q2") + "]";
+            cacheControl.flush(region);
+            final List<String> sqls = new ArrayList<String>();
+            RolapUtil.setHook(
+                new RolapUtil.ExecuteQueryHook() {
+                    public void onExecuteQuery(String sql) {
+                        if (sql.contains("sales_fact_1997")) {
+                            sqls.add(sql);
+                            if (whileRunning && sqls.size() == 1) {
+                                cacheControl.flush(region);
+                            }
+                        }
+                    }
+                });
+            try {
+                testContext.executeQuery(query);
+                // The first statement computes the list, the others cells.
+                assertTrue(set + ": " + sqls, sqls.size() > 1);
+                if (!whileRunning) {
+                    cacheControl.flush(region);
+                }
+                testContext.executeQuery(query);
+                // The first query may itself compute the list again.
+                assertTrue(
+                    set + ": old list was used",
+                    Collections.frequency(sqls, sqls.get(0)) > 1);
+            } finally {
+                RolapUtil.setHook(null);
+            }
+        }
+    }
+
+    /**
      * Tests that a segment rolled up from segments that are flushed in the
      * meantime is not kept.
      *

@@ -980,7 +980,7 @@ public abstract class BatchTestCase extends FoodMartTestCase {
             // run once more to make sure that the result comes from cache
             // now
             listener.setExecuteSql(false);
-            c.run();
+            c.runWithoutFlush();
             if (listener.isExecuteSql()) {
                 fail("expected result from cache when query runs twice");
             }
@@ -1134,6 +1134,14 @@ public abstract class BatchTestCase extends FoodMartTestCase {
 
         protected Result run() {
             con.getCacheControl(null).flushSchemaCache();
+            return runWithoutFlush();
+        }
+
+        /**
+         * Runs the query and keeps what earlier runs left in the cache. A
+         * flush also reaches the lists computed from fact tables.
+         */
+        protected Result runWithoutFlush() {
             IntegerProperty monLimit =
                 MondrianProperties.instance().ResultLimit;
             int oldLimit = monLimit.get();
