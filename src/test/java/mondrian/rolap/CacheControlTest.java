@@ -18,6 +18,14 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Unit-test for cache-flushing functionality.
@@ -1278,6 +1286,79 @@ public class CacheControlTest extends FoodMartTestCase {
         CellRegion flushRegion =
             cacheControl.createCrossjoinRegion(measuresRegion, hierRegion);
         cacheControl.flush(flushRegion);
+    }
+
+    /**
+     * Tests that a partial flush that arrives while a segment is being loaded
+     * does not leave later queries waiting forever for that segment.
+     *
+     * <p>The flush is issued from the SQL hook, that is, after the load has
+     * been registered in the segment index and before its statement runs. The
+     * order of events is therefore fixed; the timeout only bounds the time
+     * taken to report a failure.</p>
+     */
+    public void testPartialFlushWhileSegmentIsLoading() throws Exception {
+        if (propSaver.props.DisableCaching.get()) {
+            return;
+        }
+        final TestContext testContext = getTestContext();
+        flushCache(testContext);
+        final CacheControl cacheControl =
+            testContext.getConnection().getCacheControl(null);
+        final CellRegion regionF =
+            createCellRegionFemale(testContext, cacheControl);
+
+        final AtomicInteger flushCount = new AtomicInteger();
+        RolapUtil.setHook(
+            new RolapUtil.ExecuteQueryHook() {
+                public void onExecuteQuery(String sql) {
+                    if (sql.toLowerCase().contains("sum(")
+                        && flushCount.compareAndSet(0, 1))
+                    {
+                        cacheControl.flush(regionF);
+                    }
+                }
+            });
+        final ExecutorService executor =
+            Executors.newSingleThreadExecutor(
+                new ThreadFactory() {
+                    public Thread newThread(Runnable r) {
+                        final Thread thread = new Thread(r);
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                });
+        try {
+            for (int i = 0; i < 2; i++) {
+                final Future<Result> future =
+                    executor.submit(
+                        new Callable<Result>() {
+                            public Result call() {
+                                return testContext.executeQuery(
+                                    "select {[Measures].[Unit Sales]} on columns,\n"
+                                    + " {[Gender].[F], [Gender].[M]} on rows\n"
+                                    + "from [Sales]");
+                            }
+                        });
+                final Result result;
+                try {
+                    result = future.get(30, TimeUnit.SECONDS);
+                } catch (TimeoutException e) {
+                    fail("query #" + (i + 1) + " is stuck on the segment");
+                    return;
+                }
+                assertEquals(
+                    "131,558",
+                    result.getCell(new int[] {0, 0}).getFormattedValue());
+                assertEquals(
+                    "135,215",
+                    result.getCell(new int[] {0, 1}).getFormattedValue());
+            }
+        } finally {
+            RolapUtil.setHook(null);
+            executor.shutdownNow();
+        }
+        assertEquals("flush did not run", 1, flushCount.get());
     }
 
     public void testMondrian1094() throws Exception {
