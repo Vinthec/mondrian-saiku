@@ -370,6 +370,14 @@ public class FastBatchingCellReader implements CellReader {
                                 SegmentCacheIndex index =
                                     cacheMgr.getIndexRegistry()
                                         .getIndex(segmentWithData.getStar());
+                                if (index.getRevision()
+                                    != rollup.indexRevision)
+                                {
+                                    // There may have been a flush since the
+                                    // source segments were chosen. This query
+                                    // can use the rollup, later ones cannot.
+                                    return null;
+                                }
                                 index.add(
                                     segmentWithData.getHeader(),
                                     response.converterMap.get(
@@ -774,7 +782,8 @@ class BatchLoader {
                 rollups.add(
                     new RollupInfo(
                         request,
-                        safeRollup));
+                        safeRollup,
+                        index.getRevision()));
                 rollupBitmaps.add(request.getConstrainedColumnsBitKey());
                 converterMap.put(
                     SegmentCacheIndexImpl.makeConverterKey(request, key),
@@ -1215,12 +1224,16 @@ class BatchLoader {
         final BitKey constrainedColumnsBitKey;
         final RolapStar.Measure measure;
         final List<List<SegmentHeader>> candidateLists;
+        /** Revision of the segment index when the candidates were chosen. */
+        final int indexRevision;
 
         RollupInfo(
             CellRequest request,
-            List<List<SegmentHeader>> candidateLists)
+            List<List<SegmentHeader>> candidateLists,
+            int indexRevision)
         {
             this.candidateLists = candidateLists;
+            this.indexRevision = indexRevision;
             constrainedColumns = request.getConstrainedColumns();
             constrainedColumnsBitKey = request.getConstrainedColumnsBitKey();
             measure = request.getMeasure();

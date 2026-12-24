@@ -65,6 +65,20 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
     private final Map<SegmentHeader, HeaderInfo> headerMap =
         new HashMap<SegmentHeader, HeaderInfo>();
 
+    /**
+     * Loads that have not reported back yet, by the header <em>instance</em>
+     * they were started with.
+     *
+     * <p>A flush takes a segment that is still loading out of
+     * {@link #headerMap}, so that queries that start afterwards load it again.
+     * There can then be several loads with equal headers in flight, and each
+     * must complete its own future.</p>
+     */
+    private final Map<SegmentHeader, HeaderInfo> loads =
+        new IdentityHashMap<SegmentHeader, HeaderInfo>();
+
+    private int revision;
+
     private final Thread thread;
 
     /**
@@ -199,6 +213,9 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
                     : null);
             headerMap.put(header, headerInfo);
         }
+        if (loading) {
+            loads.put(header, headerInfo);
+        }
 
         indexLists(header, converter);
     }
@@ -288,7 +305,7 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
         }
     }
 
-    public void update(
+    public boolean update(
         SegmentHeader oldHeader,
         SegmentHeader newHeader)
     {
@@ -310,21 +327,13 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
             LOGGER.debug(
                 "SegmentCacheIndexImpl.update: old header is not in the "
                 + "index; nothing to update");
-            return;
+            return false;
         }
-        if (headerInfo.slot != null && !headerInfo.slot.isDone()) {
-            // The segment is still being loaded, and the loader will report
-            // back under the header it was started with. Moving the entry to
-            // the new header now would leave loadSucceeded() and loadFailed()
-            // unable to find it: the future would never be completed, and
-            // every query waiting on it would wait forever. Do what remove()
-            // does: keep the entry where the loader expects it, and drop the
-            // segment, whose content predates the flush, once it has loaded.
-            headerInfo.removeAfterLoad = true;
-            LOGGER.debug(
-                "SegmentCacheIndexImpl.update: segment is still loading; "
-                + "it will be removed after load");
-            return;
+        if (headerInfo.isLoading()) {
+            // There is no body to carve the region out of yet, and what is
+            // being loaded may predate the flush.
+            remove(oldHeader);
+            return false;
         }
         // Un-index the old header under ITS keys and index the new one under
         // ITS OWN. The two headers do not necessarily key alike -- the lookup
@@ -337,37 +346,39 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
         unindexLists(oldHeader);
         headerMap.put(newHeader, headerInfo);
         indexLists(newHeader, null);
+        ++revision;
+        return true;
     }
 
-    public void loadSucceeded(SegmentHeader header, SegmentBody body) {
+    public boolean loadSucceeded(SegmentHeader header, SegmentBody body) {
         checkThread();
 
-        final HeaderInfo headerInfo = headerMap.get(header);
-        assert headerInfo != null
-            : "segment header " + header.getUniqueID() + " is missing";
-        if (!headerInfo.slot.isDone()) {
-            headerInfo.slot.put(body);
+        final HeaderInfo headerInfo = loads.remove(header);
+        if (headerInfo == null) {
+            LOGGER.trace("loadSucceeded: Load was cancelled " + header);
+            return false;
         }
-        if (headerInfo.removeAfterLoad) {
-            remove(header);
+        if (headerInfo.isLoading()) {
+            headerInfo.slot.put(body);
         }
         // Cleanup the HeaderInfo
         headerInfo.stmt = null;
         headerInfo.clients.clear();
+        return headerMap.get(header) == headerInfo;
     }
 
     public void loadFailed(SegmentHeader header, Throwable throwable) {
         checkThread();
 
-        final HeaderInfo headerInfo = headerMap.get(header);
-        if (headerInfo == null) {
-            LOGGER.trace("loadFailed: Missing header " + header);
+        final HeaderInfo headerInfo = loads.remove(header);
+        if (headerInfo == null || !headerInfo.isLoading()) {
+            LOGGER.trace("loadFailed: Not loading " + header);
             return;
         }
-        assert headerInfo.slot != null
-            : "segment header " + header.getUniqueID() + " is not loading";
         headerInfo.slot.fail(throwable);
-        remove(header);
+        if (headerMap.get(header) == headerInfo) {
+            remove(header);
+        }
         // Cleanup the HeaderInfo
         headerInfo.stmt = null;
         headerInfo.clients.clear();
@@ -397,18 +408,30 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
                 + ").remove:UNKNOWN HEADER");
             return;
         }
-        if (headerInfo.slot != null  && !headerInfo.slot.isDone()) {
-            // Cannot remove while load is pending; flag for removal after load
-            headerInfo.removeAfterLoad = true;
-            LOGGER.debug(
-                "SegmentCacheIndexImpl("
-                + System.identityHashCode(this)
-                + ").remove:DEFFERED");
-            return;
-        }
 
+        // If the segment is still loading, the entry stays in loads: whoever
+        // is waiting for it gets the result, but nobody else can find it.
         headerMap.remove(header);
         unindexLists(header);
+        ++revision;
+    }
+
+    public int getRevision() {
+        checkThread();
+        return revision;
+    }
+
+    /**
+     * Returns whether a load of this segment is in flight, including one that
+     * a flush has taken out of the index.
+     */
+    private boolean isLoading(SegmentHeader header) {
+        for (SegmentHeader loading : loads.keySet()) {
+            if (loading.equals(header)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void checkThread() {
@@ -479,11 +502,7 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
             return list;
         }
         for (SegmentHeader header : factInfo.headerList) {
-            // Don't return stale segments.
-            final HeaderInfo headerInfo = headerMap.get(header);
-            if (headerInfo == null || headerInfo.removeAfterLoad) {
-                // Absent, or flagged stale while its load finishes. Either
-                // way it is not a segment to answer from.
+            if (!headerMap.containsKey(header)) {
                 continue;
             }
             if (intersects(header, region)) {
@@ -587,9 +606,9 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
 
     public void linkSqlStatement(SegmentHeader header, Statement stmt) {
         checkThread();
-        final HeaderInfo headerInfo = headerMap.get(header);
+        final HeaderInfo headerInfo = loads.get(header);
         if (headerInfo == null) {
-            // Flushed while the statement was being prepared: nothing to
+            // Cancelled while the statement was being prepared: nothing to
             // link it to.
             return;
         }
@@ -597,25 +616,27 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
     }
 
     public boolean contains(SegmentHeader header) {
-        return headerMap.containsKey(header);
+        return headerMap.containsKey(header) || loads.containsKey(header);
     }
 
     public void cancel(Execution exec) {
         checkThread();
         List<SegmentHeader> toRemove = new ArrayList<SegmentHeader>();
-        for (Entry<SegmentHeader, HeaderInfo> entry : headerMap.entrySet()) {
-            if (entry.getValue().clients.remove(exec)) {
-                if (entry.getValue().slot != null
-                    && !entry.getValue().slot.isDone()
-                    && entry.getValue().clients.isEmpty())
-                {
-                    toRemove.add(entry.getKey());
-                }
+        for (Entry<SegmentHeader, HeaderInfo> entry : loads.entrySet()) {
+            final HeaderInfo headerInfo = entry.getValue();
+            if (headerInfo.clients.remove(exec)
+                && headerInfo.isLoading()
+                && headerInfo.clients.isEmpty())
+            {
+                toRemove.add(entry.getKey());
             }
+        }
+        for (HeaderInfo headerInfo : headerMap.values()) {
+            headerInfo.clients.remove(exec);
         }
         // Make sure to cleanup the orphaned segments.
         for (SegmentHeader header : toRemove) {
-            final HeaderInfo cancelled = headerMap.get(header);
+            final HeaderInfo cancelled = loads.get(header);
             if (cancelled == null) {
                 continue;
             }
@@ -900,6 +921,13 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
                 continue;
             }
 
+            // Skip headers that are being loaded. The body in the cache, if
+            // there is one, is not known to be the right one until the load
+            // has reported back.
+            if (isLoading(header)) {
+                continue;
+            }
+
             List<SegmentColumn> nonWildcards =
                 new ArrayList<SegmentColumn>();
             for (SegmentColumn column : header.getConstrainedColumns()) {
@@ -1148,15 +1176,13 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
          */
         private final List<Execution> clients =
             new CopyOnWriteArrayList<Execution>();
-        /**
-         * Whether this segment is already considered stale and must
-         * be deleted after it is done loading. This can happen
-         * when flushing.
-         */
-        private boolean removeAfterLoad;
 
         HeaderInfo(SlotFuture<SegmentBody> slot) {
             this.slot = slot;
+        }
+
+        boolean isLoading() {
+            return slot != null && !slot.isDone();
         }
     }
 }

@@ -682,7 +682,8 @@ public class SegmentLoader {
 
                 segmentSlotMap.put(segment, segmentWithData);
 
-                final SegmentHeader header = segmentWithData.getHeader();
+                // The index knows the load by this header instance.
+                final SegmentHeader header = segment.getHeader();
                 final SegmentBody body =
                     segmentWithData.getData().createSegmentBody(
                         new AbstractList<

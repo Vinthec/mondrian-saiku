@@ -103,6 +103,10 @@ public interface SegmentCacheIndex {
     /**
      * Adds a header to the index.
      *
+     * <p>If the segment is pending a load, the loader must report back with
+     * this same header instance: see {@link #loadSucceeded} and
+     * {@link #loadFailed}.</p>
+     *
      * @param header Segment header
      * @param loading Whether segment is pending a load from SQL
      * @param converter Segment converter
@@ -114,11 +118,13 @@ public interface SegmentCacheIndex {
 
     /**
      * Updates a header in the index. This is required when some of the
-     * excluded regions have changed.
+     * excluded regions have changed. A segment that is still loading is
+     * removed instead, as by {@link #remove}.
      * @param oldHeader The old header to replace.
      * @param newHeader The new header to use instead.
+     * @return Whether the segment is now in the index under the new header
      */
-    public void update(
+    public boolean update(
         SegmentHeader oldHeader,
         SegmentHeader newHeader);
 
@@ -133,10 +139,14 @@ public interface SegmentCacheIndex {
      * <p>Informs anyone waiting on the future supplied with
      * {@link #add}.</p>
      *
-     * @param header Segment header
+     * @param header Segment header; the instance that was passed to
+     *     {@link #add}
      * @param body Segment body
+     * @return Whether the segment is in the index; false if it was flushed or
+     *     cancelled while it was loading, in which case its body must not stay
+     *     in the cache
      */
-    void loadSucceeded(
+    boolean loadSucceeded(
         SegmentHeader header,
         SegmentBody body);
 
@@ -152,7 +162,7 @@ public interface SegmentCacheIndex {
      * <p>Informs anyone waiting on the future supplied with
      * {@link #add}.</p>
      *
-     * @param header Header
+     * @param header Header; the instance that was passed to {@link #add}
      * @param throwable Error message
      */
     void loadFailed(
@@ -162,9 +172,18 @@ public interface SegmentCacheIndex {
     /**
      * Removes a header from the index.
      *
+     * <p>If the segment is still loading, whoever is waiting for it still gets
+     * the result, but a later request loads the segment again.</p>
+     *
      * @param header Segment header
      */
     void remove(SegmentHeader header);
+
+    /**
+     * Returns a number that changes whenever a segment is removed from this
+     * index or updated.
+     */
+    int getRevision();
 
     /**
      * Prints the state of the cache to the given writer.

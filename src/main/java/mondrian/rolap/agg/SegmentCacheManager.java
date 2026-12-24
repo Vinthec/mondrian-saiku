@@ -503,14 +503,21 @@ public class SegmentCacheManager {
         final SegmentCacheManager.PeekResponse response =
             execute(
                 new PeekCommand(request, Locus.peek()));
-        for (SegmentHeader header : response.headerMap.keySet()) {
-            final SegmentBody body = compositeCache.get(header);
-            if (body != null) {
+        // Prefer a segment that has already loaded. Take the body from its
+        // future, not from the cache: a load that was flushed while in flight
+        // may have just put an older body there.
+        for (Map.Entry<SegmentHeader, Future<SegmentBody>> entry
+            : response.headerMap.entrySet())
+        {
+            if (entry.getValue().isDone()) {
+                final SegmentHeader header = entry.getKey();
                 final SegmentBuilder.SegmentConverter converter =
                     response.converterMap.get(
                         SegmentCacheIndexImpl.makeConverterKey(header));
                 if (converter != null) {
-                    return converter.convert(header, body);
+                    return converter.convert(
+                        header,
+                        Util.safeGet(entry.getValue(), "Segment is loaded"));
                 }
             }
         }
@@ -546,12 +553,39 @@ public class SegmentCacheManager {
         void visit(ExternalSegmentDeletedEvent event);
     }
 
+    /**
+     * Removes the body of a segment from the cache, and waits until it is
+     * gone. A failure is only logged.
+     */
+    private void removeFromCache(final SegmentHeader header) {
+        final Future<?> future = cacheExecutor.submit(
+            new Runnable() {
+                public void run() {
+                    try {
+                        // Note that the SegmentCache API doesn't require us to
+                        // verify that the segment exists (by calling
+                        // "contains") before we call "remove".
+                        compositeCache.remove(header);
+                    } catch (Throwable e) {
+                        LOGGER.warn("remove header failed: " + header, e);
+                    }
+                }
+            });
+        Util.safeGet(future, "SegmentCacheManager.removeFromCache");
+    }
+
     private class Handler implements Visitor {
         public void visit(SegmentLoadSucceededEvent event) {
-            indexRegistry.getIndex(event.star)
-                .loadSucceeded(
-                    event.header,
-                    event.body);
+            final boolean indexed =
+                indexRegistry.getIndex(event.star)
+                    .loadSucceeded(
+                        event.header,
+                        event.body);
+            if (!indexed) {
+                // The segment was flushed while it was loading, and the loader
+                // has just put its body in the cache.
+                removeFromCache(event.header);
+            }
 
             event.monitor.sendEvent(
                 new CellCacheSegmentCreateEvent(
@@ -588,26 +622,7 @@ public class SegmentCacheManager {
                     event.header.getConstrainedColumns().size(),
                     CellCacheEvent.Source.CACHE_CONTROL));
 
-            // Remove the segment from external caches. Use an executor, because
-            // it may take some time. We discard the future, because we don't
-            // care too much if it fails.
-            final Future<?> future = event.cacheMgr.cacheExecutor.submit(
-                new Runnable() {
-                    public void run() {
-                        try {
-                            // Note that the SegmentCache API doesn't require
-                            // us to verify that the segment exists (by calling
-                            // "contains") before we call "remove".
-                            event.cacheMgr.compositeCache.remove(event.header);
-                        } catch (Throwable e) {
-                            LOGGER.warn(
-                                "remove header failed: " + event.header,
-                                e);
-                        }
-                    }
-                }
-            );
-            Util.safeGet(future, "SegmentCacheManager.segmentremoved");
+            event.cacheMgr.removeFromCache(event.header);
         }
 
         public void visit(ExternalSegmentCreatedEvent event) {
@@ -756,26 +771,7 @@ public class SegmentCacheManager {
                     for (RolapStar star : starList) {
                         cacheMgr.indexRegistry.getIndex(star).remove(header);
                     }
-                    // Remove the segment from external caches. Use an
-                    // executor, because it may take some time. We discard
-                    // the future, because we don't care too much if it fails.
-                    final Future<?> task = cacheMgr.cacheExecutor.submit(
-                        new Runnable() {
-                            public void run() {
-                                try {
-                                    // Note that the SegmentCache API doesn't
-                                    // require us to verify that the segment
-                                    // exists (by calling "contains") before we
-                                    // call "remove".
-                                    cacheMgr.compositeCache.remove(header);
-                                } catch (Throwable e) {
-                                    LOGGER.warn(
-                                        "remove header failed: " + header,
-                                        e);
-                                }
-                            }
-                        });
-                    Util.safeGet(task, "SegmentCacheManager.flush");
+                    cacheMgr.removeFromCache(header);
                 }
                 return new FlushResult(
                     Collections.<Callable<Boolean>>emptyList());
@@ -797,6 +793,7 @@ public class SegmentCacheManager {
                     for (RolapStar star : starList) {
                         cacheMgr.indexRegistry.getIndex(star).remove(header);
                     }
+                    cacheMgr.removeFromCache(header);
                     continue;
                 }
 
@@ -805,10 +802,16 @@ public class SegmentCacheManager {
                     header.constrain(flushRegion);
 
                 // Update the segment index.
+                boolean updated = false;
                 for (RolapStar star : starList) {
                     SegmentCacheIndex index =
                         cacheMgr.indexRegistry.getIndex(star);
-                    index.update(header, newHeader);
+                    updated |= index.update(header, newHeader);
+                }
+                if (!updated) {
+                    // Still loading. The body, if it is already in the cache,
+                    // is removed when the load reports back.
+                    continue;
                 }
 
                 // Update all of the cache workers.
