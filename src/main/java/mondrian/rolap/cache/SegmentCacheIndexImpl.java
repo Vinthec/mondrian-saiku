@@ -312,6 +312,20 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
                 + "index; nothing to update");
             return;
         }
+        if (headerInfo.slot != null && !headerInfo.slot.isDone()) {
+            // The segment is still being loaded, and the loader will report
+            // back under the header it was started with. Moving the entry to
+            // the new header now would leave loadSucceeded() and loadFailed()
+            // unable to find it: the future would never be completed, and
+            // every query waiting on it would wait forever. Do what remove()
+            // does: keep the entry where the loader expects it, and drop the
+            // segment, whose content predates the flush, once it has loaded.
+            headerInfo.removeAfterLoad = true;
+            LOGGER.debug(
+                "SegmentCacheIndexImpl.update: segment is still loading; "
+                + "it will be removed after load");
+            return;
+        }
         // Un-index the old header under ITS keys and index the new one under
         // ITS OWN. The two headers do not necessarily key alike -- the lookup
         // keys include the measure and the compound predicates, not just the
