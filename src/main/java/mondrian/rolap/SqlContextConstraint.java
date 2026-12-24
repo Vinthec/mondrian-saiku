@@ -313,6 +313,7 @@ public class SqlContextConstraint
         cacheKey = new ArrayList<Object>();
         cacheKey.add(getClass());
         cacheKey.add(strict);
+        cacheKey.add(evaluator.getCube().getSchema().getFlushCount());
         final List<RolapMember> memberList =
             new ArrayList<RolapMember>(Arrays.asList(evaluator.getMembers()));
         SqlConstraintUtils.removeMultiPositionSlicerMembers(

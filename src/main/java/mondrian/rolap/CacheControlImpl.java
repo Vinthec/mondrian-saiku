@@ -202,6 +202,9 @@ public class CacheControlImpl implements CacheControl {
         }
         final UnionCellRegion union = normalize((CellRegionImpl) region);
         for (CellRegionImpl cellRegion : union.regions) {
+            for (RolapStar star : getStars(cellRegion)) {
+                star.getSchema().cellsFlushed();
+            }
             // Figure out the bits.
             flushNonUnion(cellRegion);
         }

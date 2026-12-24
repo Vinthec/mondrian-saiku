@@ -38,6 +38,7 @@ import java.lang.reflect.*;
 import java.sql.*;
 import java.util.*;
 import java.util.Date;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.sql.DataSource;
 
@@ -831,6 +832,24 @@ public class RolapSchema extends OlapElementBase implements Schema {
 
     RolapNativeRegistry getNativeRegistry() {
         return nativeRegistry;
+    }
+
+    /** See {@link #getFlushCount}. */
+    private final AtomicInteger flushCount = new AtomicInteger();
+
+    /**
+     * Returns the number of times that cells of this schema have been flushed.
+     *
+     * <p>It is part of the cache key of every member and tuple list that was
+     * computed from fact tables, so that a list computed before a flush, or
+     * while it was running, is not used by the queries that follow.</p>
+     */
+    int getFlushCount() {
+        return flushCount.get();
+    }
+
+    void cellsFlushed() {
+        flushCount.incrementAndGet();
     }
 
     /**
