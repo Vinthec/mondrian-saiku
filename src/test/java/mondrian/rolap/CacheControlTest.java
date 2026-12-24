@@ -11,12 +11,20 @@ package mondrian.rolap;
 
 import mondrian.olap.*;
 import mondrian.olap.CacheControl.CellRegion;
+import mondrian.rolap.agg.SegmentCacheWorker;
 import mondrian.spi.Dialect;
+import mondrian.spi.SegmentBody;
+import mondrian.spi.SegmentCache;
+import mondrian.spi.SegmentHeader;
 import mondrian.test.*;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -26,6 +34,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Unit-test for cache-flushing functionality.
@@ -1319,27 +1328,11 @@ public class CacheControlTest extends FoodMartTestCase {
                     }
                 }
             });
-        final ExecutorService executor =
-            Executors.newSingleThreadExecutor(
-                new ThreadFactory() {
-                    public Thread newThread(Runnable r) {
-                        final Thread thread = new Thread(r);
-                        thread.setDaemon(true);
-                        return thread;
-                    }
-                });
+        final ExecutorService executor = newDaemonExecutor();
         try {
             for (int i = 0; i < 2; i++) {
                 final Future<Result> future =
-                    executor.submit(
-                        new Callable<Result>() {
-                            public Result call() {
-                                return testContext.executeQuery(
-                                    "select {[Measures].[Unit Sales]} on columns,\n"
-                                    + " {[Gender].[F], [Gender].[M]} on rows\n"
-                                    + "from [Sales]");
-                            }
-                        });
+                    executor.submit(genderQuery(testContext));
                 final Result result;
                 try {
                     result = future.get(30, TimeUnit.SECONDS);
@@ -1359,6 +1352,223 @@ public class CacheControlTest extends FoodMartTestCase {
             executor.shutdownNow();
         }
         assertEquals("flush did not run", 1, flushCount.get());
+    }
+
+    /**
+     * Tests that a query that starts after a flush does not get the result of
+     * a load that was already running, whether the flush is full or partial.
+     *
+     * <p>The first query is held in the SQL hook, before its statement runs,
+     * until the second one has finished. That is only possible if the second
+     * query runs its own statement.</p>
+     */
+    public void testQueryAfterFlushDoesNotJoinEarlierLoad() throws Exception {
+        checkQueryAfterFlush(false);
+        checkQueryAfterFlush(true);
+    }
+
+    private void checkQueryAfterFlush(boolean partial) throws Exception {
+        if (propSaver.props.DisableCaching.get()) {
+            return;
+        }
+        final TestContext testContext = getTestContext();
+        flushCache(testContext);
+        final CacheControl cacheControl =
+            testContext.getConnection().getCacheControl(null);
+        final CellRegion region =
+            partial
+                ? createCellRegionFemale(testContext, cacheControl)
+                : cacheControl.createMeasuresRegion(salesCube(testContext));
+        final Callable<Result> query = genderQuery(testContext);
+        final ExecutorService executor = newDaemonExecutor();
+        final AtomicInteger loadCount = new AtomicInteger();
+        final AtomicReference<Object> second = new AtomicReference<Object>();
+        RolapUtil.setHook(
+            new RolapUtil.ExecuteQueryHook() {
+                public void onExecuteQuery(String sql) {
+                    if (!sql.toLowerCase().contains("sum(")
+                        || loadCount.incrementAndGet() > 1)
+                    {
+                        return;
+                    }
+                    cacheControl.flush(region);
+                    try {
+                        second.set(
+                            executor.submit(query).get(30, TimeUnit.SECONDS));
+                    } catch (Exception e) {
+                        second.set(e);
+                    }
+                }
+            });
+        try {
+            query.call();
+        } finally {
+            RolapUtil.setHook(null);
+            executor.shutdownNow();
+        }
+        assertTrue(
+            "second query waited for the first: " + second.get(),
+            second.get() instanceof Result);
+        assertEquals(2, loadCount.get());
+    }
+
+    /**
+     * Tests that the body of a segment that is flushed while it is loading
+     * does not stay in the segment cache.
+     */
+    public void testFlushWhileLoadingLeavesNoBodyInCache() throws Exception {
+        if (propSaver.props.DisableCaching.get()) {
+            return;
+        }
+        final TestContext testContext = getTestContext();
+        flushCache(testContext);
+        final CacheControl cacheControl =
+            testContext.getConnection().getCacheControl(
+                new PrintWriter(new StringWriter()));
+        final CellRegion region =
+            cacheControl.createMeasuresRegion(salesCube(testContext));
+        final SegmentCache cache =
+            MondrianServer.forConnection(testContext.getConnection())
+                .getAggregationManager().cacheMgr.compositeCache;
+        for (SegmentHeader header : cache.getSegmentHeaders()) {
+            cache.remove(header);
+        }
+        RolapUtil.setHook(
+            new RolapUtil.ExecuteQueryHook() {
+                public void onExecuteQuery(String sql) {
+                    if (sql.toLowerCase().contains("sum(")) {
+                        cacheControl.flush(region);
+                    }
+                }
+            });
+        try {
+            genderQuery(testContext).call();
+        } finally {
+            RolapUtil.setHook(null);
+        }
+        // Goes through the cache manager's queue, after the end of the load.
+        cacheControl.printCacheState(
+            new PrintWriter(new StringWriter()), region);
+        assertEquals(
+            Collections.<SegmentHeader>emptyList(),
+            cache.getSegmentHeaders());
+    }
+
+    /**
+     * Tests that a segment rolled up from segments that are flushed in the
+     * meantime is not kept.
+     *
+     * <p>The flush is issued when the query reads the source segment from the
+     * cache.</p>
+     */
+    public void testFlushWhileRollingUp() throws Exception {
+        if (propSaver.props.DisableCaching.get()
+            || !propSaver.props.EnableInMemoryRollup.get())
+        {
+            return;
+        }
+        final TestContext testContext = getTestContext();
+        flushCache(testContext);
+        final CacheControl cacheControl =
+            testContext.getConnection().getCacheControl(null);
+        final CellRegion region =
+            cacheControl.createMeasuresRegion(salesCube(testContext));
+        testContext.executeQuery(
+            "select {[Measures].[Unit Sales]} on columns,\n"
+            + " {[Gender].[F], [Gender].[M]}\n"
+            + " * {[Marital Status].[M], [Marital Status].[S]} on rows\n"
+            + "from [Sales]");
+
+        final AtomicInteger flushCount = new AtomicInteger();
+        final SegmentCache flushingCache =
+            (SegmentCache) Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {SegmentCache.class},
+                new InvocationHandler() {
+                    public Object invoke(
+                        Object proxy, Method method, Object[] args)
+                    {
+                        if (method.getName().equals("get")
+                            && flushCount.compareAndSet(0, 1))
+                        {
+                            // The body has been read when the flush happens.
+                            final SegmentBody body = memoryCache(testContext)
+                                .get((SegmentHeader) args[0]);
+                            cacheControl.flush(region);
+                            return body;
+                        }
+                        if (method.getName().equals("getSegmentHeaders")) {
+                            return Collections.emptyList();
+                        }
+                        return method.getReturnType() == boolean.class
+                            ? false
+                            : null;
+                    }
+                });
+        final SegmentCacheWorker worker =
+            new SegmentCacheWorker(flushingCache, null);
+        final List<SegmentCacheWorker> workers =
+            MondrianServer.forConnection(testContext.getConnection())
+                .getAggregationManager().cacheMgr.segmentCacheWorkers;
+        final AtomicInteger loadCount = new AtomicInteger();
+        RolapUtil.setHook(
+            new RolapUtil.ExecuteQueryHook() {
+                public void onExecuteQuery(String sql) {
+                    if (sql.toLowerCase().contains("sum(")) {
+                        loadCount.incrementAndGet();
+                    }
+                }
+            });
+        workers.add(0, worker);
+        try {
+            genderQuery(testContext).call();
+        } finally {
+            workers.remove(worker);
+        }
+        try {
+            assertEquals("query did not roll up", 1, flushCount.get());
+            assertEquals("query did not roll up", 0, loadCount.get());
+            genderQuery(testContext).call();
+            assertEquals("flushed data was used", 1, loadCount.get());
+        } finally {
+            RolapUtil.setHook(null);
+        }
+    }
+
+    private static Cube salesCube(TestContext testContext) {
+        return testContext.getConnection().getSchema()
+            .lookupCube("Sales", true);
+    }
+
+    private static SegmentCacheWorker memoryCache(TestContext testContext) {
+        final List<SegmentCacheWorker> workers =
+            MondrianServer.forConnection(testContext.getConnection())
+                .getAggregationManager().cacheMgr.segmentCacheWorkers;
+        return workers.get(workers.size() - 1);
+    }
+
+    private static Callable<Result> genderQuery(
+        final TestContext testContext)
+    {
+        return new Callable<Result>() {
+            public Result call() {
+                return testContext.executeQuery(
+                    "select {[Measures].[Unit Sales]} on columns,\n"
+                    + " {[Gender].[F], [Gender].[M]} on rows\n"
+                    + "from [Sales]");
+            }
+        };
+    }
+
+    private static ExecutorService newDaemonExecutor() {
+        return Executors.newSingleThreadExecutor(
+            new ThreadFactory() {
+                public Thread newThread(Runnable r) {
+                    final Thread thread = new Thread(r);
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
     }
 
     public void testMondrian1094() throws Exception {
