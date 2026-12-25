@@ -1,0 +1,4 @@
+# JitPack builds with Java 8 unless told otherwise; the olap4j jars need Java 21.
+# It then runs its usual command for Maven: mvn install -DskipTests
+jdk:
+  - openjdk21
