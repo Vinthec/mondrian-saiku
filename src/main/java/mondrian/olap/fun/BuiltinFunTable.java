@@ -1491,6 +1491,34 @@ public class BuiltinFunTable extends FunTableImpl {
             {
                 final DoubleCalc calc0 = compiler.compileDouble(call.getArg(0));
                 final DoubleCalc calc1 = compiler.compileDouble(call.getArg(1));
+
+                // If undefined cells are distinguished, a division by zero is
+                // undefined, whatever the numerator and the property
+                // NullDenominatorProducesNull; and null in the denominator
+                // counts as zero, as it does in an addition.
+                if (MondrianProperties.instance().DistinguishUndefinedCells
+                    .get())
+                {
+                    return new AbstractDoubleCalc(
+                        call, new Calc[] {calc0, calc1})
+                    {
+                        public double evaluateDouble(Evaluator evaluator) {
+                            final double v0 = calc0.evaluateDouble(evaluator);
+                            final double v1 = calc1.evaluateDouble(evaluator);
+                            if (v1 == DoubleNull || v1 == 0) {
+                                evaluator.setUndefined();
+                                return DoubleNull;
+                            } else if (v0 == DoubleNull) {
+                                return evaluator.isEmptyRatioZero(this, calc1)
+                                    ? 0
+                                    : DoubleNull;
+                            } else {
+                                return v0 / v1;
+                            }
+                        }
+                    };
+                }
+
                 final boolean isNullDenominatorProducesNull =
                     MondrianProperties.instance().NullDenominatorProducesNull
                         .get();

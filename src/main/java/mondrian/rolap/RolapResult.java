@@ -1007,6 +1007,11 @@ public class RolapResult extends ResultBase {
         final int savepoint = evaluator.savepoint();
         boolean dirty = batchingReader.isDirty();
         final boolean outer = evaluator.clearUndefined();
+        // The result may be kept for later, so it must not depend on what the
+        // caller is looking for.
+        final boolean testing = evaluator.setTestingData(false);
+        final RolapEvaluator.FactSearch search = evaluator.root.factSearch;
+        evaluator.root.factSearch = null;
         try {
             while (true) {
                 evaluator.restore(savepoint);
@@ -1054,11 +1059,22 @@ public class RolapResult extends ResultBase {
             final Object o = calc.evaluate(evaluator);
             return o;
         } finally {
+            evaluator.root.factSearch = search;
+            evaluator.setTestingData(testing);
             evaluator.restore(savepoint);
             if (outer) {
                 evaluator.setUndefined();
             }
         }
+    }
+
+    private boolean hasNonEmptyAxis() {
+        for (QueryAxis axis : statement.getQuery().getAxes()) {
+            if (axis.isNonEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void executeStripe(
@@ -1077,11 +1093,19 @@ public class RolapResult extends ResultBase {
                 revaluator.setContext(members);
                 Object o;
                 boolean undefined = false;
+                boolean hasData = true;
                 revaluator.clearUndefined();
+                revaluator.root.emptyRatioZero = false;
                 try {
                     o = revaluator.evaluateCurrent();
                     undefined = revaluator.clearUndefined()
                         && !(o instanceof Throwable);
+                    if (revaluator.root.emptyRatioZero
+                        && !undefined
+                        && hasNonEmptyAxis())
+                    {
+                        hasData = FunUtil.currentHasData(revaluator);
+                    }
                 } catch (MondrianEvaluationException e) {
                     LOGGER.warn("Mondrian: exception in executeStripe.", e);
                     o = e;
@@ -1134,6 +1158,7 @@ public class RolapResult extends ResultBase {
                 }
                 if (o != RolapUtil.valueNotReadyException) {
                     ci.value = undefined ? Util.undefinedValue : o;
+                    ci.hasData = hasData;
                 }
             }
         } else {
@@ -1715,6 +1740,12 @@ public class RolapResult extends ResultBase {
         String formatString;
         ValueFormatter valueFormatter;
         long key;
+
+        /**
+         * False if the value does not come from data, so that it is not a
+         * reason to keep a position of a NON EMPTY axis.
+         */
+        boolean hasData = true;
 
         /**
          * Creates a CellInfo representing the position of a cell.

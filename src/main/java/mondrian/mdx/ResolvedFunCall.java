@@ -12,6 +12,7 @@ package mondrian.mdx;
 
 import mondrian.calc.Calc;
 import mondrian.calc.ExpCompiler;
+import mondrian.calc.impl.NumberCheckCalc;
 import mondrian.olap.*;
 import mondrian.olap.fun.FunUtil;
 import mondrian.olap.type.Type;
@@ -148,7 +149,10 @@ public final class ResolvedFunCall extends ExpBase implements FunCall {
     }
 
     public Calc accept(ExpCompiler compiler) {
-        return funDef.compileCall(this, compiler);
+        final Calc calc = funDef.compileCall(this, compiler);
+        return MondrianProperties.instance().DistinguishUndefinedCells.get()
+            ? NumberCheckCalc.wrap(this, calc)
+            : calc;
     }
 
     public Object accept(MdxVisitor visitor) {

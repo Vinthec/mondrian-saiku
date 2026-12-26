@@ -84,6 +84,14 @@ public class RolapCell implements Cell {
         return ci.value == Util.nullValue || isUndefined();
     }
 
+    /**
+     * Returns whether the cell is a reason to keep a position of a NON EMPTY
+     * axis.
+     */
+    boolean hasData() {
+        return !isNull() && ci.hasData;
+    }
+
     public boolean isUndefined() {
         return ci.value == Util.undefinedValue;
     }

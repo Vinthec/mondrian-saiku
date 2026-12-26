@@ -61,7 +61,8 @@ public class RolapNativeRegistry extends RolapNative {
         // SQL has no notion of an undefined cell. If the function may encounter
         // one, evaluate it in memory.
         if (evaluator.root.distinguishUndefined
-            && mightReadUndefinedCell(evaluator, args))
+            && (mightReadUndefinedCell(evaluator, args)
+                || rn.dependsOnValues() && mightBeUndefinedOperation(args)))
         {
             return null;
         }
@@ -119,6 +120,20 @@ public class RolapNativeRegistry extends RolapNative {
     }
 
     /**
+     * Returns whether an operation in the arguments of a function might have no
+     * mathematical result, or give zero where SQL gives NULL: a division, or an
+     * aggregate that needs at least one value. SQL generation supports no other
+     * such operation.
+     */
+    private static boolean mightBeUndefinedOperation(Exp[] args) {
+        final MeasureAndLevelFinder finder = new MeasureAndLevelFinder();
+        for (Exp arg : args) {
+            finder.add(arg);
+        }
+        return finder.undefinedOperation;
+    }
+
+    /**
      * Finds the measure groups and the levels that an expression uses,
      * including through calculated members and named sets.
      */
@@ -126,6 +141,7 @@ public class RolapNativeRegistry extends RolapNative {
         final Set<RolapMeasureGroup> measureGroups =
             new LinkedHashSet<RolapMeasureGroup>();
         final Set<RolapCubeLevel> levels = new LinkedHashSet<RolapCubeLevel>();
+        boolean undefinedOperation;
         private final Set<OlapElement> expanded = new HashSet<OlapElement>();
 
         void add(Exp exp) {
@@ -135,8 +151,10 @@ public class RolapNativeRegistry extends RolapNative {
 
         void add(Member member) {
             if (member instanceof RolapStoredMeasure) {
-                measureGroups.add(
-                    ((RolapStoredMeasure) member).getMeasureGroup());
+                final RolapStoredMeasure measure = (RolapStoredMeasure) member;
+                measureGroups.add(measure.getMeasureGroup());
+                undefinedOperation |=
+                    measure.getAggregator().isUndefinedIfNoValue();
             } else if (member.isCalculated()) {
                 if (expanded.add(member) && member.getExpression() != null) {
                     add(member.getExpression());
@@ -175,6 +193,7 @@ public class RolapNativeRegistry extends RolapNative {
 
         public Object visit(ResolvedFunCall call) {
             addType(call.getType());
+            undefinedOperation |= call.getFunName().equals("/");
             return null;
         }
 

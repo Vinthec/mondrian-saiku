@@ -167,6 +167,12 @@ public abstract class LinReg extends FunDefBase {
     //
     /////////////////////////////////////////////////////////////////////////
     static class Value {
+        /**
+         * Value of {@link #rSquared} and {@link #variance} if there are too few
+         * points to compute them, or if all of them are at the same height.
+         */
+        static final double NOT_COMPUTED = Double.MAX_VALUE;
+
         private List xs;
         private List ys;
         /**
@@ -182,10 +188,10 @@ public abstract class LinReg extends FunDefBase {
         double slope;
 
          /** the coefficient of determination */
-        double rSquared = Double.MAX_VALUE;
+        double rSquared = NOT_COMPUTED;
 
         /** variance = sum square diff mean / n - 1 */
-        double variance = Double.MAX_VALUE;
+        double variance = NOT_COMPUTED;
 
         Value(double intercept, double slope, List xs, List ys) {
             this.intercept = intercept;
@@ -302,6 +308,7 @@ public abstract class LinReg extends FunDefBase {
             double xPoint = xPointCalc.evaluateDouble(evaluator);
             Value value = process(evaluator, listCalc, yCalc, xCalc);
             if (value == null) {
+                evaluator.setUndefined();
                 return FunUtil.DoubleNull;
             }
             // use first arg to generate y position
@@ -601,6 +608,7 @@ public abstract class LinReg extends FunDefBase {
         public double evaluateDouble(Evaluator evaluator) {
             Value value = process(evaluator, listCalc, yCalc, xCalc);
             if (value == null) {
+                evaluator.setUndefined();
                 return FunUtil.DoubleNull;
             }
             switch (regType) {
@@ -609,13 +617,20 @@ public abstract class LinReg extends FunDefBase {
             case Slope:
                 return value.getSlope();
             case Variance:
-                return value.getVariance();
+                return computed(value.getVariance(), evaluator);
             case R2:
-                return value.getRSquared();
+                return computed(value.getRSquared(), evaluator);
             default:
             case Point:
                 throw Util.newInternal("unexpected value " + regType);
             }
+        }
+
+        private static double computed(double d, Evaluator evaluator) {
+            if (d == Value.NOT_COMPUTED) {
+                evaluator.setUndefined();
+            }
+            return d;
         }
     }
 }

@@ -308,6 +308,20 @@ public abstract class RolapAggregator
         }
     }
 
+    /**
+     * Returns whether the aggregate of no values is undefined: there is no
+     * average, minimum, maximum or median of nothing, whereas the sum or the
+     * count of nothing is zero.
+     *
+     * @see mondrian.olap.MondrianProperties#DistinguishUndefinedCells
+     */
+    public boolean isUndefinedIfNoValue() {
+        return this == Avg
+            || this == Min
+            || this == Max
+            || this instanceof PercentileAggregator;
+    }
+
     public static final RolapAggregator Median =
         new PercentileAggregator("median", index++, 0.5);
 

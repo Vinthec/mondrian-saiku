@@ -10,6 +10,8 @@
 */
 package mondrian.olap;
 
+import mondrian.calc.Calc;
+import mondrian.calc.DoubleCalc;
 import mondrian.calc.ParameterSlot;
 import mondrian.calc.TupleIterable;
 import mondrian.rolap.RolapMeasureGroup;
@@ -476,12 +478,13 @@ public interface Evaluator {
 
     /**
      * Records that the expression being evaluated is undefined, because it has
-     * read a stored measure where that measure has no meaning (see
-     * {@link MondrianProperties#DistinguishUndefinedCells}).
+     * read a stored measure where that measure has no meaning, or because an
+     * operation has no mathematical result. Does nothing unless
+     * {@link MondrianProperties#DistinguishUndefinedCells} is set.
      *
      * <p>Being undefined is a side effect of the evaluation, not a value: the
-     * measure evaluates to null as usual, and whatever functions and types the
-     * expression uses, it is undefined as a whole. Thus a function does not
+     * measure or operation evaluates as usual, and whatever functions and types
+     * the expression uses, it is undefined as a whole. Thus a function does not
      * need to know about undefined values, unless it must not let those of an
      * argument spread to its own result. Such a function evaluates the
      * argument apart:
@@ -506,6 +509,36 @@ public interface Evaluator {
      * @return Whether an undefined value has been read since the last call
      */
     default boolean clearUndefined() {
+        return false;
+    }
+
+    /**
+     * Returns whether a ratio whose numerator is empty, and whose denominator
+     * is not zero, is equal to zero rather than empty.
+     *
+     * <p>It is, because its denominator is known: if nobody was late out of 10,
+     * the rate is zero, and it must weigh in an average. But it does not tell
+     * that there is data: if {@link #setTestingData testing data}, it is empty
+     * unless the denominator has read a fact in the current context.
+     *
+     * @param ratio Compiled expression of the ratio
+     * @param denominator Compiled expression of the denominator
+     * @return Whether the ratio is zero
+     */
+    default boolean isEmptyRatioZero(Calc ratio, DoubleCalc denominator) {
+        return false;
+    }
+
+    /**
+     * Sets whether expressions are evaluated to know if there is data in the
+     * current context, for instance to remove the empty rows of a NON EMPTY
+     * axis, rather than to know their value.
+     *
+     * @see #isEmptyRatioZero(Calc, DoubleCalc)
+     * @param testingData Whether to test data
+     * @return Previous value
+     */
+    default boolean setTestingData(boolean testingData) {
         return false;
     }
 

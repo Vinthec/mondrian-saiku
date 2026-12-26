@@ -70,7 +70,8 @@ public interface Cell {
 
     /**
      * Returns whether the cell is undefined, that is, whether its value uses a
-     * stored measure where that measure has no meaning.
+     * stored measure where that measure has no meaning, or an operation that
+     * has no mathematical result, such as a division by zero.
      *
      * <p>An undefined cell is also {@link #isNull() null}. Always false unless
      * {@link MondrianProperties#DistinguishUndefinedCells} is set.

@@ -155,6 +155,10 @@ public class RolapNativeFilter extends RolapNativeSet {
         }
     }
 
+    boolean dependsOnValues() {
+        return true;
+    }
+
     protected boolean restrictMemberTypes() {
         return true;
     }

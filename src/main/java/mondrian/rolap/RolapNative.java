@@ -97,6 +97,14 @@ public abstract class RolapNative {
      * because things may be garbage collected during the tests.
      */
     abstract void useHardCache(boolean hard);
+
+    /**
+     * Returns whether the result depends on the values of an expression, as
+     * opposed to the mere existence of facts.
+     */
+    boolean dependsOnValues() {
+        return false;
+    }
 }
 
 // End RolapNative.java

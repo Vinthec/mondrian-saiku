@@ -997,22 +997,6 @@ public class CrossJoinFunDef extends FunDefBase {
         }
     }
 
-    /**
-     * Returns whether the current cell has a value, as opposed to being empty,
-     * undefined or not loaded yet.
-     */
-    private static boolean currentHasData(Evaluator evaluator) {
-        final boolean outer = evaluator.clearUndefined();
-        final Object value = evaluator.evaluateCurrent();
-        final boolean undefined = evaluator.clearUndefined();
-        if (outer) {
-            evaluator.setUndefined();
-        }
-        return value != null
-            && !undefined
-            && !(value instanceof Throwable);
-    }
-
     private static class StarCrossJoinResolver extends MultiResolver {
         public StarCrossJoinResolver() {
             super(

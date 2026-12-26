@@ -841,7 +841,7 @@ public class RolapConnection extends ConnectionBase {
         private boolean isEmptyRecurse(int fixedAxis, int axis) {
             if (axis < 0) {
                 RolapCell cell = (RolapCell) underlying.getCell(pos);
-                return cell.isNull();
+                return !cell.hasData();
             } else if (axis == fixedAxis) {
                 return isEmptyRecurse(fixedAxis, axis - 1);
             } else {

@@ -1000,6 +1000,34 @@ public class FunUtil extends Util {
     }
 
     /**
+     * Returns whether there is data in the current context: whether the current
+     * cell has a value, as opposed to being empty, undefined or not loaded yet.
+     *
+     * @see Evaluator#setTestingData(boolean)
+     *
+     * @param evaluator Evaluator
+     * @return Whether there is data
+     */
+    public static boolean currentHasData(Evaluator evaluator) {
+        final boolean outer = evaluator.clearUndefined();
+        final boolean testing = evaluator.setTestingData(true);
+        final Object value;
+        final boolean undefined;
+        try {
+            value = evaluator.evaluateCurrent();
+        } finally {
+            undefined = evaluator.clearUndefined();
+            evaluator.setTestingData(testing);
+            if (outer) {
+                evaluator.setUndefined();
+            }
+        }
+        return value != null
+            && !undefined
+            && !(value instanceof Throwable);
+    }
+
+    /**
      * Returns whether a condition holds. A condition that is undefined does not
      * hold, and neither does its negation.
      *
@@ -1287,6 +1315,7 @@ public class FunUtil extends Util {
         if (sw.errorCount > 0) {
             return Double.NaN;
         } else if (sw.v.size() == 0) {
+            evaluator.setUndefined();
             return FunUtil.DoubleNull;
         }
         double[] asArray = new double[sw.v.size()];
@@ -1352,6 +1381,7 @@ public class FunUtil extends Util {
         if (sw.errorCount > 0) {
             return Double.NaN;
         } else if (sw.v.size() == 0) {
+            evaluator.setUndefined();
             return DoubleNull;
         }
 
@@ -1380,6 +1410,7 @@ public class FunUtil extends Util {
         } else {
             final int size = sw.v.size();
             if (size == 0) {
+                evaluator.setUndefined();
                 return Util.nullValue;
             } else {
                 Double min = (Double) sw.v.get(0);
@@ -1405,6 +1436,7 @@ public class FunUtil extends Util {
         } else {
             final int size = sw.v.size();
             if (size == 0) {
+                evaluator.setUndefined();
                 return Util.nullValue;
             } else {
                 Double max = (Double) sw.v.get(0);
@@ -1426,6 +1458,9 @@ public class FunUtil extends Util {
         boolean biased)
     {
         SetWrapper sw = evaluateSet(evaluator, members, exp);
+        if (sw.v.size() == 0) {
+            evaluator.setUndefined();
+        }
         return _var(sw, biased);
     }
 
@@ -1457,7 +1492,7 @@ public class FunUtil extends Util {
     {
         SetWrapper sw1 = evaluateSet(evaluator, memberList, exp1);
         SetWrapper sw2 = evaluateSet(evaluator, memberList, exp2);
-        Object covar = _covariance(sw1, sw2, false);
+        Object covar = _covariance(evaluator, sw1, sw2, false);
         Object var1 = _var(sw1, false); // this should be false, yes?
         Object var2 = _var(sw2, false);
         if ((covar instanceof Double)
@@ -1495,15 +1530,19 @@ public class FunUtil extends Util {
         }
         // todo: because evaluateSet does not add nulls to the SetWrapper, this
         // solution may lead to mismatched lists and is therefore not robust
-        return _covariance(sw1, sw2, biased);
+        return _covariance(evaluator, sw1, sw2, biased);
     }
 
 
     private static Object _covariance(
+        Evaluator evaluator,
         SetWrapper sw1,
         SetWrapper sw2,
         boolean biased)
     {
+        if (sw1.v.size() == 0 || sw1.v.size() != sw2.v.size()) {
+            evaluator.setUndefined();
+        }
         if (sw1.v.size() != sw2.v.size()) {
             return Util.nullValue;
         }
@@ -1542,6 +1581,9 @@ public class FunUtil extends Util {
         Calc calc)
     {
         SetWrapper sw = evaluateSet(evaluator, members, calc);
+        if (sw.v.size() == 0) {
+            evaluator.setUndefined();
+        }
         return (sw.errorCount > 0)
             ? new Double(Double.NaN)
             : (sw.v.size() == 0)

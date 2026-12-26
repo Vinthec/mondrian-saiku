@@ -1193,9 +1193,10 @@ construct for rollup. By default it is not enabled.</p>
         <Path>mondrian.olap.DistinguishUndefinedCells</Path>
         <Description>
 <p>Property that defines whether to distinguish a cell that is <em>undefined</em>
-from a cell that is merely empty.</p>
+from a cell that is merely empty. A cell is undefined for one of two
+reasons.</p>
 
-<p>A stored measure is empty where there are no fact rows. It is undefined
+<p>First, a stored measure is empty where there are no fact rows, but undefined
 where the question has no meaning for its measure group: at a member of a
 dimension that is not linked to the measure group (unless the measure group has
 <code>ignoreUnrelatedDimensions="true"</code>), or at a member of a level that
@@ -1203,10 +1204,24 @@ is finer than the granularity at which the dimension is linked (see the
 <code>granularityAttribute</code> and <code>attribute</code> attributes of
 <code>ForeignKeyLink</code>).</p>
 
+<p>Second, an operation is undefined if it has no mathematical result: a
+division whose denominator is empty or zero, whatever its numerator and
+{@link #NullDenominatorProducesNull}; an average, minimum, maximum, median,
+variance or standard deviation of no values, be it a function or the aggregator
+of a stored measure; and any function whose result is infinite or not a number,
+such as the logarithm of zero. But a sum or a count of nothing is empty, and an
+empty numerator divided by a denominator that is neither empty nor zero is
+zero. That zero does not add positions to a <code>NON EMPTY</code> axis, unless
+the denominator has facts at that position.</p>
+
 <p>If true, any expression that uses an undefined value is itself undefined,
 whereas an empty value counts as zero in an addition. For example, if targets
 are known by month and sales by day, <code>[Sales] - [Target]</code> is
-undefined at a day, instead of being equal to <code>[Sales]</code>. An undefined
+undefined at a day, instead of being equal to <code>[Sales]</code>. Likewise, the
+average of a set of ratios is undefined if one of them is. But the ratio of
+several members, for instance in the slicer or in a member defined by
+<code>Aggregate</code>, is the ratio of their totals, and is defined if they are;
+see {@link #SolveOrderMode} for which of the two is evaluated first. An undefined
 cell looks like an empty cell to clients that do not know the difference; see
 {@link mondrian.olap.Cell#isUndefined()}.</p>
 

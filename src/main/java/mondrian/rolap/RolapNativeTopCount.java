@@ -144,6 +144,10 @@ public class RolapNativeTopCount extends RolapNativeSet {
         }
     }
 
+    boolean dependsOnValues() {
+        return true;
+    }
+
     protected boolean restrictMemberTypes() {
         return true;
     }

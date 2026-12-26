@@ -187,6 +187,9 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             // All that follows is logic for distinct count. It's not like the
             // other aggregators.
             if (tupleList.size() == 0) {
+                if (aggregator == RolapAggregator.Avg) {
+                    evaluator.setUndefined();
+                }
                 return DoubleNull;
             }
 

@@ -13,6 +13,7 @@
 package mondrian.rolap;
 
 import mondrian.calc.Calc;
+import mondrian.calc.DoubleCalc;
 import mondrian.calc.ParameterSlot;
 import mondrian.olap.*;
 import mondrian.olap.fun.FunUtil;
@@ -72,13 +73,44 @@ public class RolapEvaluator implements Evaluator {
     private static final Object nullResult = new Object();
 
     /**
-     * Wrapper that represents undefined results in the expression cache.
+     * Result in the expression cache whose evaluation has a side effect.
      */
-    private static class UndefinedResult {
+    private static class ResultWithSideEffect {
         final Object result;
+        final boolean undefined;
+        final boolean emptyRatioZero;
 
-        UndefinedResult(Object result) {
+        ResultWithSideEffect(
+            Object result, boolean undefined, boolean emptyRatioZero)
+        {
             this.result = result;
+            this.undefined = undefined;
+            this.emptyRatioZero = emptyRatioZero;
+        }
+    }
+
+    /**
+     * Search for a fact in the context in which a ratio is evaluated, or in a
+     * more detailed one.
+     */
+    static class FactSearch {
+        /** Members of the context that the ratio depends on. */
+        private final List<RolapMember> members = new ArrayList<RolapMember>();
+        private boolean found;
+
+        /** Called when a stored measure is not empty. */
+        void onFact(RolapEvaluator evaluator) {
+            if (found) {
+                return;
+            }
+            for (RolapMember member : members) {
+                if (!evaluator.getContext(member.getHierarchy())
+                    .isChildOrEqualTo(member))
+                {
+                    return;
+                }
+            }
+            found = true;
         }
     }
 
@@ -279,13 +311,43 @@ public class RolapEvaluator implements Evaluator {
     }
 
     public final void setUndefined() {
-        root.undefined = true;
+        root.undefined = root.distinguishUndefined;
     }
 
     public final boolean clearUndefined() {
         final boolean undefined = root.undefined;
         root.undefined = false;
         return undefined;
+    }
+
+    public boolean isEmptyRatioZero(Calc ratio, DoubleCalc denominator) {
+        if (!root.testingData) {
+            root.emptyRatioZero = true;
+            return true;
+        }
+        final FactSearch search = new FactSearch();
+        for (RolapMember member : currentMembers) {
+            if (!member.isMeasure()
+                && !member.isAll()
+                && ratio.dependsOn(member.getHierarchy()))
+            {
+                search.members.add(member);
+            }
+        }
+        final FactSearch outer = root.factSearch;
+        root.factSearch = search;
+        try {
+            denominator.evaluateDouble(this);
+        } finally {
+            root.factSearch = outer;
+        }
+        return search.found;
+    }
+
+    public final boolean setTestingData(boolean testingData) {
+        final boolean previous = root.testingData;
+        root.testingData = testingData;
+        return previous;
     }
 
     /**
@@ -767,8 +829,18 @@ public class RolapEvaluator implements Evaluator {
                 return null;
             }
             final Object o = cellReader.get(this);
-            if (o == Util.nullValue) {
+            if (o == null || o == Util.nullValue) {
+                final RolapMember measure = currentMembers[0];
+                if (measure instanceof RolapStoredMeasure
+                    && ((RolapStoredMeasure) measure).getAggregator()
+                    .isUndefinedIfNoValue())
+                {
+                    setUndefined();
+                }
                 return null;
+            }
+            if (root.factSearch != null && !(o instanceof Throwable)) {
+                root.factSearch.onFact(this);
             }
             return o;
 
@@ -1049,23 +1121,34 @@ public class RolapEvaluator implements Evaluator {
                 key.add(member);
             }
         }
+        if (root.testingData) {
+            key.add(Boolean.TRUE);
+        }
         return key;
     }
 
     public final Object getCachedResult(ExpCacheDescriptor cacheDescriptor) {
         // Look up a cached result, and if not present, compute one and add to
         // cache. Use a dummy value to represent nulls.
+        if (root.factSearch != null) {
+            // A cached result does not tell which facts were read.
+            return cacheDescriptor.evaluate(this);
+        }
         final Object key = getExpResultCacheKey(cacheDescriptor);
         Object result = root.getCacheResult(key);
         if (result == null) {
             boolean aggCacheDirty = cellReader.isDirty();
             int aggregateCacheMissCountBefore = cellReader.getMissCount();
             final boolean outer = clearUndefined();
+            final boolean outerRatio = root.emptyRatioZero;
+            root.emptyRatioZero = false;
             result = cacheDescriptor.evaluate(this);
             final boolean undefined = clearUndefined();
+            final boolean emptyRatioZero = root.emptyRatioZero;
             if (outer || undefined) {
                 setUndefined();
             }
+            root.emptyRatioZero |= outerRatio;
             int aggregateCacheMissCountAfter = cellReader.getMissCount();
 
             boolean isValidResult;
@@ -1087,13 +1170,18 @@ public class RolapEvaluator implements Evaluator {
             final Object cached = result == null ? nullResult : result;
             root.putCacheResult(
                 key,
-                undefined ? new UndefinedResult(cached) : cached,
+                undefined || emptyRatioZero
+                    ? new ResultWithSideEffect(
+                        cached, undefined, emptyRatioZero)
+                    : cached,
                 isValidResult);
             return result;
         }
-        if (result instanceof UndefinedResult) {
-            setUndefined();
-            result = ((UndefinedResult) result).result;
+        if (result instanceof ResultWithSideEffect) {
+            final ResultWithSideEffect r = (ResultWithSideEffect) result;
+            root.undefined |= r.undefined;
+            root.emptyRatioZero |= r.emptyRatioZero;
+            result = r.result;
         }
         if (result == nullResult) {
             result = null;

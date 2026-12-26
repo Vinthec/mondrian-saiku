@@ -64,10 +64,28 @@ class RolapEvaluatorRoot {
         MondrianProperties.instance().DistinguishUndefinedCells.get();
 
     /**
-     * Whether an undefined value has been read since this field was last
+     * Whether an undefined value has been met since this field was last
      * cleared. See {@link mondrian.olap.Evaluator#setUndefined()}.
      */
     boolean undefined;
+
+    /**
+     * Whether an empty ratio has been evaluated to zero since this field was
+     * last cleared. If so, a cell may have a value although there is no data.
+     * See {@link mondrian.olap.Evaluator#isEmptyRatioZero}.
+     */
+    boolean emptyRatioZero;
+
+    /**
+     * Whether expressions are evaluated to know if there is data. See
+     * {@link mondrian.olap.Evaluator#setTestingData(boolean)}.
+     */
+    boolean testingData;
+
+    /**
+     * Search for facts in progress, or null.
+     */
+    RolapEvaluator.FactSearch factSearch;
 
     /**
      * The size of the command stack at which we will next check for recursion.
