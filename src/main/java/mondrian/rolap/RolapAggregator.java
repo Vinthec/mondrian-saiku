@@ -187,7 +187,7 @@ public abstract class RolapAggregator
                         ? null
                         : maxInt;
                 case Numeric:
-                    double maxDouble = Double.MIN_VALUE;
+                    double maxDouble = Double.NEGATIVE_INFINITY;
                     for (Object data : rawData) {
                         if (data != null) {
                             maxDouble =
@@ -197,7 +197,7 @@ public abstract class RolapAggregator
                         }
                     }
 
-                    return maxDouble == Double.MIN_VALUE
+                    return maxDouble == Double.NEGATIVE_INFINITY
                         ? null
                         : maxDouble;
                 default:

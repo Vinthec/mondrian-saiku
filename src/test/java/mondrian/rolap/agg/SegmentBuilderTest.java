@@ -46,6 +46,25 @@ public class SegmentBuilderTest extends BatchTestCase {
         RolapUtil.setHook(null);
     }
 
+    /** The maximum of values that are not positive is one of them. */
+    public void testRollupMaxOfNonPositiveValues() {
+        for (Dialect.Datatype datatype : new Dialect.Datatype[] {
+            Dialect.Datatype.Integer, Dialect.Datatype.Numeric})
+        {
+            assertEquals(
+                0,
+                ((Number) RolapAggregator.Max.aggregate(
+                    Arrays.<Object>asList(-3, null, 0), datatype)).intValue());
+            assertEquals(
+                -3,
+                ((Number) RolapAggregator.Max.aggregate(
+                    Arrays.<Object>asList(-3, -5), datatype)).intValue());
+            assertNull(
+                RolapAggregator.Max.aggregate(
+                    Arrays.<Object>asList(null, null), datatype));
+        }
+    }
+
     public void testRollupWithNullAxisVals() {
         // Perform two rollups.  One with two columns each containing 3 values.
         // The second with two columns containing 2 values + null.
