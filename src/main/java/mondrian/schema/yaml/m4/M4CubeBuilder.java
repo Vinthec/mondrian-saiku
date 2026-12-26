@@ -386,6 +386,8 @@ final class M4CubeBuilder {
             link.dimension = dimension;
             link.foreignKeyColumn = M4YamlToXml.str(m.get("foreign_key_column"));
             link.attribute = M4YamlToXml.str(m.get("attribute"));
+            link.granularityAttribute =
+                M4YamlToXml.str(m.get("granularity_attribute"));
             // Compound foreign key expressed as a list of column refs
             Object fkCols = m.get("foreign_key");
             if (fkCols instanceof List && !((List<?>) fkCols).isEmpty()) {

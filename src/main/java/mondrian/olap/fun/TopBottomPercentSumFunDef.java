@@ -152,7 +152,7 @@ class TopBottomPercentSumFunDef extends FunDefBase {
                 }
                 final List<Member> key = list.get(i);
                 final Object o = mapMemberToValue.get(key);
-                if (o == Util.nullValue) {
+                if (o == Util.nullValue || o == Util.undefinedValue) {
                     nullCount++;
                 } else if (o instanceof Number) {
                     runningTotal += ((Number) o).doubleValue();

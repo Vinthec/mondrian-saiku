@@ -30,6 +30,12 @@ class RolapNamedSetEvaluator
     private TupleList list;
 
     /**
+     * Whether evaluating the expression of the named set has read an undefined
+     * value. See {@link mondrian.olap.Evaluator#setUndefined()}.
+     */
+    private boolean undefined;
+
+    /**
      * Dummy list used as a marker to detect re-entrant calls to
      * {@link #ensureList}.
      */
@@ -59,6 +65,9 @@ class RolapNamedSetEvaluator
 
     public TupleIterable evaluateTupleIterable() {
         ensureList();
+        if (undefined) {
+            rrer.undefined = true;
+        }
         return list;
     }
 
@@ -81,6 +90,8 @@ class RolapNamedSetEvaluator
                 "Named set " + namedSet.getName() + ": starting evaluation");
         }
         list = DUMMY_LIST; // recursion detection
+        final boolean outer = rrer.undefined;
+        rrer.undefined = false;
         try {
             final Calc calc =
                 rrer.getCompiled(
@@ -111,7 +122,9 @@ class RolapNamedSetEvaluator
             // is accessed. The list is immutable, because we don't override
             // AbstractList.set(int, Object).
             this.list = rawList.withPositionCallback(this);
+            this.undefined = rrer.undefined;
         } finally {
+            rrer.undefined = outer;
             if (this.list == DUMMY_LIST) {
                 this.list = null;
             }

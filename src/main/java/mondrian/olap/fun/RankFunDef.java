@@ -417,12 +417,15 @@ public class RankFunDef extends FunDefBase {
                     tupleValueMap = null;
                     for (Member member : list.slice(0)) {
                         evaluator.setContext(member);
-                        final Object keyValue = keyCalc.evaluate(evaluator);
+                        final Object keyValue =
+                            evaluateApart(keyCalc, evaluator);
                         if (keyValue instanceof RuntimeException) {
                             if (exception == null) {
                                 exception = (RuntimeException) keyValue;
                             }
-                        } else if (Util.isNull(keyValue)) {
+                        } else if (Util.isNull(keyValue)
+                            || keyValue == Util.undefinedValue)
+                        {
                             // nothing to do
                         } else {
                             // Assume it's the first time seeing this keyValue.
@@ -443,12 +446,15 @@ public class RankFunDef extends FunDefBase {
                     memberValueMap = null;
                     for (List<Member> tuple : list) {
                         evaluator.setContext(tuple);
-                        final Object keyValue = keyCalc.evaluate(evaluator);
+                        final Object keyValue =
+                            evaluateApart(keyCalc, evaluator);
                         if (keyValue instanceof RuntimeException) {
                             if (exception == null) {
                                 exception = (RuntimeException) keyValue;
                             }
-                        } else if (Util.isNull(keyValue)) {
+                        } else if (Util.isNull(keyValue)
+                            || keyValue == Util.undefinedValue)
+                        {
                             // nothing to do
                         } else {
                             // Assume it's the first time seeing this keyValue.

@@ -621,6 +621,7 @@ A list of links connecting this measure group to each dimension in the cube. Eac
 | `foreign_key_column` | no* | Single FK column name |
 | `foreign_key` | no* | List of FK column name strings (compound FK) |
 | `attribute` | no | Attribute to join to (when the FK does not point to the dimension key) |
+| `granularity_attribute` | no | Finest attribute at which the facts are known (when the FK points to rows that stand for a coarser member) |
 
 *One of `foreign_key_column` or `foreign_key` is required.
 

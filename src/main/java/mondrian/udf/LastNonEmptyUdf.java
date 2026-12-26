@@ -67,9 +67,14 @@ public class LastNonEmptyUdf implements UserDefinedFunction {
             Evaluator subEvaluator = evaluator.push();
             subEvaluator.setContext(member);
             int missCountBefore = subEvaluator.getMissCount();
+            final boolean outer = subEvaluator.clearUndefined();
             final Object o = exp.evaluateScalar(subEvaluator);
+            final boolean undefined = subEvaluator.clearUndefined();
+            if (outer) {
+                subEvaluator.setUndefined();
+            }
             int missCountAfter = subEvaluator.getMissCount();
-            if (Util.isNull(o)) {
+            if (Util.isNull(o) || undefined) {
                 ++nullCount;
                 continue;
             }

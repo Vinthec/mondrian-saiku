@@ -58,6 +58,18 @@ class RolapEvaluatorRoot {
     final Set<Exp> activeNativeExpansions = new HashSet<Exp>();
 
     /**
+     * Whether to distinguish undefined cells from empty cells.
+     */
+    final boolean distinguishUndefined =
+        MondrianProperties.instance().DistinguishUndefinedCells.get();
+
+    /**
+     * Whether an undefined value has been read since this field was last
+     * cleared. See {@link mondrian.olap.Evaluator#setUndefined()}.
+     */
+    boolean undefined;
+
+    /**
      * The size of the command stack at which we will next check for recursion.
      */
     int recursionCheckCommandCount;

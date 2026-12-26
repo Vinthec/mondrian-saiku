@@ -16,10 +16,12 @@ import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
 import mondrian.olap.Role.RollupPolicy;
 import mondrian.rolap.RolapAggregator;
+import mondrian.rolap.RolapCube;
 import mondrian.rolap.RolapCubeDimension;
 import mondrian.rolap.RolapEvaluator;
 
 import mondrian.rolap.RolapMeasureGroup;
+import mondrian.rolap.RolapMember;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -229,7 +231,8 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
          * Analyzes a list of tuples and determines if the list can
          * be safely optimized. If a member of the tuple list is on
          * a hierarchy for which a rollup policy of PARTIAL is set,
-         * it is not safe to optimize that list.
+         * it is not safe to optimize that list. Nor is it if a measure is
+         * undefined at a member of the list.
          */
         private static boolean canOptimize(
             Evaluator evaluator,
@@ -239,8 +242,20 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             // enforces a rollup policy of partial, we cannot safely
             // optimize the tuples list as it might end up rolling up to
             // the parent while not all children are actually accessible.
+            //
+            // If a measure is undefined at a member, it is undefined for the
+            // list as a whole, even though it may be defined at the parent.
+            final RolapCube cube =
+                MondrianProperties.instance().DistinguishUndefinedCells.get()
+                    ? (RolapCube) evaluator.getCube()
+                    : null;
             for (List<Member> tupleMembers : tupleList) {
                 for (Member member : tupleMembers) {
+                    if (cube != null
+                        && !cube.areMeasuresDefinedAt((RolapMember) member))
+                    {
+                        return false;
+                    }
                     final RollupPolicy policy =
                         evaluator.getSchemaReader().getRole()
                             .getAccessDetails(member.getHierarchy())

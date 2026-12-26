@@ -1407,6 +1407,7 @@
             </xs:sequence>
             <xs:attribute name="foreignKeyColumn"/>
             <xs:attribute name="attribute"/>
+            <xs:attribute name="granularityAttribute"/>
             <xs:attribute name="dimension" use="required"/>
         </xs:complexType>
     </xs:element>

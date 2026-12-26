@@ -66,7 +66,7 @@ public class RolapCell implements Cell {
     }
 
     public Object getValue() {
-        if (ci.value == Util.nullValue) {
+        if (isNull()) {
             return null;
         }
         return ci.value;
@@ -81,7 +81,11 @@ public class RolapCell implements Cell {
     }
 
     public boolean isNull() {
-        return (ci.value == Util.nullValue);
+        return ci.value == Util.nullValue || isUndefined();
+    }
+
+    public boolean isUndefined() {
+        return ci.value == Util.undefinedValue;
     }
 
     public boolean isError() {

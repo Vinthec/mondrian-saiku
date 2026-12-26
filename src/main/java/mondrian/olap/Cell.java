@@ -69,6 +69,17 @@ public interface Cell {
     boolean isNull();
 
     /**
+     * Returns whether the cell is undefined, that is, whether its value uses a
+     * stored measure where that measure has no meaning.
+     *
+     * <p>An undefined cell is also {@link #isNull() null}. Always false unless
+     * {@link MondrianProperties#DistinguishUndefinedCells} is set.
+     */
+    default boolean isUndefined() {
+        return false;
+    }
+
+    /**
      * Returns whether the cell's calculation returned an error.
      */
     boolean isError();

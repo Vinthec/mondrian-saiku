@@ -420,7 +420,7 @@ public class FunUtil extends Util {
                 }
                 while (true) {
                     evaluator.setContext(member);
-                    Object result = exp.evaluate(evaluator);
+                    Object result = evaluateApart(exp, evaluator);
                     if (result == null) {
                         result = Util.nullValue;
                     }
@@ -468,7 +468,7 @@ public class FunUtil extends Util {
             for (int i = 0, count = tuples.size(); i < count; i++) {
                 List<Member> tuple = tuples.get(i);
                 evaluator.setContext(tuple);
-                Object result = exp.evaluate(evaluator);
+                Object result = evaluateApart(exp, evaluator);
                 if (result == null) {
                     result = Util.nullValue;
                 }
@@ -661,12 +661,9 @@ public class FunUtil extends Util {
         Comparator<List<Member>> comparator;
         if (brk) {
             BreakTupleComparator c =
-                new BreakTupleComparator(evaluator, exp, arity);
+                new BreakTupleComparator(evaluator, exp, arity, desc);
             c.preloadValues(result);
             comparator = c.wrap();
-            if (desc) {
-                comparator = Collections.reverseOrder(comparator);
-            }
         } else {
             comparator =
                 new HierarchicalTupleComparator(evaluator, exp, arity, desc)
@@ -757,9 +754,10 @@ public class FunUtil extends Util {
                 key.key instanceof MemberOrderKeyFunDef.CalcImpl;
             if (brk) {
                 TupleExpMemoComparator comp =
-                    new BreakTupleComparator(evaluator, key.key, arity);
+                    new BreakTupleComparator(
+                        evaluator, key.key, arity, key.direction.descending);
                 comp.preloadValues(tupleList);
-                chain.addComparator(comp.wrap(), key.direction.descending);
+                chain.addComparator(comp.wrap(), false);
             } else if (orderByKey) {
                 TupleExpMemoComparator comp =
                     new HierarchicalTupleKeyComparator(
@@ -806,10 +804,8 @@ public class FunUtil extends Util {
         assert list.size() > 0;
         assert limit <= list.size();
         Comparator<List<Member>> comp =
-            new BreakTupleComparator(evaluator, exp, list.getArity()).wrap();
-        if (desc) {
-            comp = Collections.reverseOrder(comp);
-        }
+            new BreakTupleComparator(evaluator, exp, list.getArity(), desc)
+                .wrap();
         return stablePartialSort(list, comp, limit);
     }
 
@@ -951,6 +947,120 @@ public class FunUtil extends Util {
         } else {
             throw Util.newInternal("cannot compare " + value0);
         }
+    }
+
+    /**
+     * Compares two sort keys obtained by {@link #evaluateApart}.
+     *
+     * <p>Like {@link #compareValues(Object, Object)}, except that undefined
+     * values come last, whether the order is ascending or descending: an
+     * undefined value has no rank, and must not precede one that has.
+     *
+     * @param value0 First sort key
+     * @param value1 Second sort key
+     * @param desc Whether to sort descending
+     * @return negative, 0, or positive, depending upon whether first sort key
+     *   comes before, with, or after the second
+     */
+    static int compareSortKeys(Object value0, Object value1, boolean desc) {
+        if (value0 == Util.undefinedValue || value1 == Util.undefinedValue) {
+            return value0 == value1
+                ? 0
+                : value0 == Util.undefinedValue
+                ? 1
+                : -1;
+        }
+        return desc
+            ? compareValues(value1, value0)
+            : compareValues(value0, value1);
+    }
+
+    /**
+     * Evaluates an expression without making the current expression undefined
+     * if the former is undefined.
+     *
+     * @see Evaluator#setUndefined()
+     *
+     * @param calc Expression
+     * @param evaluator Evaluator
+     * @return Value of the expression, or {@link Util#undefinedValue}
+     */
+    public static Object evaluateApart(Calc calc, Evaluator evaluator) {
+        final boolean outer = evaluator.clearUndefined();
+        final Object o = calc.evaluate(evaluator);
+        final boolean undefined = evaluator.clearUndefined();
+        if (outer) {
+            evaluator.setUndefined();
+        }
+        // If the value is an error (in particular, not loaded yet) then we do
+        // not know better.
+        return undefined && !(o instanceof Throwable)
+            ? Util.undefinedValue
+            : o;
+    }
+
+    /**
+     * Returns whether a condition holds. A condition that is undefined does not
+     * hold, and neither does its negation.
+     *
+     * @see Evaluator#setUndefined()
+     *
+     * @param calc Condition
+     * @param evaluator Evaluator
+     * @return Whether condition is true, and not undefined
+     */
+    static boolean holds(BooleanCalc calc, Evaluator evaluator) {
+        final boolean outer = evaluator.clearUndefined();
+        final boolean b = calc.evaluateBoolean(evaluator);
+        final boolean undefined = evaluator.clearUndefined();
+        if (outer) {
+            evaluator.setUndefined();
+        }
+        return b && !undefined;
+    }
+
+    /**
+     * Evaluates the conjunction or disjunction of two conditions.
+     *
+     * <p>If a condition is undefined, the result is the one that holds whatever
+     * the value of that condition; if there is none, the result is undefined.
+     * For example, "FALSE AND undefined" is false, but "TRUE AND undefined" is
+     * undefined.
+     *
+     * @param calc0 First condition
+     * @param calc1 Second condition
+     * @param evaluator Evaluator
+     * @param absorbing Value which, if either condition has it, gives the
+     *   result: false for AND, true for OR
+     * @return Conjunction or disjunction
+     */
+    static boolean evaluateJunction(
+        BooleanCalc calc0,
+        BooleanCalc calc1,
+        Evaluator evaluator,
+        boolean absorbing)
+    {
+        final boolean outer = evaluator.clearUndefined();
+        final boolean b0 = calc0.evaluateBoolean(evaluator);
+        final boolean undefined0 = evaluator.clearUndefined();
+        boolean absorbed = b0 == absorbing && !undefined0;
+        boolean undefined = undefined0;
+        // Don't short-circuit evaluation if we're evaluating the axes; that
+        // way, we can combine all measures referenced in the expression in a
+        // single query.
+        if (!absorbed || evaluator.isEvalAxes()) {
+            final boolean b1 = calc1.evaluateBoolean(evaluator);
+            final boolean undefined1 = evaluator.clearUndefined();
+            absorbed |= b1 == absorbing && !undefined1;
+            undefined |= undefined1;
+        }
+        if (absorbed) {
+            undefined = false;
+        }
+        if (outer || undefined) {
+            evaluator.setUndefined();
+        }
+        return absorbed ? absorbing : !absorbing;
     }
 
     /**
@@ -2895,19 +3005,15 @@ public class FunUtil extends Util {
         final Evaluator evaluator;
         final Calc exp;
 
-        private final int descMask;
+        private final boolean desc;
         private final Map<Member, Object> valueMap;
 
         MemberComparator(Evaluator evaluator, Calc exp, boolean desc)
         {
             this.evaluator = evaluator;
             this.exp = exp;
-            this.descMask = desc ? -1 : 1;
+            this.desc = desc;
             this.valueMap = new HashMap<Member, Object>();
-        }
-
-        private int maybeNegate(int c) {
-            return descMask * c;
         }
 
         // applies the Calc to a member, memorizing results
@@ -2916,7 +3022,7 @@ public class FunUtil extends Util {
             Object val = valueMap.get(m);
             if (val == null) {
                 evaluator.setContext(m);
-                val = exp.evaluate(evaluator);
+                val = evaluateApart(exp, evaluator);
                 if (val == null) {
                     val = Util.nullValue;
                 }
@@ -2960,8 +3066,7 @@ public class FunUtil extends Util {
         }
 
         protected final int compareByValue(Member m1, Member m2) {
-            final int c = FunUtil.compareValues(eval(m1), eval(m2));
-            return maybeNegate(c);
+            return compareSortKeys(eval(m1), eval(m2), desc);
         }
 
         protected final int compareHierarchicallyButSiblingsByValue(
@@ -3142,8 +3247,9 @@ public class FunUtil extends Util {
                         int c = compareByValue(prev1, prev2);
                         if (c == 0) {
                             c = FunUtil.compareSiblingMembers(prev1, prev2);
+                            return desc ? -c : c;
                         }
-                        return desc ? -c : c;
+                        return c;
                     }
                 }
             }
@@ -3154,10 +3260,10 @@ public class FunUtil extends Util {
             final int savepoint = evaluator.savepoint();
             try {
                 evaluator.setContext(m1);
-                Object v1 = calc.evaluate(evaluator);
+                Object v1 = evaluateApart(calc, evaluator);
                 evaluator.setContext(m2);
-                Object v2 = calc.evaluate(evaluator);
-                c = FunUtil.compareValues(v1, v2);
+                Object v2 = evaluateApart(calc, evaluator);
+                c = compareSortKeys(v1, v2, desc);
                 return c;
             } finally {
                 // important to restore the evaluator state
@@ -3188,7 +3294,7 @@ public class FunUtil extends Util {
 
         private Object compute(List<Member> key) {
             evaluator.setContext(key);
-            Object val = calc.evaluate(evaluator);
+            Object val = evaluateApart(calc, evaluator);
             if (val == null) {
                 val = Util.nullValue;
             }
@@ -3206,12 +3312,15 @@ public class FunUtil extends Util {
     }
 
     private static class BreakTupleComparator extends TupleExpMemoComparator {
-        BreakTupleComparator(Evaluator e, Calc calc, int arity) {
+        private final boolean desc;
+
+        BreakTupleComparator(Evaluator e, Calc calc, int arity, boolean desc) {
             super(e, calc, arity);
+            this.desc = desc;
         }
 
         public int compare(List<Member> a1, List<Member> a2) {
-            return FunUtil.compareValues(eval(a1), eval(a2));
+            return compareSortKeys(eval(a1), eval(a2), desc);
         }
     }
 

@@ -1189,6 +1189,33 @@ construct for rollup. By default it is not enabled.</p>
         <Default>false</Default>
     </PropertyDefinition>
     <PropertyDefinition>
+        <Name>DistinguishUndefinedCells</Name>
+        <Path>mondrian.olap.DistinguishUndefinedCells</Path>
+        <Description>
+<p>Property that defines whether to distinguish a cell that is <em>undefined</em>
+from a cell that is merely empty.</p>
+
+<p>A stored measure is empty where there are no fact rows. It is undefined
+where the question has no meaning for its measure group: at a member of a
+dimension that is not linked to the measure group (unless the measure group has
+<code>ignoreUnrelatedDimensions="true"</code>), or at a member of a level that
+is finer than the granularity at which the dimension is linked (see the
+<code>granularityAttribute</code> and <code>attribute</code> attributes of
+<code>ForeignKeyLink</code>).</p>
+
+<p>If true, any expression that uses an undefined value is itself undefined,
+whereas an empty value counts as zero in an addition. For example, if targets
+are known by month and sales by day, <code>[Sales] - [Target]</code> is
+undefined at a day, instead of being equal to <code>[Sales]</code>. An undefined
+cell looks like an empty cell to clients that do not know the difference; see
+{@link mondrian.olap.Cell#isUndefined()}.</p>
+
+<p>If false, the default, there is no difference between the two.</p>
+        </Description>
+        <Type>boolean</Type>
+        <Default>false</Default>
+    </PropertyDefinition>
+    <PropertyDefinition>
         <Name>IgnoreMeasureForNonJoiningDimension</Name>
         <Path>mondrian.olap.agg.IgnoreMeasureForNonJoiningDimension</Path>
         <Description>

@@ -494,6 +494,9 @@ final class M4CubeIngester {
             if (fkl.attribute != null) {
                 out.put("attribute", fkl.attribute);
             }
+            if (fkl.granularityAttribute != null) {
+                out.put("granularity_attribute", fkl.granularityAttribute);
+            }
         } else if (dl instanceof MondrianDef.CopyLink) {
             MondrianDef.CopyLink cl = (MondrianDef.CopyLink) dl;
             out.put("type", "copy");

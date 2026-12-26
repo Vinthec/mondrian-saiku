@@ -18,6 +18,7 @@ import org.olap4j.impl.NamedListImpl;
 import org.olap4j.metadata.NamedList;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * A group of measures that are in the same cube and share the same fact
@@ -56,6 +57,25 @@ public class RolapMeasureGroup {
 
     public final Map<RolapCubeDimension, RolapSchema.PhysPath> dimensionMap3 =
         new HashMap<RolapCubeDimension, RolapSchema.PhysPath>();
+
+    /**
+     * For dimensions that are linked at a coarser attribute than their key, the
+     * finest attribute at which the facts are known.
+     */
+    private final Map<RolapCubeDimension, RolapAttribute> granularityMap =
+        new HashMap<RolapCubeDimension, RolapAttribute>();
+
+    /**
+     * Attributes that can be deduced from those in {@link #granularityMap}.
+     * Populated on demand, because hierarchies are not complete when links are
+     * created.
+     */
+    private final Map<RolapCubeDimension, Set<RolapAttribute>>
+        knownAttributesMap =
+        new ConcurrentHashMap<RolapCubeDimension, Set<RolapAttribute>>();
+
+    /** Cached result of {@link #hasUndefinedLevel()}, or null. */
+    private volatile Boolean hasUndefinedLevel;
 
     /**
      * Allocation semantics for dimensions reached through a bridge table
@@ -328,6 +348,149 @@ public class RolapMeasureGroup {
     // REVIEW: maybe create a Link class, and return a link or null
     boolean existsLink(RolapCubeDimension dimension) {
         return dimensionMap3.containsKey(dimension);
+    }
+
+    /**
+     * Records that the facts of this measure group are known only down to a
+     * given attribute of a dimension.
+     *
+     * @param dimension Dimension
+     * @param attribute Finest attribute, not the key of the dimension
+     */
+    void setGranularity(RolapCubeDimension dimension, RolapAttribute attribute)
+    {
+        granularityMap.put(dimension, attribute);
+    }
+
+    /**
+     * Returns whether this measure group has at least one level where its
+     * measures are undefined. See {@link #isDefinedAt(RolapCubeLevel)}.
+     */
+    boolean hasUndefinedLevel() {
+        if (hasUndefinedLevel == null) {
+            hasUndefinedLevel = computeHasUndefinedLevel();
+        }
+        return hasUndefinedLevel;
+    }
+
+    private boolean computeHasUndefinedLevel() {
+        for (RolapCubeDimension dimension : cube.getDimensionList()) {
+            for (RolapCubeHierarchy hierarchy : dimension.getHierarchyList()) {
+                for (RolapCubeLevel level : hierarchy.getLevelList()) {
+                    if (!isDefinedAt(level)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns whether the measures of this measure group have a meaning at the
+     * members of a given level.
+     *
+     * <p>They do not if the dimension is not linked to this measure group
+     * (unless this measure group ignores unrelated dimensions), or if the level
+     * cannot be deduced from the attribute at which the facts are known.
+     *
+     * @param level Level
+     * @return Whether measures are defined at the level
+     */
+    boolean isDefinedAt(RolapCubeLevel level) {
+        final RolapCubeDimension dimension = level.cubeDimension;
+        if (level.isAll() || dimension.isMeasures() || dimension.hanger) {
+            return true;
+        }
+        if (!existsLink(dimension)) {
+            return ignoreUnrelatedDimensions;
+        }
+        final RolapAttribute granularity = granularityMap.get(dimension);
+        if (granularity == null) {
+            return true;
+        }
+        Set<RolapAttribute> attributes = knownAttributesMap.get(dimension);
+        if (attributes == null) {
+            attributes = deduceAttributes(dimension, granularity);
+            knownAttributesMap.put(dimension, attributes);
+        }
+        return attributes.contains(level.attribute);
+    }
+
+    /**
+     * Returns whether the measures of this measure group have a meaning at a
+     * given member.
+     *
+     * @param member Member of any hierarchy of the cube
+     * @return Whether measures are defined at the member
+     */
+    public boolean isDefinedAt(RolapMember member) {
+        if (member.isAll()
+            || member.isNull()
+            || member
+            instanceof RestrictedMemberReader.MultiCardinalityDefaultMember)
+        {
+            return true;
+        }
+        final RolapCubeLevel level = member.getLevel();
+        if (isDefinedAt(level)) {
+            return true;
+        }
+        // If a hierarchy has no 'all' member, its default member stands for it
+        // as regards measure groups to which the dimension is not linked.
+        final RolapCubeHierarchy hierarchy = level.getHierarchy();
+        return !existsLink(level.cubeDimension)
+            && !hierarchy.hasAll()
+            && member.equals(hierarchy.getDefaultMember());
+    }
+
+    /**
+     * Returns the attributes whose value is determined by the value of a given
+     * attribute, according to the schema: the attribute itself; those above it
+     * in a hierarchy; its properties; and those whose key is part of its key.
+     */
+    private static Set<RolapAttribute> deduceAttributes(
+        RolapCubeDimension dimension,
+        RolapAttribute granularity)
+    {
+        final Set<RolapAttribute> known = new HashSet<RolapAttribute>();
+        final Deque<RolapAttribute> pending = new ArrayDeque<RolapAttribute>();
+        pending.add(granularity);
+        while (!pending.isEmpty()) {
+            final RolapAttribute attribute = pending.remove();
+            if (!known.add(attribute)) {
+                continue;
+            }
+            for (RolapCubeHierarchy hierarchy : dimension.getHierarchyList()) {
+                final List<RolapAttribute> above =
+                    new ArrayList<RolapAttribute>();
+                for (RolapCubeLevel level : hierarchy.getLevelList()) {
+                    if (level.isAll()) {
+                        continue;
+                    }
+                    if (level.attribute == attribute) {
+                        pending.addAll(above);
+                        break;
+                    }
+                    above.add(level.attribute);
+                }
+            }
+            for (RolapProperty property : attribute.getExplicitProperties()) {
+                if (property.attribute != null) {
+                    pending.add(property.attribute);
+                }
+            }
+            for (RolapAttribute other
+                : dimension.rolapDimension.attributeMap.values())
+            {
+                if (!other.getKeyList().isEmpty()
+                    && attribute.getKeyList().containsAll(other.getKeyList()))
+                {
+                    pending.add(other);
+                }
+            }
+        }
+        return known;
     }
 
     /**

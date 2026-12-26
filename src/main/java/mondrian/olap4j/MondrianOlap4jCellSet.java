@@ -202,7 +202,10 @@ abstract class MondrianOlap4jCellSet
                 throw e;
             }
         }
-        return new MondrianOlap4jCell(pos, this, cell);
+        // Only the XMLA server prefers lists.
+        return cell.isUndefined() && olap4jStatement.olap4jConnection.preferList
+            ? new UndefinedXmlaCell(pos, this, cell)
+            : new MondrianOlap4jCell(pos, this, cell);
     }
 
     private String getBoundsAsString() {

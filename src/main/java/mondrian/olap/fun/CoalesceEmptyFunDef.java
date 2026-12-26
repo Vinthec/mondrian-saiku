@@ -42,11 +42,17 @@ public class CoalesceEmptyFunDef extends FunDefBase {
         }
         return new GenericCalc(call) {
             public Object evaluate(Evaluator evaluator) {
+                Object o = null;
                 for (Calc calc : calcs) {
-                    final Object o = calc.evaluate(evaluator);
-                    if (o != null) {
+                    o = evaluateApart(calc, evaluator);
+                    if (o != null && o != Util.undefinedValue) {
                         return o;
                     }
+                }
+                // Same as the last expression: CoalesceEmpty(a, b) is
+                // equivalent to Iif(IsEmpty(a), b, a).
+                if (o == Util.undefinedValue) {
+                    evaluator.setUndefined();
                 }
                 return null;
             }

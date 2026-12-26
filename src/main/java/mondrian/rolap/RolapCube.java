@@ -344,6 +344,25 @@ public class RolapCube extends CubeBase {
     }
 
     /**
+     * Returns whether every stored measure of this cube has a meaning at a
+     * given member. See {@link RolapMeasureGroup#isDefinedAt(RolapMember)}.
+     *
+     * @param member Member
+     * @return Whether no measure is undefined at the member
+     */
+    public boolean areMeasuresDefinedAt(RolapMember member) {
+        if (member.isMeasure()) {
+            return true;
+        }
+        for (RolapMeasureGroup measureGroup : measureGroupList) {
+            if (!measureGroup.aggregate && !measureGroup.isDefinedAt(member)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Adds a dimension to this cube. Called by RolapSchemaLoader only.
      *
      * @param dimension Dimension

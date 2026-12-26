@@ -972,22 +972,14 @@ public class CrossJoinFunDef extends FunDefBase {
         if (cnt < 0) {
             // no measures found, use standard algorithm
             if (measureSet.isEmpty()) {
-                Object value = evaluator.evaluateCurrent();
-                if (value != null
-                    && !(value instanceof Throwable))
-                {
-                    return true;
-                }
+                return currentHasData(evaluator);
             } else {
                 // Here we evaluate across all measures just to
                 // make sure that the data is all loaded
                 boolean found = false;
                 for (Member measure : measureSet) {
                     evaluator.setContext(measure);
-                    Object value = evaluator.evaluateCurrent();
-                    if (value != null
-                        && !(value instanceof Throwable))
-                    {
+                    if (currentHasData(evaluator)) {
                         found = true;
                     }
                 }
@@ -1003,7 +995,22 @@ public class CrossJoinFunDef extends FunDefBase {
             }
             return found;
         }
-        return false;
+    }
+
+    /**
+     * Returns whether the current cell has a value, as opposed to being empty,
+     * undefined or not loaded yet.
+     */
+    private static boolean currentHasData(Evaluator evaluator) {
+        final boolean outer = evaluator.clearUndefined();
+        final Object value = evaluator.evaluateCurrent();
+        final boolean undefined = evaluator.clearUndefined();
+        if (outer) {
+            evaluator.setUndefined();
+        }
+        return value != null
+            && !undefined
+            && !(value instanceof Throwable);
     }
 
     private static class StarCrossJoinResolver extends MultiResolver {

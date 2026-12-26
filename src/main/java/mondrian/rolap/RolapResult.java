@@ -1006,6 +1006,7 @@ public class RolapResult extends ResultBase {
         int attempt = 0;
         final int savepoint = evaluator.savepoint();
         boolean dirty = batchingReader.isDirty();
+        final boolean outer = evaluator.clearUndefined();
         try {
             while (true) {
                 evaluator.restore(savepoint);
@@ -1047,10 +1048,16 @@ public class RolapResult extends ResultBase {
 
             evaluator.restore(savepoint);
             evaluator.setCellReader(aggregatingReader);
+            // Only the last evaluation tells whether the expression is
+            // undefined; the previous ones lacked some values.
+            evaluator.clearUndefined();
             final Object o = calc.evaluate(evaluator);
             return o;
         } finally {
             evaluator.restore(savepoint);
+            if (outer) {
+                evaluator.setUndefined();
+            }
         }
     }
 
@@ -1069,8 +1076,12 @@ public class RolapResult extends ResultBase {
                 final int savepoint = revaluator.savepoint();
                 revaluator.setContext(members);
                 Object o;
+                boolean undefined = false;
+                revaluator.clearUndefined();
                 try {
                     o = revaluator.evaluateCurrent();
+                    undefined = revaluator.clearUndefined()
+                        && !(o instanceof Throwable);
                 } catch (MondrianEvaluationException e) {
                     LOGGER.warn("Mondrian: exception in executeStripe.", e);
                     o = e;
@@ -1122,7 +1133,7 @@ public class RolapResult extends ResultBase {
                     LOGGER.warn("Mondrian: exception in executeStripe.", e);
                 }
                 if (o != RolapUtil.valueNotReadyException) {
-                    ci.value = o;
+                    ci.value = undefined ? Util.undefinedValue : o;
                 }
             }
         } else {
@@ -1566,9 +1577,18 @@ public class RolapResult extends ResultBase {
             }
             // Set value to a sentinel, so we can detect cyclic evaluation.
             slot.setCachedDefaultValue(CycleSentinel);
+            final boolean outer = undefined;
+            undefined = false;
             value =
                 result.evaluateExp(
                     slot.getDefaultValueCalc(), result.slicerEvaluator);
+            if (undefined) {
+                // Do not cache the value, because the slot cannot tell that it
+                // is undefined.
+                slot.setCachedDefaultValue(null);
+                return value;
+            }
+            undefined = outer;
             if (value == null) {
                 liftedValue = NullSentinel;
             } else {
@@ -1750,6 +1770,11 @@ public class RolapResult extends ResultBase {
          * @return formatted value of the Cell
          */
         String getFormatValue() {
+            if (value == Util.undefinedValue) {
+                // Not the same as an empty cell, to which the format string may
+                // give a text, such as "0".
+                return "";
+            }
             return valueFormatter.format(value, formatString);
         }
     }

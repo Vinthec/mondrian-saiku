@@ -4217,6 +4217,29 @@ PARENT&#160;&#160;&#160;&#160;CHILD&#160;&#160;&#160;&#160;DISTANCE<br/>
                 key attribute is used.
             </Doc>
         </Attribute>
+        <Attribute name="granularityAttribute" required="false">
+            <Doc>
+                Name of the attribute that gives the finest level of detail at
+                which the facts are known in this dimension. Not required; if
+                not specified, it is the attribute that is referenced by the
+                foreign key if a hierarchy has a level below that attribute,
+                otherwise the key of the dimension.
+
+                <p>Specify it if the foreign key references rows that stand for
+                a coarser member. For example, if targets are set by month, and
+                the time dimension has a row for each day plus a row for each
+                month, then the targets reference the latter, and their
+                granularity attribute is 'Month'.</p>
+
+                <p>It does not affect how tables are joined. It tells where the
+                measures are undefined, if the property
+                'mondrian.olap.DistinguishUndefinedCells' is set: at every
+                attribute that cannot be deduced from this one. An attribute can
+                be deduced from another if it is above it in a hierarchy, if it
+                is one of its properties, or if its key columns are part of the
+                other's key.</p>
+            </Doc>
+        </Attribute>
         <Object name="foreignKey" type="ForeignKey" required="false">
             <Doc>
                 Column in the fact table that links to this attribute (or

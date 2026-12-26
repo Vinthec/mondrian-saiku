@@ -157,7 +157,7 @@ class FilterFunDef extends FunDefBase {
                 TupleCursor cursor = list.tupleCursor();
                 while (cursor.forward()) {
                     cursor.setContext(evaluator);
-                    if (bcalc.evaluateBoolean(evaluator)) {
+                    if (holds(bcalc, evaluator)) {
                         result.addCurrent(cursor);
                     }
                 }
@@ -190,7 +190,7 @@ class FilterFunDef extends FunDefBase {
                 TupleCursor cursor = members.tupleCursor();
                 while (cursor.forward()) {
                     cursor.setContext(evaluator);
-                    if (bcalc.evaluateBoolean(evaluator)) {
+                    if (holds(bcalc, evaluator)) {
                         result.addCurrent(cursor);
                     }
                 }
@@ -230,7 +230,7 @@ class FilterFunDef extends FunDefBase {
                             while (cursor.forward()) {
                                 Locus.peek().execution.checkCancelOrTimeout();
                                 cursor.setContext(evaluator2);
-                                if (bcalc.evaluateBoolean(evaluator2)) {
+                                if (holds(bcalc, evaluator2)) {
                                     return true;
                                 }
                             }
@@ -323,7 +323,7 @@ class FilterFunDef extends FunDefBase {
                 final TupleCursor cursor = members0.tupleCursor();
                 while (cursor.forward()) {
                     cursor.setContext(evaluator);
-                    if (bcalc.evaluateBoolean(evaluator)) {
+                    if (holds(bcalc, evaluator)) {
                         result.addCurrent(cursor);
                     }
                 }
@@ -357,7 +357,7 @@ class FilterFunDef extends FunDefBase {
                 final TupleCursor cursor = members0.tupleCursor();
                 while (cursor.forward()) {
                     cursor.setContext(evaluator);
-                    if (bcalc.evaluateBoolean(evaluator)) {
+                    if (holds(bcalc, evaluator)) {
                         result.addCurrent(cursor);
                     }
                 }

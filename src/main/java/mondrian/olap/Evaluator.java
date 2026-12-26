@@ -475,6 +475,41 @@ public interface Evaluator {
     boolean currentIsEmpty();
 
     /**
+     * Records that the expression being evaluated is undefined, because it has
+     * read a stored measure where that measure has no meaning (see
+     * {@link MondrianProperties#DistinguishUndefinedCells}).
+     *
+     * <p>Being undefined is a side effect of the evaluation, not a value: the
+     * measure evaluates to null as usual, and whatever functions and types the
+     * expression uses, it is undefined as a whole. Thus a function does not
+     * need to know about undefined values, unless it must not let those of an
+     * argument spread to its own result. Such a function evaluates the
+     * argument apart:
+     *
+     * <blockquote><pre>
+     * final boolean outer = evaluator.clearUndefined();
+     * final Object o = calc.evaluate(evaluator);
+     * final boolean undefined = evaluator.clearUndefined();
+     * if (outer) {
+     *     evaluator.setUndefined();
+     * }</pre></blockquote>
+     */
+    default void setUndefined() {
+        // An evaluator that never encounters undefined values has no state.
+    }
+
+    /**
+     * Returns whether the expression being evaluated is undefined, and forgets
+     * it.
+     *
+     * @see #setUndefined()
+     * @return Whether an undefined value has been read since the last call
+     */
+    default boolean clearUndefined() {
+        return false;
+    }
+
+    /**
      * Returns the member that was the current evaluation context for a
      * particular hierarchy before the most recent change in context.
      *

@@ -1897,6 +1897,10 @@ public class RolapSchemaLoader {
                         measureGroup,
                         dimension,
                         (MondrianDef.ForeignKeyLink) xmlDimensionLink);
+                    setGranularity(
+                        measureGroup,
+                        dimension,
+                        (MondrianDef.ForeignKeyLink) xmlDimensionLink);
                     RolapCubeDimension closedDimension =
                         findClosedPeerDimension(dimension);
                     if (closedDimension != null) {
@@ -2921,6 +2925,66 @@ public class RolapSchemaLoader {
         measureGroup.addBridgeInfo(
             dimension,
             new RolapMeasureGroup.BridgeInfo(weighted, weightColumn));
+    }
+
+    /**
+     * Records the attribute at which the facts of a measure group are known,
+     * if it is not the key of the dimension.
+     */
+    private void setGranularity(
+        RolapMeasureGroup measureGroup,
+        RolapCubeDimension dimension,
+        MondrianDef.ForeignKeyLink xmlForeignKeyLink)
+    {
+        final Map<String, RolapAttribute> attributes =
+            dimension.rolapDimension.attributeMap;
+        final RolapAttribute attribute;
+        if (xmlForeignKeyLink.granularityAttribute != null) {
+            attribute = attributes.get(xmlForeignKeyLink.granularityAttribute);
+            if (attribute == null) {
+                getHandler().error(
+                    "Invalid granularityAttribute '"
+                    + xmlForeignKeyLink.granularityAttribute
+                    + "' in ForeignKeyLink. Dimension '"
+                    + dimension.getName()
+                    + "' has no such attribute.",
+                    xmlForeignKeyLink,
+                    "granularityAttribute");
+            }
+        } else {
+            // If invalid, addForeignKeyLink has given an error.
+            final RolapAttribute referenced =
+                attributes.get(xmlForeignKeyLink.attribute);
+            // An attribute that has nothing below it is an alternate key of the
+            // dimension, for instance the date of a day.
+            attribute =
+                hasLevelBelow(dimension, referenced) ? referenced : null;
+        }
+        if (attribute != null
+            && attribute != dimension.rolapDimension.keyAttribute)
+        {
+            measureGroup.setGranularity(dimension, attribute);
+        }
+    }
+
+    /**
+     * Returns whether a hierarchy of the dimension has a level below a given
+     * attribute.
+     */
+    private static boolean hasLevelBelow(
+        RolapCubeDimension dimension,
+        RolapAttribute attribute)
+    {
+        for (RolapCubeHierarchy hierarchy : dimension.getHierarchyList()) {
+            boolean found = false;
+            for (RolapCubeLevel level : hierarchy.getLevelList()) {
+                if (found) {
+                    return true;
+                }
+                found = !level.isAll() && level.attribute == attribute;
+            }
+        }
+        return false;
     }
 
     private void addForeignKeyLink(

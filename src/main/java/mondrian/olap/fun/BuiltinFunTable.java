@@ -1602,15 +1602,8 @@ public class BuiltinFunTable extends FunTableImpl {
                 return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
                 {
                     public boolean evaluateBoolean(Evaluator evaluator) {
-                        boolean b0 = calc0.evaluateBoolean(evaluator);
-                        // don't short-circuit evaluation if we're evaluating
-                        // the axes; that way, we can combine all measures
-                        // referenced in the AND expression in a single query
-                        if (!evaluator.isEvalAxes() && !b0) {
-                            return false;
-                        }
-                        boolean b1 = calc1.evaluateBoolean(evaluator);
-                        return b0 && b1;
+                        return evaluateJunction(
+                            calc0, calc1, evaluator, false);
                     }
                 };
             }
@@ -1632,15 +1625,8 @@ public class BuiltinFunTable extends FunTableImpl {
                 return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
                 {
                     public boolean evaluateBoolean(Evaluator evaluator) {
-                        boolean b0 = calc0.evaluateBoolean(evaluator);
-                        // don't short-circuit evaluation if we're evaluating
-                        // the axes; that way, we can combine all measures
-                        // referenced in the OR expression in a single query
-                        if (!evaluator.isEvalAxes() && b0) {
-                            return true;
-                        }
-                        boolean b1 = calc1.evaluateBoolean(evaluator);
-                        return b0 || b1;
+                        return evaluateJunction(
+                            calc0, calc1, evaluator, true);
                     }
                 };
             }

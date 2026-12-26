@@ -21,6 +21,7 @@ import org.olap4j.*;
 import org.olap4j.metadata.Property;
 
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -32,7 +33,7 @@ import java.util.List;
  * @author jhyde
  * @since May 24, 2007
  */
-class MondrianOlap4jCell implements Cell {
+class MondrianOlap4jCell implements Cell, OlapWrapper {
     private final int[] coordinates;
     private final MondrianOlap4jCellSet olap4jCellSet;
     private final RolapCell cell;
@@ -55,6 +56,27 @@ class MondrianOlap4jCell implements Cell {
         this.coordinates = coordinates;
         this.olap4jCellSet = olap4jCellSet;
         this.cell = cell;
+    }
+
+    /**
+     * Unwraps the cell. For example, the following tells whether a cell is
+     * undefined, as opposed to being empty:
+     *
+     * <blockquote><code>((OlapWrapper) cell).unwrap(mondrian.olap.Cell.class)
+     * .isUndefined()</code></blockquote>
+     */
+    public <T> T unwrap(Class<T> iface) throws SQLException {
+        if (iface.isInstance(this)) {
+            return iface.cast(this);
+        } else if (iface.isInstance(cell)) {
+            return iface.cast(cell);
+        }
+        throw olap4jCellSet.olap4jStatement.olap4jConnection.helper
+            .createException(this, "does not implement '" + iface + "'");
+    }
+
+    public boolean isWrapperFor(Class<?> iface) {
+        return iface.isInstance(this) || iface.isInstance(cell);
     }
 
     public CellSet getCellSet() {

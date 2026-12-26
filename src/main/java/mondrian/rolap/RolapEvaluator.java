@@ -71,6 +71,17 @@ public class RolapEvaluator implements Evaluator {
      */
     private static final Object nullResult = new Object();
 
+    /**
+     * Wrapper that represents undefined results in the expression cache.
+     */
+    private static class UndefinedResult {
+        final Object result;
+
+        UndefinedResult(Object result) {
+            this.result = result;
+        }
+    }
+
     private final RolapMember[] currentMembers;
     private final RolapEvaluator parent;
     protected CellReader cellReader;
@@ -249,6 +260,14 @@ public class RolapEvaluator implements Evaluator {
         if (measureGroup.ignoreUnrelatedDimensions) {
             return false;
         }
+        if (root.distinguishUndefined) {
+            for (Member member : members) {
+                if (!measureGroup.isDefinedAt((RolapMember) member)) {
+                    setUndefined();
+                    return true;
+                }
+            }
+        }
         return measureGroup
             .nonJoiningDimensions(Arrays.asList(members))
             .iterator()
@@ -259,7 +278,60 @@ public class RolapEvaluator implements Evaluator {
         return nativeEnabled;
     }
 
+    public final void setUndefined() {
+        root.undefined = true;
+    }
+
+    public final boolean clearUndefined() {
+        final boolean undefined = root.undefined;
+        root.undefined = false;
+        return undefined;
+    }
+
+    /**
+     * Returns whether the current measure is a stored measure that has no
+     * meaning in the current context.
+     */
+    private boolean isStoredMeasureUndefined() {
+        final RolapMeasureGroup measureGroup = getMeasureGroup();
+        if (measureGroup == null || !measureGroup.hasUndefinedLevel()) {
+            return false;
+        }
+        final RolapMember[] members = getNonAllMembers();
+        for (int i = 1; i < members.length; i++) {
+            if (!measureGroup.isDefinedAt(members[i])) {
+                return true;
+            }
+        }
+        if (aggregationLists != null) {
+            for (List<List<Member>> aggregationList : aggregationLists) {
+                for (List<Member> tuple : aggregationList) {
+                    for (Member member : tuple) {
+                        if (!member.isMeasure()
+                            && !measureGroup.isDefinedAt((RolapMember) member))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     public boolean currentIsEmpty() {
+        // An undefined cell is empty, and testing it does not make the
+        // expression that performs the test undefined.
+        final boolean outer = clearUndefined();
+        final boolean empty = currentIsEmptyInternal();
+        final boolean undefined = clearUndefined();
+        if (outer) {
+            setUndefined();
+        }
+        return empty || undefined;
+    }
+
+    private boolean currentIsEmptyInternal() {
         // If a cell evaluates to null, it is always deemed empty.
         Object o = evaluateCurrent();
         if (o == Util.nullValue || o == null) {
@@ -690,6 +762,10 @@ public class RolapEvaluator implements Evaluator {
         RolapCalculation maxSolveMember;
         switch (calculationCount) {
         case 0:
+            if (root.distinguishUndefined && isStoredMeasureUndefined()) {
+                setUndefined();
+                return null;
+            }
             final Object o = cellReader.get(this);
             if (o == Util.nullValue) {
                 return null;
@@ -984,7 +1060,12 @@ public class RolapEvaluator implements Evaluator {
         if (result == null) {
             boolean aggCacheDirty = cellReader.isDirty();
             int aggregateCacheMissCountBefore = cellReader.getMissCount();
+            final boolean outer = clearUndefined();
             result = cacheDescriptor.evaluate(this);
+            final boolean undefined = clearUndefined();
+            if (outer || undefined) {
+                setUndefined();
+            }
             int aggregateCacheMissCountAfter = cellReader.getMissCount();
 
             boolean isValidResult;
@@ -1003,11 +1084,18 @@ public class RolapEvaluator implements Evaluator {
                 // evaluation uses missing aggregates.
                 isValidResult = false;
             }
+            final Object cached = result == null ? nullResult : result;
             root.putCacheResult(
                 key,
-                result == null ? nullResult : result,
+                undefined ? new UndefinedResult(cached) : cached,
                 isValidResult);
-        } else if (result == nullResult) {
+            return result;
+        }
+        if (result instanceof UndefinedResult) {
+            setUndefined();
+            result = ((UndefinedResult) result).result;
+        }
+        if (result == nullResult) {
             result = null;
         }
 

@@ -10,10 +10,15 @@
 */
 package mondrian.rolap;
 
+import mondrian.mdx.*;
 import mondrian.olap.*;
+import mondrian.olap.type.*;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Composite of {@link RolapNative}s. Uses chain of responsibility
@@ -53,6 +58,14 @@ public class RolapNativeRegistry extends RolapNative {
             return null;
         }
 
+        // SQL has no notion of an undefined cell. If the function may encounter
+        // one, evaluate it in memory.
+        if (evaluator.root.distinguishUndefined
+            && mightReadUndefinedCell(evaluator, args))
+        {
+            return null;
+        }
+
         NativeEvaluator ne = rn.createEvaluator(evaluator, fun, args);
 
         if (ne != null) {
@@ -62,6 +75,126 @@ public class RolapNativeRegistry extends RolapNative {
             }
         }
         return ne;
+    }
+
+    /**
+     * Returns whether evaluating a function might read a stored measure where
+     * it is undefined.
+     *
+     * <p>Errs on the side of caution. Considers all measures used by the query
+     * or by the arguments, at the levels of the current context and at all
+     * levels that occur in the arguments.
+     *
+     * @param evaluator Evaluation context
+     * @param args Arguments of the function
+     * @return Whether an undefined cell might be read
+     */
+    private static boolean mightReadUndefinedCell(
+        RolapEvaluator evaluator, Exp[] args)
+    {
+        final MeasureAndLevelFinder finder = new MeasureAndLevelFinder();
+        finder.add(evaluator.getMembers()[0]);
+        for (Member measure : evaluator.getQuery().getMeasuresMembers()) {
+            finder.add(measure);
+        }
+        for (Exp arg : args) {
+            finder.add(arg);
+        }
+        for (RolapMeasureGroup measureGroup : finder.measureGroups) {
+            if (!measureGroup.hasUndefinedLevel()) {
+                continue;
+            }
+            for (RolapCubeLevel level : finder.levels) {
+                if (!measureGroup.isDefinedAt(level)) {
+                    return true;
+                }
+            }
+            for (RolapMember member : evaluator.getNonAllMembers()) {
+                if (!measureGroup.isDefinedAt(member)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Finds the measure groups and the levels that an expression uses,
+     * including through calculated members and named sets.
+     */
+    private static class MeasureAndLevelFinder extends MdxVisitorImpl {
+        final Set<RolapMeasureGroup> measureGroups =
+            new LinkedHashSet<RolapMeasureGroup>();
+        final Set<RolapCubeLevel> levels = new LinkedHashSet<RolapCubeLevel>();
+        private final Set<OlapElement> expanded = new HashSet<OlapElement>();
+
+        void add(Exp exp) {
+            addType(exp.getType());
+            exp.accept(this);
+        }
+
+        void add(Member member) {
+            if (member instanceof RolapStoredMeasure) {
+                measureGroups.add(
+                    ((RolapStoredMeasure) member).getMeasureGroup());
+            } else if (member.isCalculated()) {
+                if (expanded.add(member) && member.getExpression() != null) {
+                    add(member.getExpression());
+                }
+            } else {
+                add(member.getLevel());
+            }
+        }
+
+        private void add(Level level) {
+            levels.add((RolapCubeLevel) level);
+        }
+
+        private void add(Hierarchy hierarchy) {
+            for (Level level : hierarchy.getLevelList()) {
+                add(level);
+            }
+        }
+
+        /** Adds the levels of the members that an expression may return. */
+        private void addType(Type type) {
+            if (type instanceof SetType) {
+                addType(((SetType) type).getElementType());
+            } else if (type instanceof TupleType) {
+                for (Type elementType : ((TupleType) type).elementTypes) {
+                    addType(elementType);
+                }
+            } else if (type instanceof MemberType) {
+                if (type.getLevel() != null) {
+                    add(type.getLevel());
+                } else if (type.getHierarchy() != null) {
+                    add(type.getHierarchy());
+                }
+            }
+        }
+
+        public Object visit(ResolvedFunCall call) {
+            addType(call.getType());
+            return null;
+        }
+
+        public Object visit(MemberExpr memberExpr) {
+            add(memberExpr.getMember());
+            return null;
+        }
+
+        public Object visit(LevelExpr levelExpr) {
+            add(levelExpr.getLevel());
+            return null;
+        }
+
+        public Object visit(NamedSetExpr namedSetExpr) {
+            final NamedSet namedSet = namedSetExpr.getNamedSet();
+            if (expanded.add(namedSet)) {
+                add(namedSet.getExp());
+            }
+            return null;
+        }
     }
 
     public void register(String funName, RolapNative rn) {
