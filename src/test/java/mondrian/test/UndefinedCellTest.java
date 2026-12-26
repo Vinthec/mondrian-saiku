@@ -25,7 +25,7 @@ import java.util.*;
 
 /**
  * Test case for undefined cells, that is, cells that use a stored measure where
- * it has no meaning. See
+ * it has no meaning, or an operation that has no mathematical result. See
  * {@link mondrian.olap.MondrianProperties#DistinguishUndefinedCells}.
  *
  * <p>In the cube of this test, [Unit Sales] is known by day and by customer,
@@ -39,6 +39,16 @@ public class UndefinedCellTest extends FoodMartTestCase {
     /** The month that contains {@link #DAY}. */
     private static final String MONTH = "[Time].[Calendar].[1997].[Q2].[6]";
     private static final String DAY = MONTH + ".[4]";
+    /** Day with 379 units sold, including 26 of baking goods. */
+    private static final String BAKING_DAY = MONTH + ".[1]";
+    /** Day with 50 units sold, but no baking goods. */
+    private static final String OTHER_DAY = MONTH + ".[24]";
+    /** Day without sales. */
+    private static final String CLOSED_DAY = MONTH + ".[8]";
+    private static final String THREE_DAYS =
+        "{" + BAKING_DAY + ", " + CLOSED_DAY + ", " + OTHER_DAY + "}";
+    private static final String RATE = "[Measures].[Baking Rate]";
+
     private static final String WEEK = "[Time].[Weekly].[1997].[24]";
     private static final String WOMEN = "[Customer].[Gender].[F]";
 
@@ -106,6 +116,11 @@ public class UndefinedCellTest extends FoodMartTestCase {
             + "    <MeasureGroup name='Sales' table='sales_fact_1997'>\n"
             + "      <Measures>\n"
             + "        <Measure name='Unit Sales' column='unit_sales' aggregator='sum' formatString='#'/>\n"
+            + "        <Measure name='Average Units' column='unit_sales' aggregator='avg'/>\n"
+            + "        <Measure name='Least Units' column='unit_sales' aggregator='min'/>\n"
+            + "        <Measure name='Most Units' column='unit_sales' aggregator='max'/>\n"
+            + "        <Measure name='Sale Count' column='unit_sales' aggregator='count'/>\n"
+            + "        <Measure name='Buyers' column='customer_id' aggregator='distinct-count'/>\n"
             + "      </Measures>\n"
             + "      <DimensionLinks>\n"
             + "        <ForeignKeyLink dimension='Time' foreignKeyColumn='time_id'/>\n"
@@ -127,6 +142,10 @@ public class UndefinedCellTest extends FoodMartTestCase {
             + "  </MeasureGroups>\n"
             + "  <CalculatedMembers>\n"
             + "    <CalculatedMember name='Gap' dimension='Measures' formula='[Measures].[Unit Sales] - [Measures].[Target]'/>\n"
+            + "    <CalculatedMember name='Baking' dimension='Measures' formula='([Measures].[Unit Sales], [Product].[Products].[Food].[Baking Goods])'/>\n"
+            + "    <CalculatedMember name='Baking Rate' dimension='Measures' formula='[Measures].[Baking] / [Measures].[Unit Sales]'/>\n"
+            + "    <CalculatedMember name='Monthly Share' dimension='Measures' formula='[Measures].[Unit Sales] / ([Measures].[Unit Sales], [Time].[Calendar].[1997].[Q2].[6])'/>\n"
+            + "    <CalculatedMember name='Progress' dimension='Measures' formula='[Measures].[Unit Sales] / 1000'/>\n"
             + "  </CalculatedMembers>\n"
             + "</Cube>\n";
     }
@@ -271,6 +290,248 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertSet(
             "BottomCount({[Customer].[Gender].Members}, 1, " + TARGET + ")",
             "F");
+
+        final String empty = at(SALES, CLOSED_DAY);
+        assertEmpty(empty + " / 1000");
+        assertEmpty(empty + " / 0");
+        assertEmpty("Avg({" + CLOSED_DAY + "}, " + SALES + ")");
+        assertEmpty(at("[Measures].[Average Units]", CLOSED_DAY));
+        final Object infinity =
+            getTestContext().executeExprRaw("1 / " + empty).getValue();
+        assertEquals(Double.POSITIVE_INFINITY, infinity);
+    }
+
+    // ~ Operations that have no result ---------------------------------------
+
+    public void testDivision() {
+        final String zero = "(" + at(SALES, DAY) + " - " + at(SALES, DAY) + ")";
+        final String empty = at(SALES, CLOSED_DAY);
+        for (boolean nullDenominatorProducesNull
+            : new boolean[] {false, true})
+        {
+            propSaver.set(
+                propSaver.props.NullDenominatorProducesNull,
+                nullDenominatorProducesNull);
+            for (String numerator : new String[] {"5", "-5", zero, empty}) {
+                for (String denominator : new String[] {"0", zero, empty}) {
+                    assertUndefined(numerator + " / " + denominator);
+                }
+            }
+            assertUndefined("1 + 5 / " + zero);
+            assertUndefined("Iif(5 / " + zero + " > 0, 1, 2)");
+            assertUndefined("Iif(NOT 5 / " + zero + " > 0, 1, 2)");
+            assertValue("CoalesceEmpty(5 / " + zero + ", 7)", "7");
+            assertValue("Iif(" + zero + " = 0, 7, 5 / " + zero + ")", "7");
+
+            // An empty numerator counts as zero.
+            assertValue(empty + " / 1000", "0");
+            assertValue(empty + " / " + at(SALES, DAY), "0");
+            assertValue("Iif(IsEmpty(" + empty + " / 1000), 1, 2)", "2");
+            assertValue(zero + " / 1000", "0");
+            assertUndefined(at(TARGET, DAY) + " / 1000");
+        }
+    }
+
+    public void testRateAndAverage() {
+        assertSame(at(RATE, BAKING_DAY), "26 / 379");
+        assertValue(at(RATE, OTHER_DAY), "0");
+        assertUndefined(at(RATE, CLOSED_DAY));
+        // The day without baking goods weighs in the average.
+        assertSame(
+            "Avg({" + BAKING_DAY + ", " + OTHER_DAY + "}, " + RATE + ")",
+            "26 / 379 / 2");
+        assertUndefined("Avg(" + THREE_DAYS + ", " + RATE + ")");
+        assertSame(
+            "Avg(Filter(" + THREE_DAYS + ", NOT IsEmpty(" + RATE + ")), "
+            + RATE + ")",
+            "26 / 379 / 2");
+    }
+
+    /**
+     * The rate of several members is the ratio of their totals. It is defined,
+     * even though the rate of one of them is not.
+     */
+    public void testRateOfSeveralMembers() {
+        assertSame(
+            at(RATE, MONTH),
+            at("[Measures].[Baking]", MONTH) + " / " + at(SALES, MONTH));
+        final String select = "select {" + RATE + "} on 0";
+        final String member = "with member [Time].[Calendar].[T] as ";
+        final String memberRow = select + ", {[Time].[Calendar].[T]} on 1";
+        final String visualTotals =
+            select + ", VisualTotals({" + MONTH + ", " + BAKING_DAY + ", "
+            + CLOSED_DAY + ", " + OTHER_DAY + "}) on 1";
+        for (SolveOrderMode mode : SolveOrderMode.values()) {
+            propSaver.set(propSaver.props.SolveOrderMode, mode.name());
+            assertRate(select, THREE_DAYS);
+            assertRate(
+                select + ", {[Customer].[Gender].[All Gender]} on 1",
+                THREE_DAYS);
+            assertRate(
+                member + "Aggregate(" + THREE_DAYS + ") " + memberRow, null);
+            assertRate(
+                "with set [S] as " + THREE_DAYS
+                + " member [Time].[Calendar].[T] as Aggregate([S]) "
+                + memberRow,
+                null);
+            assertRate(
+                member + "Aggregate(" + THREE_DAYS + ") " + select,
+                "[Time].[Calendar].[T]");
+        }
+        // The aggregate must be evaluated before the ratio.
+        propSaver.set(
+            propSaver.props.SolveOrderMode, SolveOrderMode.SCOPED.name());
+        assertRate(visualTotals, null);
+        assertRate(
+            member + "Aggregate(" + THREE_DAYS + "), solve_order = 10 "
+            + memberRow,
+            null);
+    }
+
+    /** Asserts that the first cell is the rate of {@link #THREE_DAYS}. */
+    private void assertRate(String select, String slicer) {
+        final Result result = getTestContext().executeQuery(
+            select + " from [Sales and Targets]"
+            + (slicer == null ? "" : " where " + slicer));
+        final Cell cell = result.getCell(new int[result.getAxes().length]);
+        assertFalse(select, cell.isUndefined());
+        assertEquals(
+            select,
+            26d / 429d, ((Number) cell.getValue()).doubleValue(), 1e-12);
+    }
+
+    public void testAggregateOfNothing() {
+        final String day = "{" + CLOSED_DAY + "}";
+        final String none = "Filter({" + DAY + "}, 1 = 0)";
+        for (String set : new String[] {day, none}) {
+            for (String function : new String[] {
+                "Avg", "Min", "Max", "Median", "Stdev", "StdevP", "Var",
+                "VarP", "LinRegSlope", "LinRegR2"})
+            {
+                assertUndefined(function + "(" + set + ", " + SALES + ")");
+            }
+            assertUndefined("Percentile(" + set + ", " + SALES + ", 25)");
+            assertUndefined(
+                "Correlation(" + set + ", " + SALES + ", " + SALES + ")");
+            assertUndefined(
+                "Covariance(" + set + ", " + SALES + ", " + SALES + ")");
+            for (String measure : new String[] {"Average", "Least", "Most"}) {
+                assertUndefined(
+                    "Aggregate(" + set + ", [Measures].[" + measure
+                    + " Units])");
+            }
+            assertEmpty("Sum(" + set + ", " + SALES + ")");
+            assertEmpty("Aggregate(" + set + ", " + SALES + ")");
+        }
+        assertValue("Count(" + none + ")", "0");
+        // too few values
+        final String one = "{" + DAY + "}";
+        assertUndefined("Stdev(" + one + ", " + SALES + ")");
+        assertUndefined("LinRegVariance(" + one + ", " + SALES + ")");
+        assertUndefined("LinRegR2(" + one + ", " + SALES + ")");
+        assertValue("StdevP(" + one + ", " + SALES + ")", "0");
+        // An empty value among others is ignored.
+        assertValue("Min(" + THREE_DAYS + ", " + SALES + ")", "50");
+        assertValue("Max(" + THREE_DAYS + ", " + SALES + ")", "379");
+    }
+
+    public void testStoredAggregateOfNothing() {
+        for (String measure : new String[] {
+            "[Measures].[Average Units]",
+            "[Measures].[Least Units]",
+            "[Measures].[Most Units]"})
+        {
+            assertUndefined(at(measure, CLOSED_DAY));
+            assertUndefined(at(measure, EMPTY_MONTH));
+            assertUndefined("1 + " + at(measure, CLOSED_DAY));
+            final Cell cell =
+                getTestContext().executeExprRaw(at(measure, OTHER_DAY));
+            assertFalse(cell.isUndefined());
+            assertFalse(cell.isNull());
+        }
+        for (String measure : new String[] {
+            SALES, "[Measures].[Sale Count]", "[Measures].[Buyers]"})
+        {
+            assertEmpty(at(measure, CLOSED_DAY));
+        }
+    }
+
+    /** Any function is undefined if its result is not a number. */
+    public void testFunctionsWithoutResult() {
+        for (String expression : new String[] {
+            "Log(0)", "Log(-1)", "Sqr(-1)", "Exp(1000)",
+            "1.0E300 * 1.0E300", "- (1.0E300 * 1.0E300)"})
+        {
+            assertUndefined(expression);
+            assertUndefined("Iif(" + expression + " > 0, 1, 2)");
+            assertUndefined("Iif(" + expression + " <= 0, 1, 2)");
+        }
+        assertValue("Log(1)", "0");
+        assertValue("Sqr(4)", "2");
+    }
+
+    /** A ratio that is zero for want of data does not add rows. */
+    public void testNonEmptyRatio() {
+        final String[][] tests = {
+            // The denominator is not a fact of the day.
+            {"[Measures].[Progress]", "1", "24"},
+            {"[Measures].[Monthly Share]", "1", "24"},
+            // Something was sold: the rate is zero.
+            {RATE, "1", "24"},
+            {RATE + " * 2", "1", "24"},
+            // Same as when undefined cells are not distinguished.
+            {"[Measures].[Progress] + 1", "1", "8", "24"},
+            {"Cache([Measures].[Progress])", "1", "24"},
+            {"Cache(" + RATE + ")", "1", "24"},
+            {"[Measures].[Average Units]", "1", "24"},
+            {"1 / " + SALES, "1", "24"},
+        };
+        for (String[] test : tests) {
+            final List<String> expected =
+                Arrays.asList(test).subList(1, test.length);
+            for (String rows : new String[] {
+                THREE_DAYS,
+                "Crossjoin(" + THREE_DAYS + ", {[Customer].[Gender].[M]})",
+                "NonEmptyCrossJoin("
+                + THREE_DAYS + ", {[Customer].[Gender].[M]})"})
+            {
+                if (expected.size() == 3 && !rows.equals(THREE_DAYS)) {
+                    // A crossjoin keeps only the tuples that have facts.
+                    continue;
+                }
+                final Result result = getTestContext().executeQuery(
+                    "with member [Measures].[X] as " + test[0] + "\n"
+                    + "select {[Measures].[X]} on 0,\n"
+                    + " non empty " + rows + " on 1\n"
+                    + "from [Sales and Targets]");
+                final List<String> actual = new ArrayList<String>();
+                for (Position p : result.getAxes()[1].getPositions()) {
+                    actual.add(p.get(0).getName());
+                }
+                assertEquals(test[0] + " / " + rows, expected, actual);
+            }
+        }
+        assertSame(
+            at(SALES,
+                "LastNonEmpty({" + OTHER_DAY + ", " + CLOSED_DAY
+                + "}, [Measures].[Progress])"),
+            "50");
+    }
+
+    /** A named set whose first use is to test whether there is data. */
+    public void testNamedSetTestingData() {
+        final Result result = getTestContext().executeQuery(
+            "with set [S] as\n"
+            + "  Filter(" + THREE_DAYS + ", [Measures].[Progress] = 0)\n"
+            + "member [Measures].[X] as\n"
+            + "  Iif([Measures].[Progress] = 0, 0, Count([S]))\n"
+            + "member [Measures].[Y] as Count([S])\n"
+            + "select {[Measures].[X], [Measures].[Y]} on 0,\n"
+            + "  non empty {" + CLOSED_DAY + "} on 1\n"
+            + "from [Sales and Targets]");
+        assertEquals(
+            1,
+            ((Number) result.getCell(new int[] {1, 0}).getValue()).intValue());
     }
 
     // ~ Expressions ----------------------------------------------------------
@@ -437,8 +698,9 @@ public class UndefinedCellTest extends FoodMartTestCase {
             "{" + DAY + ", " + EMPTY_MONTH + ", " + MONTH
             + ", [Time].[Calendar].[1997].[Q3].[7]}";
         final String big =
-            "Iif([Time].[Calendar].CurrentMember.Name = \"7\", 2, 1) * "
-            + TARGET + " / " + TARGET;
+            "Iif(" + TARGET + " > 0,"
+            + " Iif([Time].[Calendar].CurrentMember.Name = \"7\", 2, 1), "
+            + TARGET + ")";
         assertSet("Order(" + set + ", " + big + ", BDESC)",
             "7", "6", "12", "4");
         assertSet("Order(" + set + ", " + big + ", BASC)",
@@ -603,6 +865,15 @@ public class UndefinedCellTest extends FoodMartTestCase {
             + ", {[Product].[Products].[Product Family].Members})",
             "Filter(Crossjoin({" + TARGET + "}, " + days
             + "), NOT IsEmpty(" + TARGET + "))",
+            "Filter(" + days + ", [Measures].[Progress] < 0.1)",
+            "Filter(" + days + ", " + SALES + " / 1000 < 0.1)",
+            "Filter(" + days + ", 100 / " + SALES + " > 1)",
+            "Filter(" + days + ", NOT 100 / " + SALES + " > 1)",
+            "BottomCount(" + days + ", 6, " + SALES + " / 1000)",
+            "TopCount(" + days + ", 2, 100 / " + SALES + ")",
+            "BottomCount(" + days + ", 30, 100 / " + SALES + ")",
+            "Filter(" + days + ", [Measures].[Least Units] < 2)",
+            "BottomCount(" + days + ", 2, [Measures].[Least Units])",
         };
         for (String set : sets) {
             propSaver.set(propSaver.props.EnableNativeFilter, false);
@@ -621,6 +892,9 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertSet(sets[2]);
         assertEquals(3, names(sets[3]).size());
         assertSet(sets[7]);
+        assertSet(sets[8], "8", "9", "13", "24", "25", "26");
+        assertSet(sets[9], "8", "9", "13", "24", "25", "26");
+        assertSet(sets[10], "24");
     }
 
     // ~ APIs -----------------------------------------------------------------
