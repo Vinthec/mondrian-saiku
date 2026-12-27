@@ -1235,6 +1235,11 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertSet("Filter(" + set + ", NOT " + TARGET + " > 0)");
         assertSet("Filter(" + set + ", NOT " + TARGET + " < 0)", "6");
         assertSet("Filter(" + set + ", IsEmpty(" + TARGET + "))");
+        // a number as a condition
+        assertSet(
+            "Filter(" + set + ", Count([Time].[Calendar].CurrentMember"
+            + ".Children))",
+            "6");
         // The day might be there too.
         assertUnknown("Count(Filter(" + set + ", " + TARGET + " > 0))");
         assertUnknown(
@@ -1739,6 +1744,168 @@ public class UndefinedCellTest extends FoodMartTestCase {
     }
 
     /**
+     * A function that does not know that values may be undefined returns
+     * nothing that depends on one.
+     */
+    public void testUncertainArguments() {
+        final String x = at(TARGET, DAY) + " > 5";
+        final String day1 = MONTH + ".[1]";
+        final String day2 = MONTH + ".[2]";
+        final String day3 = MONTH + ".[3]";
+        final String days = "{" + day1 + ", " + day2 + ", " + day3 + "}";
+        final String string =
+            "Iif(" + x + ", \"" + day1 + "\", \"" + day2 + "\")";
+        for (String set : new String[] {
+            "{Iif(" + x + ", " + day1 + ", " + day2 + ")}",
+            "{Iif(" + x + ", (" + day1 + ", " + WOMEN + "), ("
+            + day2 + ", " + WOMEN + "))}",
+            "{" + day1 + " : Iif(" + x + ", " + day2 + ", " + day3 + ")}",
+            "LastPeriods(" + at(TARGET, day1) + ", " + day3 + ")",
+            "Filter(Order(" + days + ", " + TARGET + ") as [A],"
+            + " [A].CurrentOrdinal < 1)",
+            "ToggleDrillState({" + MONTH + ", " + day1 + "}, Filter({" + MONTH
+            + "}, " + at(TARGET, day1) + " > 1))",
+            "VisualTotals({" + MONTH + ", Filter(" + days + ", " + TARGET
+            + " > 5)})",
+            "VisualTotals({" + MONTH + ", " + day1 + "}, Iif(" + x
+            + ", \"a\", \"b\"))",
+            "{StrToMember(" + string + ")}",
+            "StrToSet(\"{\" || " + string + " || \"}\", [Time].[Calendar])",
+            "Filter(" + days + ", \"a\" MATCHES Iif(" + x
+            + ", \"a\", \"b\"))",
+            "Filter(" + days + ", [Time].[Calendar].CurrentMember.Properties("
+            + "Iif(" + x + ", \"Caption\", \"Name\")) = \"1\")"})
+        {
+            assertAxis(set, true);
+            assertUnknown("Count(" + set + ")");
+            assertUnknown("Sum(" + set + ", " + SALES + ")");
+        }
+        assertUnknown(
+            at(SALES, "StrToMember(" + string + ")"));
+        assertUnknown(
+            "Aggregate(VisualTotals({" + MONTH + ", Filter(" + days + ", "
+            + TARGET + " > 5)}), " + SALES + ")");
+
+        // An exception that has another cause remains an error.
+        final Cell cell = getTestContext().executeExprRaw(
+            "Iif(" + x + " AND \"a\" MATCHES \"[\", 1, 2)");
+        assertTrue(cell.isError());
+    }
+
+    /**
+     * Whether a row is empty depends on whether there are facts, not on whether
+     * its cells are defined.
+     */
+    public void testNonEmptyUndefined() {
+        final String days =
+            "{" + BAKING_DAY + ", " + CLOSED_DAY + ", " + OTHER_DAY + "}";
+        final String[][] tests = {
+            // reads sales, which are known by day
+            {"[Measures].[Gap]", "6", "1", "24"},
+            {"[Measures].[Average Units]", "6", "1", "24"},
+            // No fact is attached to a day.
+            {TARGET, "6"},
+            {TARGET + ", " + SALES, "6", "1", "24"},
+        };
+        for (String[] test : tests) {
+            final Axis axis = getTestContext().executeQuery(
+                "select {" + test[0] + "} on 0,\n"
+                + " non empty {" + MONTH + ", " + days + "} on 1\n"
+                + "from [Sales and Targets]").getAxes()[1];
+            assertEquals(
+                test[0],
+                Arrays.asList(test).subList(1, test.length),
+                names(axis));
+            assertFalse(test[0], axis.isUncertain());
+        }
+        assertValue(
+            "Count(NonEmptyCrossJoin(" + days + ", {" + TARGET + "}))", "0");
+        assertValue(
+            "Count(NonEmptyCrossJoin(" + days + ", {[Measures].[Gap]}))", "2");
+
+        // The formula reads other facts if the condition is false.
+        final String choice =
+            "with member [Measures].[Choice] as Iif(" + at(TARGET, DAY)
+            + " > 5, " + SALES + ", " + at(SALES, EMPTY_MONTH) + ")\n";
+        Axis axis = getTestContext().executeQuery(
+            choice + "select {[Measures].[Choice]} on 0,\n"
+            + " non empty " + days + " on 1\n"
+            + "from [Sales and Targets]").getAxes()[1];
+        assertEquals(Collections.emptyList(), names(axis));
+        assertTrue(axis.isUncertain());
+
+        // It is not known which facts belong to the slicer.
+        for (String measure : new String[] {SALES, TARGET}) {
+            axis = getTestContext().executeQuery(
+                "select {" + measure + "} on 0,\n"
+                + " non empty [Product].[Products].[Product Family].Members"
+                + " on 1\n"
+                + "from [Sales and Targets]\n"
+                + "where Filter(" + days + ", " + TARGET + " > 5)")
+                .getAxes()[1];
+            assertEquals(measure, Collections.emptyList(), names(axis));
+            assertTrue(measure, axis.isUncertain());
+        }
+    }
+
+    /** Conditions have their values loaded together, as many as possible. */
+    public void testLoading() {
+        final int count = 12;
+        final StringBuilder choice = new StringBuilder("case");
+        final StringBuilder nested = new StringBuilder();
+        for (int i = 1; i <= count; i++) {
+            final String condition =
+                at(SALES, day(i)) + " / " + at(SALES, day(i + 1)) + " > 1000";
+            choice.append(" when ").append(condition).append(" then ")
+                .append(i);
+            nested.append("Iif(").append(condition).append(", ").append(i)
+                .append(", ");
+        }
+        choice.append(" else 99 end");
+        nested.append("99").append(String.join("", Collections.nCopies(
+            count, ")")));
+        for (String expression : new String[] {
+            choice.toString(), nested.toString()})
+        {
+            for (String query : new String[] {
+                "with member [Measures].[M] as " + expression
+                + " select {[Measures].[M]} on 0",
+                "with set [S] as Filter({" + DAY + "}, " + expression
+                + " > 1) select [S] on 0"})
+            {
+                final int[] counts = new int[2];
+                for (int i = 0; i < 2; i++) {
+                    propSaver.set(
+                        propSaver.props.DistinguishUndefinedCells, i == 1);
+                    counts[i] = countSql(query + " from [Sales and Targets]");
+                }
+                assertEquals(query, counts[0], counts[1]);
+            }
+        }
+    }
+
+    /** Number of SQL queries that load cells, if there are none in cache. */
+    private int countSql(String mdx) {
+        final TestContext context = getTestContext();
+        context.flushSchemaCache();
+        final int[] count = {0};
+        RolapUtil.setHook(
+            new RolapUtil.ExecuteQueryHook() {
+                public synchronized void onExecuteQuery(String sql) {
+                    if (sql.contains("sales_fact_1997")) {
+                        ++count[0];
+                    }
+                }
+            });
+        try {
+            context.executeQuery(mdx);
+        } finally {
+            RolapUtil.setHook(null);
+        }
+        return count[0];
+    }
+
+    /**
      * NON EMPTY removes rows once they are ranked: the days without facts take
      * part in the ranking.
      */
@@ -1784,6 +1951,33 @@ public class UndefinedCellTest extends FoodMartTestCase {
                                 query + " from [Sales and Targets]")
                                 .getAxes()[1]));
                 }
+            }
+        }
+    }
+
+    /** All functions that rank a list do so before NON EMPTY removes rows. */
+    public void testNonEmptyRankingFunctions() {
+        for (String function : new String[] {
+            "TopCount", "BottomCount", "TopSum", "BottomSum", "TopPercent",
+            "BottomPercent"})
+        {
+            for (int n : new int[] {8, 25, 50}) {
+                final String set =
+                    function + "(" + JUNE + ", " + n + ", " + BALANCE + " + 1)";
+                final List<List<String>> names = new ArrayList<List<String>>();
+                for (String axis : new String[] {
+                    "Filter(" + set + ", " + SALES + " > 0)",
+                    "non empty " + set})
+                {
+                    names.add(
+                        names(
+                            getTestContext().executeQuery(
+                                "select {" + SALES + "} on 0, " + axis
+                                + " on 1 from [Sales and Targets] "
+                                + "where [Product].[Products].[Drink].[Dairy]")
+                                .getAxes()[1]));
+                }
+                assertEquals(set, names.get(0), names.get(1));
             }
         }
     }
@@ -1963,11 +2157,40 @@ public class UndefinedCellTest extends FoodMartTestCase {
             "TopCount(" + days + ", 3, " + TARGET + ")",
             "NonEmptyCrossJoin(" + days + ", {[Customer].[Gender].Members})",
         };
+        // Whether SQL or memory computes the set, and whether the axis is NON
+        // EMPTY or not, the elements are the same.
+        final List<String> queries = new ArrayList<String>();
         for (String set : sets) {
-            setNative(false);
-            final List<String> expected = names(set);
-            setNative(true);
-            assertEquals(set, expected, names(set));
+            queries.add("select " + set + " on 0");
+            if (set.contains("Crossjoin({" + TARGET)) {
+                continue;
+            }
+            // SQL cannot join the facts of two measure groups.
+            for (String measure : set.contains(TARGET)
+                ? new String[] {TARGET, "[Measures].[Target Products]"}
+                : new String[] {SALES, "[Measures].[Average Units]"})
+            {
+                for (String prefix : new String[] {"", "non empty "}) {
+                    queries.add(
+                        "select {" + measure + "} on 0, " + prefix + set
+                        + " on 1");
+                }
+            }
+        }
+        final Map<String, String> expected = new HashMap<String, String>();
+        for (boolean inSql : new boolean[] {false, true}) {
+            setNative(inSql);
+            for (String query : queries) {
+                final Axis[] axes = getTestContext().executeQuery(
+                    query + " from [Sales and Targets]").getAxes();
+                final Axis axis = axes[axes.length - 1];
+                final String actual = names(axis) + ", " + axis.isUncertain();
+                if (inSql) {
+                    assertEquals(query, expected.get(query), actual);
+                } else {
+                    expected.put(query, actual);
+                }
+            }
         }
         assertSet(sets[0]);
         assertSet(sets[1]);
