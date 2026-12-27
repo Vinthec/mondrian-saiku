@@ -53,6 +53,11 @@ public class CacheFunDef extends FunDefBase {
         args[0].unparse(pw);
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // The result has the elements of the set.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final Exp exp = call.getArg(0);
         final ExpCacheDescriptor cacheDescriptor =

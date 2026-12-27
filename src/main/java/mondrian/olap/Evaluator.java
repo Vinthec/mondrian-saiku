@@ -508,6 +508,11 @@ public interface Evaluator {
     /**
      * Returns why the expression being evaluated is undefined.
      *
+     * <p>As long as cells have to be loaded, no expression is undefined,
+     * because the values are not the actual ones. The evaluation goes on, as it
+     * would if {@link MondrianProperties#DistinguishUndefinedCells} were not
+     * set, in order to find all cells to load.
+     *
      * @return Reason, or null if the expression is defined so far
      */
     default Undefined getUndefined() {
@@ -549,6 +554,24 @@ public interface Evaluator {
     }
 
     /**
+     * Returns whether an exception does not count, because the expression being
+     * evaluated is undefined. For example, <code>StrToMember</code> fails
+     * because its argument is null, and that is so because it is unknown.
+     *
+     * <p>To be called by each operation that an exception goes through: if one
+     * of them has no undefined operand, then that is not the cause, and the
+     * exception counts in the enclosing operations too. An exception also
+     * counts if it tells that the query has to stop, or that the database has a
+     * problem.
+     *
+     * @param e Exception
+     * @return Whether the result is undefined, rather than an error
+     */
+    default boolean isDueToUndefined(Throwable e) {
+        return false;
+    }
+
+    /**
      * Evaluates an expression without making the current one undefined.
      *
      * @param expression Expression
@@ -556,6 +579,20 @@ public interface Evaluator {
      *   undefined
      */
     default Object evaluateApart(Supplier<Object> expression) {
+        return expression.get();
+    }
+
+    /**
+     * Evaluates an expression for an element of a set, such as a value to add
+     * or a sort key. An element where the expression has no value is to be
+     * ignored; but if there is one where it is unknown, whatever is computed
+     * from the set is unknown too.
+     *
+     * @param expression Expression, evaluated at the element
+     * @return Value of the expression, or an {@link Undefined} if it is
+     *   undefined
+     */
+    default Object evaluateElement(Supplier<Object> expression) {
         return expression.get();
     }
 

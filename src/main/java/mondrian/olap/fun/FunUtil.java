@@ -757,7 +757,7 @@ public class FunUtil extends Util {
         for (SortKeySpec key : keySpecList) {
             boolean brk = key.direction.brk;
             boolean orderByKey =
-                key.key instanceof MemberOrderKeyFunDef.CalcImpl;
+                key.key.isWrapperFor(MemberOrderKeyFunDef.CalcImpl.class);
             if (brk) {
                 TupleExpMemoComparator comp =
                     new BreakTupleComparator(
@@ -956,71 +956,36 @@ public class FunUtil extends Util {
     }
 
     /**
-     * Evaluates an expression without making the current one undefined.
+     * Evaluates an expression for an element of a set.
      *
-     * @see Evaluator#evaluateApart
-     *
-     * @param calc Expression
-     * @param evaluator Evaluator
-     * @return Value of the expression, or an {@link Undefined}
-     */
-    static Object evaluateApart(Calc calc, Evaluator evaluator) {
-        return evaluator.evaluateApart(() -> calc.evaluate(evaluator));
-    }
-
-    /**
-     * Evaluates an expression for an element of a set: its value, the condition
-     * that keeps it, or its sort key. An element where the expression has no
-     * value is to be ignored; but if there is one where it is unknown, whatever
-     * is computed from the set is unknown too.
+     * @see Evaluator#evaluateElement
      *
      * @param calc Expression
      * @param evaluator Evaluator, whose context is the element
      * @return Value of the expression, or an {@link Undefined}
      */
     static Object evaluateElement(Calc calc, Evaluator evaluator) {
-        final Object o = evaluateApart(calc, evaluator);
-        if (o == Undefined.UNKNOWN) {
-            evaluator.setUndefined(Undefined.UNKNOWN);
-        }
-        return o;
+        return evaluator.evaluateElement(() -> calc.evaluate(evaluator));
     }
 
     /**
-     * Evaluates an operand without which there is no result, such as the
-     * condition of <code>Iif</code>. If it is undefined, then so is the current
-     * expression.
+     * Evaluates the list that a function ranks. If empty values count as zero,
+     * the elements that have no facts take part in the ranking.
      *
-     * @param operand Operand
+     * @param calc List
      * @param evaluator Evaluator
-     * @return Value of the operand, or an {@link Undefined}
+     * @return List
      */
-    static Object evaluateOperand(
-        Supplier<Object> operand, Evaluator evaluator)
-    {
-        final Object o = evaluator.evaluateApart(operand);
-        if (o instanceof Undefined) {
-            evaluator.setUndefined((Undefined) o);
+    static TupleList evaluateRankedList(ListCalc calc, Evaluator evaluator) {
+        final int savepoint = evaluator.savepoint();
+        try {
+            if (ComparisonFunDef.isEmptyCounted()) {
+                evaluator.setNonEmpty(false);
+            }
+            return calc.evaluateList(evaluator);
+        } finally {
+            evaluator.restore(savepoint);
         }
-        return o;
-    }
-
-    /**
-     * Evaluates a set for a function whose result depends on the position of
-     * the elements, or on those that are not in the set. If it is not known
-     * whether the set is complete and in order, then no element of the result
-     * is certain.
-     *
-     * @param calc Set
-     * @param evaluator Evaluator
-     * @return List, empty if it is undefined
-     */
-    static TupleList evaluateWholeList(ListCalc calc, Evaluator evaluator) {
-        final Object list = evaluateOperand(
-            () -> calc.evaluateList(evaluator), evaluator);
-        return list instanceof Undefined
-            ? TupleCollections.emptyList(calc.getType().getArity())
-            : (TupleList) list;
     }
 
     /**
@@ -1071,14 +1036,15 @@ public class FunUtil extends Util {
      * Returns whether a condition holds for an element of a set. A condition
      * that is undefined does not hold, and neither does its negation.
      *
-     * @see #evaluateElement(Calc, Evaluator)
+     * @see Evaluator#evaluateElement
      *
      * @param calc Condition
      * @param evaluator Evaluator
      * @return Whether condition is true, and not undefined
      */
     static boolean holds(BooleanCalc calc, Evaluator evaluator) {
-        return evaluateElement(calc, evaluator) == Boolean.TRUE;
+        return evaluator.evaluateElement(
+            () -> calc.evaluateBoolean(evaluator)) == Boolean.TRUE;
     }
 
     /**

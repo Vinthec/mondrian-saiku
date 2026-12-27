@@ -57,6 +57,11 @@ class GenerateFunDef extends FunDefBase {
         }
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // Each element belongs there whatever the others are.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final IterCalc iterCalc = compiler.compileIter(call.getArg(0));
         if (call.getArg(1).getType() instanceof StringType) {

@@ -57,6 +57,12 @@ class TopBottomCountFunDef extends FunDefBase {
         this.top = top;
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // Provided that the set and the count are known. As to the sort key,
+        // see keepKnownKeys.
+        return true;
+    }
+
     public Calc compileCall(final ResolvedFunCall call, ExpCompiler compiler) {
         // Compile the member list expression. Ask for a mutable list, because
         // we're going to sort it later.
@@ -88,21 +94,15 @@ class TopBottomCountFunDef extends FunDefBase {
                     }
                 }
 
-                int n = integerCalc.evaluateInteger(evaluator);
+                final int n = integerCalc.evaluateInteger(evaluator);
                 if (n == 0 || n == mondrian.olap.fun.FunUtil.IntegerNull) {
                     return TupleCollections.emptyList(arity);
                 }
 
-                final int savepoint = evaluator.savepoint();
-                final TupleList list;
-                try {
-                    // Members that have no facts take part in the ranking.
-                    if (ComparisonFunDef.isEmptyCounted()) {
-                        evaluator.setNonEmpty(false);
-                    }
-                    list = evaluateWholeList(listCalc, evaluator);
-                } finally {
-                    evaluator.restore(savepoint);
+                final TupleList list = evaluateRankedList(listCalc, evaluator);
+                if (evaluator.getUndefined() != null) {
+                    // The elements that are missing might take any rank.
+                    return TupleCollections.emptyList(arity);
                 }
                 assert list.getArity() == arity;
                 if (list.isEmpty()) {
@@ -118,22 +118,17 @@ class TopBottomCountFunDef extends FunDefBase {
                     }
                 }
 
-                final Undefined outer = evaluator.beginOperation();
-                try {
-                    final TupleList result = partiallySortList(
-                        evaluator, list, Math.min(n, list.size()));
-                    if (evaluator.getUndefined() == null || n >= list.size()) {
-                        return result;
-                    }
-                    final TupleList known =
-                        keepKnownKeys(evaluator, list, orderCalc);
-                    final int certain = n - (list.size() - known.size());
-                    return certain <= 0
-                        ? TupleCollections.emptyList(arity)
-                        : partiallySortList(evaluator, known, certain);
-                } finally {
-                    evaluator.endOperation(outer);
+                final TupleList result = partiallySortList(
+                    evaluator, list, Math.min(n, list.size()));
+                if (evaluator.getUndefined() == null || n >= list.size()) {
+                    return result;
                 }
+                final TupleList known =
+                    keepKnownKeys(evaluator, list, orderCalc);
+                final int certain = n - (list.size() - known.size());
+                return certain <= 0
+                    ? TupleCollections.emptyList(arity)
+                    : partiallySortList(evaluator, known, certain);
             }
 
             private TupleList partiallySortList(

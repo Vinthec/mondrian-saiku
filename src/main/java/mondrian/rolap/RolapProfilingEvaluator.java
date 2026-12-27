@@ -171,7 +171,8 @@ public class RolapProfilingEvaluator extends RolapEvaluator {
                 argumentMap.put("elementCount", elementCount);
                 argumentMap.put("elementSquaredCount", elementSquaredCount);
             }
-            calcWriter.setParentArgs(calc, argumentMap);
+            calcWriter.setParentArgs(
+                OperationCalc.getOperation(calc), argumentMap);
 
             // Invoke writer on our child calc. This node won't appear in the
             // query plan, but the arguments we just created will appear as
@@ -236,7 +237,8 @@ public class RolapProfilingEvaluator extends RolapEvaluator {
                 argumentMap.put("callCount", callCount);
                 argumentMap.put("callMillis", callMillis);
             }
-            calcWriter.setParentArgs(calc, argumentMap);
+            calcWriter.setParentArgs(
+                OperationCalc.getOperation(calc), argumentMap);
 
             // Invoke writer on our child calc. This node won't appear in the
             // query plan, but the arguments we just created will appear as

@@ -41,6 +41,11 @@ class FilterFunDef extends FunDefBase {
             "fxxb");
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // Whether an element belongs there does not depend on the others.
+        return true;
+    }
+
     public Calc compileCall(final ResolvedFunCall call, ExpCompiler compiler) {
         // Ignore the caller's priority. We prefer to return iterable, because
         // it makes NamedSet.CurrentOrdinal work.

@@ -76,6 +76,12 @@ class RolapEvaluatorRoot {
     boolean emptyCounted;
 
     /**
+     * Last exception that no undefined value explains. See
+     * {@link mondrian.olap.Evaluator#isDueToUndefined}.
+     */
+    Throwable error;
+
+    /**
      * Search for facts in progress, or null. See
      * {@link mondrian.olap.Evaluator#haveData}.
      */

@@ -36,6 +36,12 @@ class ExceptFunDef extends FunDefBase {
         super(dummyFunDef);
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // The elements of the first set are certain, even if others are
+        // missing, provided that the second set is known.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         // todo: implement ALL
         final ListCalc listCalc0 = compiler.compileList(call.getArg(0));
@@ -47,9 +53,10 @@ class ExceptFunDef extends FunDefBase {
                 if (list0.isEmpty()) {
                     return list0;
                 }
-                final Object o1 = evaluateOperand(
-                    () -> listCalc1.evaluateList(evaluator), evaluator);
+                final Object o1 = evaluator.evaluateApart(
+                    () -> listCalc1.evaluateList(evaluator));
                 if (o1 instanceof Undefined) {
+                    evaluator.setUndefined((Undefined) o1);
                     // Any element might be in the second set.
                     return TupleCollections.emptyList(list0.getArity());
                 }

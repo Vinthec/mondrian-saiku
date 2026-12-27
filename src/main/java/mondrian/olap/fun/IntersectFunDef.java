@@ -41,6 +41,11 @@ class IntersectFunDef extends FunDefBase
         super(dummyFunDef);
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // If both sets have an element for certain, so does the result.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final String literalArg = getLiteralArg(call, 2, "", ReservedWords);
         final boolean all = literalArg.equalsIgnoreCase("ALL");

@@ -412,7 +412,7 @@ public class JavaFunDef extends FunDefBase {
             }
             try {
                 final Object result = method.invoke(null, args);
-                // NumberCheckCalc deals with a result that is not a number.
+                // OperationCalc deals with a result that is not a number.
                 return empty && !isNaNOrInfinite(result) ? nullValue : result;
             } catch (IllegalAccessException e) {
                 throw newEvalException(e);

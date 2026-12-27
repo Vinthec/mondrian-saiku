@@ -91,6 +91,11 @@ public class CrossJoinFunDef extends FunDefBase {
         }
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // Each tuple belongs there whatever the others are.
+        return true;
+    }
+
     public Calc compileCall(final ResolvedFunCall call, ExpCompiler compiler) {
         // What is the desired return type?
         for (ResultStyle r : compiler.getAcceptableResultStyles()) {

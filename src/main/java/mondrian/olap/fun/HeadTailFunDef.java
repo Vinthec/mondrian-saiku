@@ -62,7 +62,7 @@ class HeadTailFunDef extends FunDefBase {
                     final int savepoint = evaluator.savepoint();
                     try {
                         evaluator.setNonEmpty(false);
-                        TupleList list = evaluateWholeList(listCalc, evaluator);
+                        TupleList list = listCalc.evaluateList(evaluator);
                         int count = integerCalc.evaluateInteger(evaluator);
                         return head(count, list);
                     } finally {
@@ -78,7 +78,7 @@ class HeadTailFunDef extends FunDefBase {
                     final int savepoint = evaluator.savepoint();
                     try {
                         evaluator.setNonEmpty(false);
-                        TupleList list = evaluateWholeList(listCalc, evaluator);
+                        TupleList list = listCalc.evaluateList(evaluator);
                         int count = integerCalc.evaluateInteger(evaluator);
                         return tail(count, list);
                     } finally {

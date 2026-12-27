@@ -46,6 +46,11 @@ class AsFunDef extends FunDefBase {
         this.scopedNamedSet = scopedNamedSet;
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // The result has the elements of the set.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         // Argument 0, the definition of the set, has been resolved since the
         // scoped named set was created. Implicit conversions, like converting

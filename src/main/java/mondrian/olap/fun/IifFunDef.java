@@ -70,8 +70,7 @@ public class IifFunDef extends FunDefBase {
      * @param calc1 Branch if the condition is true
      * @param calc2 Branch if the condition is false
      * @param evaluator Evaluator
-     * @return Branch, or null if the condition is undefined, in which case the
-     *   current expression now is undefined too
+     * @return Branch, or null if the condition is undefined
      */
     private static <C extends Calc> C choose(
         BooleanCalc condition,
@@ -79,9 +78,14 @@ public class IifFunDef extends FunDefBase {
         C calc2,
         Evaluator evaluator)
     {
-        final Object b = evaluateOperand(
-            () -> condition.evaluateBoolean(evaluator), evaluator);
-        return b instanceof Undefined ? null : (Boolean) b ? calc1 : calc2;
+        final boolean b = condition.evaluateBoolean(evaluator);
+        return evaluator.getUndefined() != null ? null : b ? calc1 : calc2;
+    }
+
+    public boolean returnsOnlyCertainElements() {
+        // The result has the elements of a branch, or none if the condition is
+        // undefined.
+        return true;
     }
 
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
@@ -112,9 +116,7 @@ public class IifFunDef extends FunDefBase {
                 public Object evaluate(Evaluator evaluator) {
                     final Calc calc =
                         choose(booleanCalc, calc1, calc2, evaluator);
-                    // If the condition is undefined then so is the whole
-                    // expression, whatever the member is.
-                    return (calc == null ? calc2 : calc).evaluate(evaluator);
+                    return calc == null ? null : calc.evaluate(evaluator);
                 }
 
                 public Calc[] getCalcs() {
@@ -190,10 +192,7 @@ public class IifFunDef extends FunDefBase {
                     public Object evaluate(Evaluator evaluator) {
                         final Calc calc =
                             choose(booleanCalc, calc1, calc2, evaluator);
-                        // If the condition is undefined then so is the whole
-                        // expression, whatever the tuple is.
-                        return (calc == null ? calc2 : calc)
-                            .evaluate(evaluator);
+                        return calc == null ? null : calc.evaluate(evaluator);
                     }
 
                     public Calc[] getCalcs() {

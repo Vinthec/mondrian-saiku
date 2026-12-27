@@ -64,6 +64,11 @@ public class SetFunDef extends FunDefBase {
         return new SetType(type0);
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // Each element belongs there whatever the others are.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final Exp[] args = call.getArgs();
         if (args.length == 0) {

@@ -36,6 +36,11 @@ class HierarchizeFunDef extends FunDefBase {
         super(dummyFunDef);
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // The result has the elements of the set.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final ListCalc listCalc =
             compiler.compileList(call.getArg(0), true);

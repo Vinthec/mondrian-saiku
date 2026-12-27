@@ -65,8 +65,17 @@ class RolapNamedSetEvaluator
 
     public TupleIterable evaluateTupleIterable() {
         ensureList();
-        rrer.undefined = Undefined.combine(rrer.undefined, undefined);
+        reportUndefined();
         return list;
+    }
+
+    /**
+     * Makes the current expression undefined if this named set is. That applies
+     * to the current element too, because its position depends on the elements
+     * that this named set does not have.
+     */
+    private void reportUndefined() {
+        rrer.undefined = Undefined.combine(rrer.undefined, undefined);
     }
 
     /**
@@ -152,6 +161,7 @@ class RolapNamedSetEvaluator
     }
 
     public int currentOrdinal() {
+        reportUndefined();
         return currentOrdinal;
     }
 
@@ -160,11 +170,13 @@ class RolapNamedSetEvaluator
     }
 
     public Member[] currentTuple() {
+        reportUndefined();
         final List<Member> tuple = list.get(currentOrdinal);
         return tuple.toArray(new Member[tuple.size()]);
     }
 
     public Member currentMember() {
+        reportUndefined();
         return list.get(0, currentOrdinal);
     }
 }

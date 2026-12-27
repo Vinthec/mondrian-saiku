@@ -64,14 +64,12 @@ class CaseTestFunDef extends FunDefBase {
         return new GenericCalc(call) {
             public Object evaluate(Evaluator evaluator) {
                 for (int i = 0; i < conditionCalcs.length; i++) {
-                    final BooleanCalc conditionCalc = conditionCalcs[i];
-                    final Object b = evaluateOperand(
-                        () -> conditionCalc.evaluateBoolean(evaluator),
-                        evaluator);
-                    if (b instanceof Undefined) {
+                    final boolean b =
+                        conditionCalcs[i].evaluateBoolean(evaluator);
+                    if (evaluator.getUndefined() != null) {
                         return null;
                     }
-                    if ((Boolean) b) {
+                    if (b) {
                         return exprCalcs[i].evaluate(evaluator);
                     }
                 }

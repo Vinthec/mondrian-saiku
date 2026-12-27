@@ -944,7 +944,9 @@ public class RolapResult extends ResultBase {
             evaluator.setEvalAxes(true);
             final TupleIterable iterable =
                 ((IterCalc) axisCalc).evaluateIterable(evaluator);
-            if (axisCalc.getClass().getName().indexOf("OrderFunDef") != -1) {
+            if (OperationCalc.getOperation(axisCalc).getClass().getName()
+                .indexOf("OrderFunDef") != -1)
+            {
                 queryAxis.setOrdered(true);
             }
             if (iterable instanceof TupleList) {

@@ -69,6 +69,12 @@ class DrilldownLevelTopBottomFunDef extends FunDefBase {
         this.top = top;
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // Provided that all arguments but the sort key are known. As to the
+        // sort key, see keepKnownKeys.
+        return true;
+    }
+
     public Calc compileCall(final ResolvedFunCall call, ExpCompiler compiler) {
         // Compile the member list expression. Ask for a mutable list, because
         // we're going to insert members into it later.
@@ -105,6 +111,9 @@ class DrilldownLevelTopBottomFunDef extends FunDefBase {
 
                 TupleList list = listCalc.evaluateList(evaluator);
                 int n = integerCalc.evaluateInteger(evaluator);
+                if (evaluator.getUndefined() != null) {
+                    return TupleCollections.emptyList(1);
+                }
                 if (n == FunUtil.IntegerNull || n <= 0) {
                     return list;
                 }
@@ -113,6 +122,9 @@ class DrilldownLevelTopBottomFunDef extends FunDefBase {
                     level = null;
                 } else {
                     level = levelCalc.evaluateLevel(evaluator);
+                    if (evaluator.getUndefined() != null) {
+                        return TupleCollections.emptyList(1);
+                    }
                 }
                 List<Member> result = new ArrayList<Member>();
                 assert list.getArity() == 1;

@@ -162,7 +162,8 @@ class SetItemFunDef extends FunDefBase {
                         final TupleList list;
                         try {
                             evaluator.setNonEmpty(false);
-                            list = evaluateWholeList(listCalc, evaluator);
+                            list =
+                                listCalc.evaluateList(evaluator);
                         } finally {
                             evaluator.restore(savepoint);
                         }
@@ -223,8 +224,7 @@ class SetItemFunDef extends FunDefBase {
                         try {
                             evaluator.setNonEmpty(false);
                             list =
-                                evaluateWholeList(listCalc, evaluator)
-                                    .slice(0);
+                                listCalc.evaluateList(evaluator).slice(0);
                             assert list != null;
                         } finally {
                             evaluator.restore(savepoint);

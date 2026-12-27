@@ -31,6 +31,11 @@ class OrderFunDef extends FunDefBase {
         super(resolverBase, type, types);
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // The result has the elements of the set, whatever the order is.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final IterCalc listCalc = compiler.compileIter(call.getArg(0));
         List<SortKeySpec> keySpecList = new ArrayList<SortKeySpec>();
@@ -314,9 +319,10 @@ class OrderFunDef extends FunDefBase {
             while (iter.hasNext()) {
                 SortKeySpec key = iter.next();
                 Calc expCalc = key.getKey();
-                if (expCalc instanceof MemberOrderKeyFunDef.CalcImpl) {
+                if (expCalc.isWrapperFor(MemberOrderKeyFunDef.CalcImpl.class)) {
                     Calc[] calcs =
-                        ((MemberOrderKeyFunDef.CalcImpl) expCalc).getCalcs();
+                        expCalc.unwrap(MemberOrderKeyFunDef.CalcImpl.class)
+                            .getCalcs();
                     MemberCalc memberCalc = (MemberCalc) calcs[0];
                     if (memberCalc instanceof ConstantCalc
                         || !listHierarchies.contains(

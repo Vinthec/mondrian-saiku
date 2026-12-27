@@ -16,6 +16,7 @@ import mondrian.calc.Calc;
 import mondrian.calc.ParameterSlot;
 import mondrian.olap.*;
 import mondrian.olap.fun.FunUtil;
+import mondrian.rolap.agg.CellRequestQuantumExceededException;
 import mondrian.server.Statement;
 import mondrian.spi.Dialect;
 import mondrian.util.Format;
@@ -23,6 +24,7 @@ import mondrian.util.Format;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.sql.SQLException;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -85,8 +87,7 @@ public class RolapEvaluator implements Evaluator {
 
         Evaluation(Object value, Undefined undefined, boolean emptyCounted) {
             this.value = value;
-            // If the value is an error (in particular, not loaded yet) then we
-            // do not know better.
+            // An error that counts matters more than an undefined operand.
             this.undefined = value instanceof Throwable ? null : undefined;
             this.emptyCounted = emptyCounted;
         }
@@ -319,8 +320,39 @@ public class RolapEvaluator implements Evaluator {
         }
     }
 
+    public final void setUndefined() {
+        if (undefinedSoFar() == null) {
+            setUndefined(Undefined.NO_VALUE);
+        }
+    }
+
     public final Undefined getUndefined() {
-        return root.undefined;
+        return undefinedSoFar();
+    }
+
+    private Undefined undefinedSoFar() {
+        // If there are cells to load, the values are not the actual ones.
+        return root.undefined != null && !cellReader.isDirty()
+            ? root.undefined
+            : null;
+    }
+
+    public final boolean isDueToUndefined(Throwable e) {
+        if (undefinedSoFar() == null) {
+            root.error = e;
+            return false;
+        }
+        if (e instanceof ResultLimitExceededException
+            || e instanceof CellRequestQuantumExceededException)
+        {
+            return false;
+        }
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t == root.error || t instanceof SQLException) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public final Undefined beginOperation() {
@@ -348,9 +380,21 @@ public class RolapEvaluator implements Evaluator {
         final boolean emptyCounted = root.emptyCounted;
         root.undefined = null;
         root.emptyCounted = false;
+        final int savepoint = savepoint();
         try {
-            final Object value = expression.get();
-            return new Evaluation(value, root.undefined, root.emptyCounted);
+            Object value = expression.get();
+            if (value instanceof Throwable
+                && isDueToUndefined((Throwable) value))
+            {
+                value = null;
+            }
+            return new Evaluation(value, undefinedSoFar(), root.emptyCounted);
+        } catch (RuntimeException | AssertionError e) {
+            if (!isDueToUndefined(e)) {
+                throw e;
+            }
+            restore(savepoint);
+            return new Evaluation(null, undefinedSoFar(), root.emptyCounted);
         } finally {
             root.undefined = undefined;
             root.emptyCounted = emptyCounted;
@@ -370,6 +414,18 @@ public class RolapEvaluator implements Evaluator {
     }
 
     public final Object evaluateApart(Supplier<Object> expression) {
+        return evaluateValue(expression);
+    }
+
+    public final Object evaluateElement(Supplier<Object> expression) {
+        final Object o = evaluateValue(expression);
+        if (o == Undefined.UNKNOWN) {
+            setUndefined(Undefined.UNKNOWN);
+        }
+        return o;
+    }
+
+    private Object evaluateValue(Supplier<Object> expression) {
         if (!root.distinguishUndefined) {
             return expression.get();
         }

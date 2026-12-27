@@ -1242,9 +1242,14 @@ keep an element if its condition is undefined. If the condition is unknown,
 though, or if <code>TopCount</code> meets an unknown sort key, then the element
 might belong to the set. The set only has the elements that belong there for
 certain, and any computation on it is unknown. If it is an axis, the axis tells
-that it is uncertain; see {@link mondrian.olap.Axis#isUncertain()}. A set whose
-elements cannot be told apart, such as the result of <code>TopSum</code> with
-an unknown sort key, is empty and uncertain.</p>
+that it is uncertain; see {@link mondrian.olap.Axis#isUncertain()}.</p>
+
+<p>So a function returns nothing that might be wrong. Unless it declares that
+{@link mondrian.olap.FunDef#returnsOnlyCertainElements() its elements are
+certain}, a set function returns an empty set if one of its arguments is
+undefined; and a function that returns a member, a tuple or a string returns
+none. For example, <code>TopSum</code> with an unknown sort key and
+<code>StrToMember</code> of an unknown string are empty and uncertain.</p>
 
 <p>A position of a <code>NON EMPTY</code> axis is kept if there are fact rows
 for a measure that its cells use, even if the cells are undefined; it is not

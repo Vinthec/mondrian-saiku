@@ -111,8 +111,9 @@ public class TupleValueCalc extends GenericCalc {
      * @return optimized expression
      */
     public Calc optimize() {
-        if (tupleCalc instanceof TupleFunDef.CalcImpl) {
-            TupleFunDef.CalcImpl calc = (TupleFunDef.CalcImpl) tupleCalc;
+        if (tupleCalc.isWrapperFor(TupleFunDef.CalcImpl.class)) {
+            TupleFunDef.CalcImpl calc =
+                tupleCalc.unwrap(TupleFunDef.CalcImpl.class);
             return MemberValueCalc.create(
                 new DummyExp(type),
                 calc.getMemberCalcs(),

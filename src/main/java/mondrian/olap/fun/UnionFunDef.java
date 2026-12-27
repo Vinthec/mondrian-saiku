@@ -38,6 +38,11 @@ class UnionFunDef extends FunDefBase {
         super(dummyFunDef);
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // Each element belongs there whatever the others are.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         String allString = getLiteralArg(call, 2, "DISTINCT", ReservedWords);
         final boolean all = allString.equalsIgnoreCase("ALL");

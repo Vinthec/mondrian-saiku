@@ -36,6 +36,11 @@ class DistinctFunDef extends FunDefBase {
             "fxx");
     }
 
+    public boolean returnsOnlyCertainElements() {
+        // Each element belongs there whatever the others are.
+        return true;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final ListCalc listCalc =
             compiler.compileList(call.getArg(0));

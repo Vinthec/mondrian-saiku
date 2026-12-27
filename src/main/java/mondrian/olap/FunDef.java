@@ -60,6 +60,35 @@ public interface FunDef {
     Exp createCall(Validator validator, Exp[] args);
 
     /**
+     * Returns whether this function, which returns a set, only returns elements
+     * that are certain, even if an argument is
+     * {@link Undefined undefined}: the set lacks the elements that are not
+     * certain, or does not have them in order, but each element that it has
+     * would be there whatever the unknown value is.
+     *
+     * <p>For example, <code>Filter</code> only returns the elements for which
+     * the condition holds; if it is not known whether it holds for an element,
+     * the others are certain nevertheless. Whereas <code>Head</code> does not
+     * know which elements come first if one may be missing.
+     *
+     * <p>By default, returns false. Then the result is empty if an argument is
+     * undefined. That is always right, although the set might have had elements
+     * that are certain. In both cases, whatever is computed from the set is
+     * undefined.
+     *
+     * <p>An argument that is a set has only elements that are certain. If an
+     * argument is a member, a tuple or a string that is undefined, it is null.
+     * If the elements are not certain because of only some of the arguments,
+     * the function returns true, but no element if one of these arguments is
+     * undefined; see {@link Evaluator#getUndefined()}.
+     *
+     * @return Whether the elements are certain even if an argument is undefined
+     */
+    default boolean returnsOnlyCertainElements() {
+        return false;
+    }
+
+    /**
      * Returns an English description of the signature of the function, for
      * example "&lt;Numeric Expression&gt; / &lt;Numeric Expression&gt;".
      */
