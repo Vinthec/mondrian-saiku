@@ -90,7 +90,7 @@ public abstract class GenericCalc
         try {
             return (String) o;
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.STRING, o));
+            throw wrongType(evaluator, TypeEnum.STRING, o);
         }
     }
 
@@ -102,7 +102,7 @@ public abstract class GenericCalc
                 ? FunUtil.IntegerNull
                 : number.intValue();
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.NUMERIC, o));
+            throw wrongType(evaluator, TypeEnum.NUMERIC, o);
         }
     }
 
@@ -112,7 +112,7 @@ public abstract class GenericCalc
             final Number number = (Number) o;
             return numberToDouble(number);
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.NUMERIC, o));
+            throw wrongType(evaluator, TypeEnum.NUMERIC, o);
         }
     }
 
@@ -127,7 +127,7 @@ public abstract class GenericCalc
         try {
             return (Boolean) o;
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.BOOLEAN, o));
+            throw wrongType(evaluator, TypeEnum.BOOLEAN, o);
         }
     }
 
@@ -136,7 +136,7 @@ public abstract class GenericCalc
         try {
             return (Date) o;
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.DATETIME, o));
+            throw wrongType(evaluator, TypeEnum.DATETIME, o);
         }
     }
 
@@ -150,7 +150,7 @@ public abstract class GenericCalc
         try {
             return (Member) o;
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.MEMBER, o));
+            throw wrongType(evaluator, TypeEnum.MEMBER, o);
         }
     }
 
@@ -159,7 +159,7 @@ public abstract class GenericCalc
         try {
             return (Level) o;
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.LEVEL, o));
+            throw wrongType(evaluator, TypeEnum.LEVEL, o);
         }
     }
 
@@ -168,7 +168,7 @@ public abstract class GenericCalc
         try {
             return (Hierarchy) o;
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.HIERARCHY, o));
+            throw wrongType(evaluator, TypeEnum.HIERARCHY, o);
         }
     }
 
@@ -177,8 +177,20 @@ public abstract class GenericCalc
         try {
             return (Dimension) o;
         } catch (ClassCastException e) {
-            throw evaluator.newEvalException(null, msg(TypeEnum.DIMENSION, o));
+            throw wrongType(evaluator, TypeEnum.DIMENSION, o);
         }
+    }
+
+    private RuntimeException wrongType(
+        Evaluator evaluator, TypeEnum expectedType, Object o)
+    {
+        final RuntimeException e =
+            evaluator.newEvalException(null, msg(expectedType, o));
+        if (o instanceof Throwable) {
+            // The value is an error.
+            e.initCause((Throwable) o);
+        }
+        return e;
     }
 
     private enum TypeEnum {

@@ -372,17 +372,24 @@ public class RolapEvaluator implements Evaluator {
             root.error = e;
             return false;
         }
-        if (e instanceof ResultLimitExceededException
-            || e instanceof CellRequestQuantumExceededException)
-        {
-            return false;
-        }
         for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t == root.error || t instanceof SQLException) {
+            if (t == root.error || isStop(t)) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Returns whether an exception tells that the query has to stop, or to load
+     * cells, or that the database has a problem. No value explains that.
+     */
+    private static boolean isStop(Throwable e) {
+        // The first one is the base class of cancellation, timeout and all
+        // limits.
+        return e instanceof ResultLimitExceededException
+            || e instanceof CellRequestQuantumExceededException
+            || e instanceof SQLException;
     }
 
     public final Undefined beginOperation() {

@@ -1109,6 +1109,33 @@ public class UndefinedCellTest extends FoodMartTestCase {
             ((Number) result.getCell(new int[] {2, 1}).getValue()).intValue());
     }
 
+    /**
+     * An unknown argument does not explain that the query has to stop, or that
+     * the database has a problem, even if a function does not say so directly.
+     */
+    public void testErrorThatStops() {
+        final String x = at(TARGET, DAY);
+        for (String cause : new String[] {
+            "canceled", "timeout", "limit", "database"})
+        {
+            final String fail = "Fail(" + x + ", \"" + cause + "\")";
+            for (String expression : new String[] {
+                fail, fail + " + 1", x + " + " + fail,
+                "Sum({" + DAY + "}, " + fail + " + 1)"})
+            {
+                final Cell cell =
+                    getFailTestContext().executeExprRaw(expression);
+                assertTrue(expression, cell.isError());
+                assertFalse(expression, cell.isUndefined());
+            }
+        }
+        // Whereas any other failure might be due to the argument.
+        final String expression = "Fail(" + x + ", \"error\") + 1";
+        assertEquals(
+            Undefined.UNKNOWN,
+            getFailTestContext().executeExprRaw(expression).getUndefined());
+    }
+
     public void testComparisonOfEmpty() {
         final String empty = at(SALES, CLOSED_DAY);
         final String zero = "(" + at(SALES, DAY) + " - " + at(SALES, DAY) + ")";

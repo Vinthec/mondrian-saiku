@@ -91,8 +91,9 @@ public class FunUtil extends Util {
      * @return Exception that can be used as a cell result
      */
     public static RuntimeException newEvalException(Throwable throwable) {
-        return new MondrianEvaluationException(
-            throwable.getClass().getName() + ": " + throwable.getMessage());
+        return withCause(
+            throwable.getClass().getName() + ": " + throwable.getMessage(),
+            throwable);
     }
 
     /**
@@ -107,9 +108,13 @@ public class FunUtil extends Util {
         String message,
         Throwable throwable)
     {
-        return new MondrianEvaluationException(
-            message
-            + ": " + Util.getErrorMessage(throwable));
+        return withCause(
+            message + ": " + Util.getErrorMessage(throwable), throwable);
+    }
+
+    private static RuntimeException withCause(String message, Throwable cause) {
+        return (RuntimeException)
+            new MondrianEvaluationException(message).initCause(cause);
     }
 
     public static void checkIterListResultStyles(Calc calc) {
