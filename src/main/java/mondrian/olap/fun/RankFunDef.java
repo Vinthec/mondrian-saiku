@@ -239,22 +239,7 @@ public class RankFunDef extends FunDefBase {
                 return 0;
             }
 
-            // If value is null, it won't be in the values array.
-            if (value == Util.nullValue || value == null) {
-                return sortResult.values.length + 1;
-            }
-
-            value = coerceValue(sortResult.values, value);
-
-            // Look for the ranked value in the array.
-            int j = Arrays.binarySearch(
-                sortResult.values, value, Collections.<Object>reverseOrder());
-            if (j < 0) {
-                // Value not found. Flip the result to find the
-                // insertion point.
-                j = -(j + 1);
-            }
-            return j + 1; // 1-based
+            return sortResult.rankOfValue(value);
         }
     }
 
@@ -315,22 +300,7 @@ public class RankFunDef extends FunDefBase {
                 return 0;
             }
 
-            // If value is null, it won't be in the values array.
-            if (value == Util.nullValue || value == null) {
-                return sortResult.values.length + 1;
-            }
-
-            value = coerceValue(sortResult.values, value);
-
-            // Look for the ranked value in the array.
-            int j = Arrays.binarySearch(
-                sortResult.values, value, Collections.<Object>reverseOrder());
-            if (j < 0) {
-                // Value not found. Flip the result to find the
-                // insertion point.
-                j = -(j + 1);
-            }
-            return j + 1; // 1-based
+            return sortResult.rankOfValue(value);
         }
     }
 
@@ -358,6 +328,7 @@ public class RankFunDef extends FunDefBase {
     private static class SortedListCalc extends AbstractCalc {
         private final ListCalc listCalc;
         private final Calc keyCalc;
+        private final boolean emptyCounts = ComparisonFunDef.isEmptyCounted();
 
         private static final Integer ONE = 1;
 
@@ -388,11 +359,9 @@ public class RankFunDef extends FunDefBase {
             RuntimeException exception = null;
             final Map<Member, Object> memberValueMap;
             final Map<List<Member>, Object> tupleValueMap;
-            final int numValues;
-            //noinspection unchecked
+            final SortKeyComparator keyComparator = new SortKeyComparator(true);
             final Map<Object, Integer> uniqueValueCounterMap =
-                new TreeMap<Object, Integer>(
-                    FunUtil.DescendingValueComparator.instance);
+                new TreeMap<Object, Integer>(keyComparator);
             TupleList list;
             try {
                 evaluator.setNonEmpty(false);
@@ -406,10 +375,12 @@ public class RankFunDef extends FunDefBase {
                     return list.getArity() == 1
                         ? new MemberSortResult(
                             new Object[0],
-                            Collections.<Member, Integer>emptyMap())
+                            Collections.<Member, Integer>emptyMap(),
+                            null)
                     : new TupleSortResult(
                         new Object[0],
-                        Collections.<List<Member>, Integer>emptyMap());
+                        Collections.<List<Member>, Integer>emptyMap(),
+                        null);
                 }
 
                 if (list.getArity() == 1) {
@@ -423,7 +394,7 @@ public class RankFunDef extends FunDefBase {
                             if (exception == null) {
                                 exception = (RuntimeException) keyValue;
                             }
-                        } else if (Util.isNull(keyValue)
+                        } else if (Util.isNull(keyValue) && !emptyCounts
                             || keyValue == Util.undefinedValue)
                         {
                             // nothing to do
@@ -440,7 +411,6 @@ public class RankFunDef extends FunDefBase {
                             memberValueMap.put(member, keyValue);
                         }
                     }
-                    numValues = memberValueMap.keySet().size();
                 } else {
                     tupleValueMap = new HashMap<List<Member>, Object>();
                     memberValueMap = null;
@@ -452,7 +422,7 @@ public class RankFunDef extends FunDefBase {
                             if (exception == null) {
                                 exception = (RuntimeException) keyValue;
                             }
-                        } else if (Util.isNull(keyValue)
+                        } else if (Util.isNull(keyValue) && !emptyCounts
                             || keyValue == Util.undefinedValue)
                         {
                             // nothing to do
@@ -469,7 +439,6 @@ public class RankFunDef extends FunDefBase {
                             tupleValueMap.put(tuple, keyValue);
                         }
                     }
-                    numValues = tupleValueMap.keySet().size();
                 }
             } finally {
                 evaluator.restore(savepoint);
@@ -481,15 +450,21 @@ public class RankFunDef extends FunDefBase {
                 return exception;
             }
 
+            // The list may contain an element several times.
+            int numValues = 0;
+            for (Integer valueCount : uniqueValueCounterMap.values()) {
+                numValues += valueCount;
+            }
             final Object[] allValuesSorted = new Object[numValues];
 
             // Now build the sorted array containing all keyValues
             // And update the counter to the rank
             int currentOrdinal = 0;
-            //noinspection unchecked
-            final Map<Object, Integer> uniqueValueRankMap =
+            final NavigableMap<Object, Integer> uniqueValueRankMap =
                 new TreeMap<Object, Integer>(
-                    Collections.<Object>reverseOrder());
+                    emptyCounts
+                        ? keyComparator
+                        : Collections.<Object>reverseOrder());
 
             for (Map.Entry<Object, Integer> entry
                 : uniqueValueCounterMap.entrySet())
@@ -505,6 +480,9 @@ public class RankFunDef extends FunDefBase {
                 currentOrdinal += valueCount;
             }
 
+            final NavigableMap<Object, Integer> valueRanks =
+                emptyCounts ? uniqueValueRankMap : null;
+
             // Build a member/tuple to rank map
             if (list.getArity() == 1) {
                 final Map<Member, Integer> rankMap =
@@ -516,7 +494,8 @@ public class RankFunDef extends FunDefBase {
                         uniqueValueRankMap.get(entry.getValue());
                     rankMap.put(entry.getKey(), oneBasedRank);
                 }
-                return new MemberSortResult(allValuesSorted, rankMap);
+                return new MemberSortResult(
+                    allValuesSorted, rankMap, valueRanks);
             } else {
                 final Map<List<Member>, Integer> rankMap =
                     new HashMap<List<Member>, Integer>();
@@ -527,7 +506,8 @@ public class RankFunDef extends FunDefBase {
                         uniqueValueRankMap.get(entry.getValue());
                     rankMap.put(entry.getKey(), oneBasedRank);
                 }
-                return new TupleSortResult(allValuesSorted, rankMap);
+                return new TupleSortResult(
+                    allValuesSorted, rankMap, valueRanks);
             }
         }
     }
@@ -542,13 +522,52 @@ public class RankFunDef extends FunDefBase {
          * E.g. Set (15,15,5,0)
          *  10 should be ranked 3.
          *
-         * <p>Null values are not present: they would be at the end, anyway.
+         * <p>Null values are not present, unless they count as zero: they
+         * would be at the end, anyway.
          */
         final Object[] values;
 
+        /**
+         * Rank of each value, in sorted order, if null values count as zero;
+         * otherwise null.
+         */
+        private final NavigableMap<Object, Integer> valueRanks;
 
-        public SortResult(Object[] values) {
+        public SortResult(
+            Object[] values, NavigableMap<Object, Integer> valueRanks)
+        {
             this.values = values;
+            this.valueRanks = valueRanks;
+        }
+
+        /**
+         * Returns the rank that a value has, or would have if it were among
+         * the values.
+         */
+        int rankOfValue(Object value) {
+            if (valueRanks != null) {
+                // The same value, or the first one that comes after.
+                final Map.Entry<Object, Integer> entry =
+                    valueRanks.ceilingEntry(value);
+                return entry == null ? values.length + 1 : entry.getValue();
+            }
+
+            // If value is null, it won't be in the values array.
+            if (value == Util.nullValue || value == null) {
+                return values.length + 1;
+            }
+
+            value = coerceValue(values, value);
+
+            // Look for the ranked value in the array.
+            int j = Arrays.binarySearch(
+                values, value, Collections.<Object>reverseOrder());
+            if (j < 0) {
+                // Value not found. Flip the result to find the
+                // insertion point.
+                j = -(j + 1);
+            }
+            return j + 1; // 1-based
         }
 
         public boolean isEmpty() {
@@ -580,9 +599,11 @@ public class RankFunDef extends FunDefBase {
         final Map<Member, Integer> rankMap;
 
         public MemberSortResult(
-            Object[] values, Map<Member, Integer> rankMap)
+            Object[] values,
+            Map<Member, Integer> rankMap,
+            NavigableMap<Object, Integer> valueRanks)
         {
-            super(values);
+            super(values, valueRanks);
             this.rankMap = rankMap;
         }
 
@@ -598,9 +619,11 @@ public class RankFunDef extends FunDefBase {
         final Map<List<Member>, Integer> rankMap;
 
         public TupleSortResult(
-            Object[] values, Map<List<Member>, Integer> rankMap)
+            Object[] values,
+            Map<List<Member>, Integer> rankMap,
+            NavigableMap<Object, Integer> valueRanks)
         {
-            super(values);
+            super(values, valueRanks);
             this.rankMap = rankMap;
         }
 

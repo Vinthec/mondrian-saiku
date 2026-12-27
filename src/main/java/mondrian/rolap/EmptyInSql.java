@@ -10,30 +10,45 @@ import mondrian.mdx.*;
 import mondrian.olap.*;
 import mondrian.olap.fun.ComparisonFunDef;
 
-import java.util.concurrent.atomic.AtomicBoolean;
-
 /**
  * Decides whether an expression that {@link RolapNativeSql} can translate means
  * the same in SQL where measures are empty.
  *
  * <p>In MDX, if {@link MondrianProperties#DistinguishUndefinedCells} is set, an
- * empty measure counts as zero in a comparison. In SQL, it is NULL, hence the
- * comparison does not hold; and a member that has no facts is not even a row of
- * the query. So, a condition can be evaluated in SQL only if it is certainly
- * false where a measure that it uses is empty.
+ * empty measure counts as zero in a comparison and in a sort. In SQL, it is
+ * NULL; and a member that has no facts is not even a row of the query.
  *
- * <p>Errs on the side of caution: a condition that is not recognized has to be
- * evaluated in memory.
+ * <p>Errs on the side of caution: an expression that is not recognized has to
+ * be evaluated in memory.
  */
 class EmptyInSql {
-    /** What is known of a condition where the measures it uses are empty. */
+    /**
+     * How the result of a condition in MDX compares with its result in SQL,
+     * where measures are empty.
+     *
+     * <p>Consider the comparisons that a condition consists of, each of them
+     * negated if it is inside of an odd number of NOTs. Suppose that each of
+     * them that uses a measure is false in MDX where that measure is empty. In
+     * SQL, it is NULL or false. AND and OR treat both alike, as far as knowing whether
+     * the condition holds: "FALSE OR TRUE" and "NULL OR TRUE" hold, "FALSE AND
+     * TRUE" and "NULL AND TRUE" do not. So MDX and SQL agree, although the
+     * condition may hold where one of several measures is empty: "a &gt; 60 OR
+     * b &gt; 60" does if b is 100.
+     *
+     * <p>Members that have no facts are the case where all measures are empty.
+     * SQL does not return them, hence the condition must not hold there. This
+     * would not be the case of "a &gt; 60 OR 1 = 1".
+     */
     private enum Outcome {
-        /** The condition uses no measure. */
+        /** The condition uses no measure: it does not matter which are empty. */
         NO_MEASURE,
-        /** The condition does not hold if any measure it uses is empty. */
-        FALSE,
-        /** The condition holds, or might hold. */
-        MAYBE_TRUE
+        /**
+         * MDX and SQL agree wherever measures are empty, and the condition does
+         * not hold where all of them are.
+         */
+        SAME,
+        /** MDX and SQL might disagree. */
+        MIGHT_DIFFER
     }
 
     private EmptyInSql() {
@@ -46,38 +61,25 @@ class EmptyInSql {
      * @return Whether condition can be evaluated in SQL
      */
     static boolean canFilter(Exp condition) {
-        return outcome(condition, false) != Outcome.MAYBE_TRUE;
+        return outcome(condition, false) != Outcome.MIGHT_DIFFER;
     }
 
     /**
-     * Returns whether SQL gives the same value as MDX when sorting, as far as
-     * conditions are concerned.
+     * Returns whether SQL gives the same value as MDX to a sort key wherever
+     * that value is not zero, and either no value or zero elsewhere.
+     *
+     * <p>This is the case of a stored measure that is a number. It is not that
+     * of a formula: "a - b" is NULL in SQL, but not zero in MDX, if only one of
+     * them is empty.
      *
      * @param exp Sort key
-     * @return Whether the sort key can be evaluated in SQL
+     * @return Whether SQL finds the members whose sort key is not zero
      */
     static boolean canSort(Exp exp) {
-        final AtomicBoolean conditional = new AtomicBoolean();
-        exp.accept(
-            new MdxVisitorImpl() {
-                public Object visit(ResolvedFunCall call) {
-                    if (call.getFunName().equalsIgnoreCase("IIf")) {
-                        conditional.set(true);
-                    }
-                    return null;
-                }
-
-                public Object visit(MemberExpr memberExpr) {
-                    final Member member = memberExpr.getMember();
-                    if (member.isCalculated()
-                        && member.getExpression() != null)
-                    {
-                        member.getExpression().accept(this);
-                    }
-                    return null;
-                }
-            });
-        return !conditional.get();
+        final Exp key = expand(exp);
+        return isMeasure(key)
+            && ((RolapStoredMeasure) ((MemberExpr) key).getMember())
+                .getStarMeasure().getDatatype().isNumeric();
     }
 
     /**
@@ -85,7 +87,7 @@ class EmptyInSql {
      */
     private static Outcome outcome(Exp exp, boolean negated) {
         if (!(exp instanceof ResolvedFunCall)) {
-            return Outcome.MAYBE_TRUE;
+            return Outcome.MIGHT_DIFFER;
         }
         final ResolvedFunCall call = (ResolvedFunCall) exp;
         final String name = call.getFunName().toUpperCase();
@@ -104,10 +106,10 @@ class EmptyInSql {
             // "NOT (a OR b)" is a conjunction.
             final boolean conjunction = name.equals("AND") != negated;
             return conjunction
-                && outcome0 != Outcome.MAYBE_TRUE
-                && outcome1 != Outcome.MAYBE_TRUE
-                ? Outcome.FALSE
-                : Outcome.MAYBE_TRUE;
+                && outcome0 != Outcome.MIGHT_DIFFER
+                && outcome1 != Outcome.MIGHT_DIFFER
+                ? Outcome.SAME
+                : Outcome.MIGHT_DIFFER;
         }
         if (name.equals("MATCHES")) {
             // applies to the name of a member
@@ -115,13 +117,13 @@ class EmptyInSql {
         }
         if (name.equals("ISEMPTY")) {
             return negated && isMeasure(expand(call.getArg(0)))
-                ? Outcome.FALSE
-                : Outcome.MAYBE_TRUE;
+                ? Outcome.SAME
+                : Outcome.MIGHT_DIFFER;
         }
         final ComparisonFunDef.Operator operator =
             ComparisonFunDef.Operator.lookup(name);
         return operator == null
-            ? Outcome.MAYBE_TRUE
+            ? Outcome.MIGHT_DIFFER
             : outcome(
                 operator, expand(call.getArg(0)), expand(call.getArg(1)),
                 negated);
@@ -146,11 +148,11 @@ class EmptyInSql {
                     number0 ? toDouble(exp0) : 0d,
                     number1 ? toDouble(exp1) : 0d,
                     true);
-            return holds == negated ? Outcome.FALSE : Outcome.MAYBE_TRUE;
+            return holds == negated ? Outcome.SAME : Outcome.MIGHT_DIFFER;
         }
         // For example, if one of two measures is empty then the outcome
         // depends on the value of the other.
-        return Outcome.MAYBE_TRUE;
+        return Outcome.MIGHT_DIFFER;
     }
 
     /** Removes parentheses, and replaces calculated members by their formula. */

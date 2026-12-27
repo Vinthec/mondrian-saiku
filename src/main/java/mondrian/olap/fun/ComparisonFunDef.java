@@ -14,7 +14,10 @@ import mondrian.olap.*;
 /**
  * Definition of the comparison operators <code>=</code>,
  * <code>&lt;&gt;</code>, <code>&lt;</code>, <code>&lt;=</code>,
- * <code>&gt;</code> and <code>&gt;=</code>, on numbers and on strings.
+ * <code>&gt;</code> and <code>&gt;=</code>, on numbers and on strings. Also
+ * defines what an empty value counts as, wherever values are compared: in a
+ * comparison, in <code>CASE</code>, and in a sort (see
+ * {@link SortKeyComparator}).
  *
  * <p>If {@link MondrianProperties#DistinguishUndefinedCells} is set, an empty
  * operand counts as zero if operands are numbers, and as the empty string if
@@ -22,6 +25,11 @@ import mondrian.olap.*;
  * comparison is false if an operand is empty.
  */
 public class ComparisonFunDef extends FunDefBase {
+    /** What an empty value counts as among numbers. */
+    private static final double EMPTY_NUMBER = 0;
+    /** What an empty value counts as among strings. */
+    private static final String EMPTY_STRING = "";
+
     private final Operator operator;
 
     /**
@@ -122,6 +130,29 @@ public class ComparisonFunDef extends FunDefBase {
     }
 
     /**
+     * Returns what a value counts as when it is compared with another: if it is
+     * empty, the empty string if the other is a string, and zero if the other
+     * is a number or is also empty. An empty value stays empty if it is compared
+     * with anything else, such as a date.
+     *
+     * @param value Value; null or {@link Util#nullValue} if empty
+     * @param other Value it is compared with; idem
+     * @return Value to compare
+     */
+    static Object countEmpty(Object value, Object other) {
+        if (!Util.isNull(value)) {
+            return value;
+        }
+        if (other instanceof String) {
+            return EMPTY_STRING;
+        }
+        if (other == null || other instanceof Number) {
+            return EMPTY_NUMBER;
+        }
+        return value;
+    }
+
+    /**
      * Returns whether two values are equal in the sense of the "=" operator,
      * when empty values count.
      *
@@ -130,31 +161,13 @@ public class ComparisonFunDef extends FunDefBase {
      * @return Whether values are equal
      */
     static boolean areEqual(Object value0, Object value1) {
-        if (isNumberOrEmpty(value0) && isNumberOrEmpty(value1)) {
-            return Operator.EQ.holds(toDouble(value0), toDouble(value1), true);
+        final Object v0 = countEmpty(value0, value1);
+        final Object v1 = countEmpty(value1, value0);
+        if (v0 instanceof Number && v1 instanceof Number) {
+            return Operator.EQ.holds(
+                ((Number) v0).doubleValue(), ((Number) v1).doubleValue(), true);
         }
-        if (isStringOrEmpty(value0) && isStringOrEmpty(value1)) {
-            return Operator.EQ.holds(toString(value0), toString(value1), true);
-        }
-        return !Util.isNull(value0) && value0.equals(value1);
-    }
-
-    // Util.nullValue is a number, hence test for it first.
-
-    private static boolean isNumberOrEmpty(Object value) {
-        return Util.isNull(value) || value instanceof Number;
-    }
-
-    private static double toDouble(Object value) {
-        return Util.isNull(value) ? DoubleNull : ((Number) value).doubleValue();
-    }
-
-    private static boolean isStringOrEmpty(Object value) {
-        return Util.isNull(value) || value instanceof String;
-    }
-
-    private static String toString(Object value) {
-        return Util.isNull(value) ? null : (String) value;
+        return !Util.isNull(v0) && v0.equals(v1);
     }
 
     /**
@@ -244,8 +257,8 @@ public class ComparisonFunDef extends FunDefBase {
                 if (!emptyCounts) {
                     return BooleanNull;
                 }
-                v0 = v0 == DoubleNull ? 0 : v0;
-                v1 = v1 == DoubleNull ? 0 : v1;
+                v0 = v0 == DoubleNull ? EMPTY_NUMBER : v0;
+                v1 = v1 == DoubleNull ? EMPTY_NUMBER : v1;
             }
             // Not Double.compare, which tells -0 from 0.
             return accepts(v0 < v1 ? -1 : v0 > v1 ? 1 : 0);
@@ -264,8 +277,8 @@ public class ComparisonFunDef extends FunDefBase {
                 if (!emptyCounts) {
                     return BooleanNull;
                 }
-                s0 = s0 == null ? "" : s0;
-                s1 = s1 == null ? "" : s1;
+                s0 = s0 == null ? EMPTY_STRING : s0;
+                s1 = s1 == null ? EMPTY_STRING : s1;
             }
             return accepts(s0.compareTo(s1));
         }

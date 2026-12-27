@@ -11,6 +11,8 @@
 */
 package mondrian.rolap;
 
+import mondrian.calc.ResultStyle;
+import mondrian.calc.TupleList;
 import mondrian.mdx.MemberExpr;
 import mondrian.olap.*;
 import mondrian.rolap.sql.*;
@@ -39,6 +41,7 @@ public class RolapNativeTopCount extends RolapNativeSet {
         Exp orderByExpr;
         boolean ascending;
         Integer topCount;
+        private final boolean positiveOnly;
 
         /** Exposed for the Calcite backend translator; the field is
          *  otherwise private to this compilation unit. File is scheduled
@@ -58,6 +61,15 @@ public class RolapNativeTopCount extends RolapNativeSet {
         }
 
         /**
+         * Returns whether to discard members whose sort key is not positive.
+         *
+         * @see TopPositiveEvaluator
+         */
+        public boolean isPositiveOnly() {
+            return positiveOnly;
+        }
+
+        /**
          * Creates TopCountConstraint.
          *
          * @param count Count
@@ -66,6 +78,8 @@ public class RolapNativeTopCount extends RolapNativeSet {
          * @param measureGroupList List of measure groups to join to
          * @param orderByExpr Expression to order by
          * @param ascending Whether ascending
+         * @param positiveOnly Whether to discard members whose sort key is not
+         *   positive
          */
         public TopCountConstraint(
             int count,
@@ -73,12 +87,14 @@ public class RolapNativeTopCount extends RolapNativeSet {
             RolapEvaluator evaluator,
             List<RolapMeasureGroup> measureGroupList,
             Exp orderByExpr,
-            boolean ascending)
+            boolean ascending,
+            boolean positiveOnly)
         {
             super(args, evaluator, measureGroupList, true);
             this.orderByExpr = orderByExpr;
             this.ascending = ascending;
             this.topCount = count;
+            this.positiveOnly = positiveOnly;
         }
 
         /**
@@ -114,6 +130,9 @@ public class RolapNativeTopCount extends RolapNativeSet {
                     true,
                     nullable,
                     true);
+                if (positiveOnly) {
+                    sqlQuery.addHaving("(" + orderBySql + " > 0)");
+                }
             }
             super.addConstraint(queryBuilder, starSet);
         }
@@ -140,8 +159,57 @@ public class RolapNativeTopCount extends RolapNativeSet {
             }
             key.add(ascending);
             key.add(topCount);
+            key.add(positiveOnly);
             return key;
         }
+    }
+
+    /**
+     * Evaluator of <code>TopCount</code> if members that have no facts count as
+     * zero (see {@link MondrianProperties#DistinguishUndefinedCells}).
+     *
+     * <p>SQL does not see these members. But they do not matter if there are
+     * enough members whose sort key is positive, since they come after. So, SQL
+     * looks for these; if there are not enough of them, the function has to be
+     * evaluated in memory.
+     */
+    private class TopPositiveEvaluator extends SetEvaluator {
+        private final int count;
+
+        TopPositiveEvaluator(
+            CrossJoinArg[] args,
+            SchemaReader schemaReader,
+            TupleConstraint constraint,
+            int count)
+        {
+            super(args, schemaReader, constraint);
+            this.count = count;
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * @return Members, or null if there are not enough of them
+         */
+        public Object execute(ResultStyle desiredResultStyle) {
+            final TupleList list =
+                (TupleList) super.execute(desiredResultStyle);
+            return list.size() == count ? list : null;
+        }
+    }
+
+    /**
+     * Returns whether SQL breaks ties between members like an evaluation in
+     * memory does, that is, whether members are in the order of their
+     * hierarchies. An enumerated set may be in any order.
+     */
+    private static boolean isNaturalOrder(CrossJoinArg[] args) {
+        for (CrossJoinArg arg : args) {
+            if (!(arg instanceof DescendantsCrossJoinArg)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     boolean dependsOnValues() {
@@ -229,11 +297,19 @@ public class RolapNativeTopCount extends RolapNativeSet {
             if (orderBySql == null) {
                 return null;
             }
-            if (evaluator.root.distinguishUndefined
-                && !EmptyInSql.canSort(orderByExpr))
-            {
-                return null;
-            }
+        }
+
+        final boolean emptyCounts = evaluator.root.distinguishUndefined;
+        if (emptyCounts
+            && (ascending
+                || orderByExpr == null
+                || !EmptyInSql.canSort(orderByExpr)
+                || !isNaturalOrder(cjArgs)))
+        {
+            // Members that have no facts are certainly, or might be, part of
+            // the result: the first ones if there is no sort key; those that
+            // come before positive values if ascending.
+            return null;
         }
         LOGGER.debug("using native topcount");
         final int savepoint = evaluator.savepoint();
@@ -257,9 +333,12 @@ public class RolapNativeTopCount extends RolapNativeSet {
             TupleConstraint constraint =
                 new TopCountConstraint(
                     count, combinedArgs, evaluator,
-                    measureGroupList, orderByExpr, ascending);
+                    measureGroupList, orderByExpr, ascending, emptyCounts);
             SetEvaluator sev =
-                new SetEvaluator(cjArgs, schemaReader, constraint);
+                emptyCounts
+                    ? new TopPositiveEvaluator(
+                        cjArgs, schemaReader, constraint, count)
+                    : new SetEvaluator(cjArgs, schemaReader, constraint);
             sev.setMaxRows(count);
             return sev;
         } finally {

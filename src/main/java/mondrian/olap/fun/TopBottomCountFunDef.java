@@ -81,8 +81,11 @@ class TopBottomCountFunDef extends FunDefBase {
                     schemaReader.getNativeSetEvaluator(
                         call.getFunDef(), call.getArgs(), evaluator, this);
                 if (nativeEvaluator != null) {
-                    return
+                    final TupleList nativeList =
                         (TupleList) nativeEvaluator.execute(ResultStyle.LIST);
+                    if (nativeList != null) {
+                        return nativeList;
+                    }
                 }
 
                 int n = integerCalc.evaluateInteger(evaluator);

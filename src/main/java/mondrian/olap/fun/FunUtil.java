@@ -445,7 +445,8 @@ public class FunUtil extends Util {
 
     /**
      * For each tuple in a list, evaluates an expression and creates a map
-     * from tuples to values.
+     * from tuples to values, in order to sort and to add them. If undefined
+     * cells are distinguished, an empty value counts as zero.
      *
      * @param evaluator Evaluation context
      * @param exp Expression to evaluate
@@ -463,12 +464,16 @@ public class FunUtil extends Util {
 
         try {
             assert exp.getType() instanceof ScalarType;
+            final boolean emptyCounts = ComparisonFunDef.isEmptyCounted();
             final Map<List<Member>, Object> mapMemberToValue =
                     new HashMap<List<Member>, Object>();
             for (int i = 0, count = tuples.size(); i < count; i++) {
                 List<Member> tuple = tuples.get(i);
                 evaluator.setContext(tuple);
                 Object result = evaluateApart(exp, evaluator);
+                if (emptyCounts) {
+                    result = ComparisonFunDef.countEmpty(result, null);
+                }
                 if (result == null) {
                     result = Util.nullValue;
                 }
@@ -947,32 +952,6 @@ public class FunUtil extends Util {
         } else {
             throw Util.newInternal("cannot compare " + value0);
         }
-    }
-
-    /**
-     * Compares two sort keys obtained by {@link #evaluateApart}.
-     *
-     * <p>Like {@link #compareValues(Object, Object)}, except that undefined
-     * values come last, whether the order is ascending or descending: an
-     * undefined value has no rank, and must not precede one that has.
-     *
-     * @param value0 First sort key
-     * @param value1 Second sort key
-     * @param desc Whether to sort descending
-     * @return negative, 0, or positive, depending upon whether first sort key
-     *   comes before, with, or after the second
-     */
-    static int compareSortKeys(Object value0, Object value1, boolean desc) {
-        if (value0 == Util.undefinedValue || value1 == Util.undefinedValue) {
-            return value0 == value1
-                ? 0
-                : value0 == Util.undefinedValue
-                ? 1
-                : -1;
-        }
-        return desc
-            ? compareValues(value1, value0)
-            : compareValues(value0, value1);
     }
 
     /**
@@ -3047,14 +3026,14 @@ public class FunUtil extends Util {
         final Evaluator evaluator;
         final Calc exp;
 
-        private final boolean desc;
+        private final SortKeyComparator keyComparator;
         private final Map<Member, Object> valueMap;
 
         MemberComparator(Evaluator evaluator, Calc exp, boolean desc)
         {
             this.evaluator = evaluator;
             this.exp = exp;
-            this.desc = desc;
+            this.keyComparator = new SortKeyComparator(desc);
             this.valueMap = new HashMap<Member, Object>();
         }
 
@@ -3108,7 +3087,7 @@ public class FunUtil extends Util {
         }
 
         protected final int compareByValue(Member m1, Member m2) {
-            return compareSortKeys(eval(m1), eval(m2), desc);
+            return keyComparator.compare(eval(m1), eval(m2));
         }
 
         protected final int compareHierarchicallyButSiblingsByValue(
@@ -3231,12 +3210,14 @@ public class FunUtil extends Util {
         extends TupleExpComparator
     {
         private final boolean desc;
+        private final SortKeyComparator keyComparator;
 
         HierarchicalTupleComparator(
             Evaluator evaluator, Calc calc, int arity, boolean desc)
         {
             super(evaluator, calc, arity);
             this.desc = desc;
+            this.keyComparator = new SortKeyComparator(desc);
         }
 
         public int compare(List<Member> a1, List<Member> a2) {
@@ -3305,7 +3286,7 @@ public class FunUtil extends Util {
                 Object v1 = evaluateApart(calc, evaluator);
                 evaluator.setContext(m2);
                 Object v2 = evaluateApart(calc, evaluator);
-                c = compareSortKeys(v1, v2, desc);
+                c = keyComparator.compare(v1, v2);
                 return c;
             } finally {
                 // important to restore the evaluator state
@@ -3354,15 +3335,15 @@ public class FunUtil extends Util {
     }
 
     private static class BreakTupleComparator extends TupleExpMemoComparator {
-        private final boolean desc;
+        private final SortKeyComparator keyComparator;
 
         BreakTupleComparator(Evaluator e, Calc calc, int arity, boolean desc) {
             super(e, calc, arity);
-            this.desc = desc;
+            this.keyComparator = new SortKeyComparator(desc);
         }
 
         public int compare(List<Member> a1, List<Member> a2) {
-            return compareSortKeys(eval(a1), eval(a2), desc);
+            return keyComparator.compare(eval(a1), eval(a2));
         }
     }
 
@@ -3482,25 +3463,6 @@ public class FunUtil extends Util {
             return avg;
         }
 */
-    }
-
-    /**
-     * Compares cell values, so that larger values compare first.
-     *
-     * <p>Nulls compare last, exceptions (including the
-     * object which indicates the the cell is not in the cache yet) next,
-     * then numbers and strings are compared by value.
-     */
-    public static class DescendingValueComparator implements Comparator {
-        /**
-         * The singleton.
-         */
-        static final DescendingValueComparator instance =
-                new DescendingValueComparator();
-
-        public int compare(Object o1, Object o2) {
-            return - compareValues(o1, o2);
-        }
     }
 
     /**
