@@ -1096,6 +1096,28 @@ public class FunUtil extends Util {
      */
     static void toPercent(
         TupleList members,
+        Map<List<Member>, Object> mapMemberToValue,
+        double total)
+    {
+        int memberCount = members.size();
+        for (int i = 0; i < memberCount; i++) {
+            final List<Member> key = members.get(i);
+            final Object o = mapMemberToValue.get(key);
+            if (o instanceof Number) {
+                double d = ((Number) o).doubleValue();
+                mapMemberToValue.put(
+                    key,
+                    d / total * (double) 100);
+            }
+        }
+    }
+
+    /**
+     * Returns the sum of the values of a list of tuples, ignoring those that
+     * are not numbers.
+     */
+    static double total(
+        TupleList members,
         Map<List<Member>, Object> mapMemberToValue)
     {
         double total = 0;
@@ -1107,16 +1129,7 @@ public class FunUtil extends Util {
                 total += ((Number) o).doubleValue();
             }
         }
-        for (int i = 0; i < memberCount; i++) {
-            final List<Member> key = members.get(i);
-            final Object o = mapMemberToValue.get(key);
-            if (o instanceof Number) {
-                double d = ((Number) o).doubleValue();
-                mapMemberToValue.put(
-                    key,
-                    d / total * (double) 100);
-            }
-        }
+        return total;
     }
 
 

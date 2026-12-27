@@ -64,6 +64,8 @@ available in YAML, as `granularity_attribute`. It changes no join.
 - `Filter` keeps the elements for which the condition holds for certain.
   `TopCount(S, n, key)` with *u* unknown keys returns the first *n - u* of the
   others: each of the *u* might precede them.
+- There are no percentages of a total of zero. `TopPercent` and `BottomPercent`
+  then return one element, the highest or the lowest.
 
 A client that knows nothing about this sees an undefined cell as null. Others
 use:

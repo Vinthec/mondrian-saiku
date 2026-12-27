@@ -140,7 +140,13 @@ class TopBottomPercentSumFunDef extends FunDefBase {
                 evaluator.restore(savepoint);
             }
             if (percent) {
-                toPercent(list, mapMemberToValue);
+                final double total = total(list, mapMemberToValue);
+                if (total == 0 && ComparisonFunDef.isEmptyCounted()) {
+                    // There are no percentages of zero. The first element
+                    // stands for the whole, unless nothing is asked for.
+                    return list.subList(0, target > 0 ? 1 : 0);
+                }
+                toPercent(list, mapMemberToValue, total);
             }
             double runningTotal = 0;
             int memberCount = list.size();

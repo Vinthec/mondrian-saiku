@@ -1983,6 +1983,85 @@ public class UndefinedCellTest extends FoodMartTestCase {
     }
 
     /**
+     * If values add up to zero, there are no percentages: the highest or lowest
+     * element is returned, whether it has facts or not.
+     */
+    public void testPercentOfZero() {
+        final String days = "{" + day(1) + ", " + day(8) + ", " + day(24) + "}";
+        final String closed =
+            "{" + day(8) + ", " + day(9) + ", " + day(13) + "}";
+        final String oneOpen =
+            "{" + day(8) + ", " + day(24) + ", " + day(9) + "}";
+        final String zero = SALES + " - " + SALES;
+        // -1, 0, 1
+        final String balanced =
+            "Rank([Time].[Calendar].CurrentMember, " + days + ") - 2";
+        // no value for day 8, zero for others
+        final String noValue = SALES + " / " + SALES + " - 1";
+        final String unknown =
+            "Iif([Time].[Calendar].CurrentMember.Name = \"8\", " + TARGET
+            + ", 0)";
+        for (boolean inSql : new boolean[] {false, true}) {
+            setNative(inSql);
+            for (String percent : new String[] {"1", "50", "100"}) {
+                assertPercent(closed, percent, SALES, "8", "8");
+                assertPercent(closed, percent, zero, "8", "8");
+                assertPercent(days, percent, zero, "1", "1");
+                assertPercent(days, percent, balanced, "24", "1");
+                assertPercent(closed, percent, noValue, "8", "8");
+                assertPercent(
+                    "{" + day(8) + ", " + day(24) + "}", percent, noValue,
+                    "24", "24");
+                // any day might be the one whose value is unknown
+                for (String key : new String[] {unknown, TARGET}) {
+                    assertAxis(
+                        "TopPercent(" + days + ", " + percent + ", " + key
+                        + ")",
+                        true);
+                    assertAxis(
+                        "BottomPercent(" + days + ", " + percent + ", " + key
+                        + ")",
+                        true);
+                }
+            }
+            // the total is not zero
+            assertPercent(oneOpen, "1", SALES, "24", "8, 9, 24");
+            assertPercent(closed, "0", SALES, "", "");
+        }
+        // As before if the property is not set: an empty value is a tiny
+        // number, and 0 / 0 is less than any percentage.
+        propSaver.set(propSaver.props.DistinguishUndefinedCells, false);
+        assertPercent(closed, "1", SALES, "8", "8");
+        assertPercent(closed, "50", SALES, "8, 9", "8, 9");
+        assertPercent(
+            "{" + day(1) + ", " + day(24) + "}", "1", zero, "1, 24", "1, 24");
+    }
+
+    /** Checks TopPercent and BottomPercent, with and without NON EMPTY. */
+    private void assertPercent(
+        String set, String percent, String key, String top, String bottom)
+    {
+        for (String function : new String[] {"TopPercent", "BottomPercent"}) {
+            final String call =
+                function + "(" + set + ", " + percent + ", " + key + ")";
+            final String expected =
+                function.equals("TopPercent") ? top : bottom;
+            assertEquals(call, "[" + expected + "]", names(call).toString());
+            final List<List<String>> names = new ArrayList<List<String>>();
+            for (String axis : new String[] {
+                "Filter(" + call + ", " + SALES + " > 0)", "non empty " + call})
+            {
+                final Axis rows = getTestContext().executeQuery(
+                    "select {" + SALES + "} on 0, " + axis
+                    + " on 1 from [Sales and Targets]").getAxes()[1];
+                assertFalse(call, rows.isUncertain());
+                names.add(names(rows));
+            }
+            assertEquals(call, names.get(0), names.get(1));
+        }
+    }
+
+    /**
      * Whether a row has data depends on the facts of its members, wherever they
      * come from.
      */
