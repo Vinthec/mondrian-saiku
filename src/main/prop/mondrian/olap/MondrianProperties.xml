@@ -1209,7 +1209,8 @@ division whose denominator is empty or zero, whatever its numerator and
 {@link #NullDenominatorProducesNull}; an average, minimum, maximum, median,
 variance or standard deviation of no values, be it a function or the aggregator
 of a stored measure; and any function whose result is infinite or not a number,
-such as the logarithm of zero. But a sum or a count of nothing is empty, and an
+or that fails for an arithmetic reason, such as the logarithm of zero or
+<code>Mod(4, 0)</code>. But a sum or a count of nothing is empty, and an
 empty numerator divided by a denominator that is neither empty nor zero is
 zero. That zero does not add positions to a <code>NON EMPTY</code> axis, unless
 the denominator has facts at that position.</p>

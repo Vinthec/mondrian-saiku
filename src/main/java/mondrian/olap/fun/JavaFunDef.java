@@ -328,6 +328,7 @@ public class JavaFunDef extends FunDefBase {
     private static class JavaMethodCalc extends GenericCalc {
         private final Method method;
         private final Object[] args;
+        private final boolean distinguishUndefined;
 
         /**
          * Creates a JavaMethodCalc.
@@ -342,6 +343,8 @@ public class JavaFunDef extends FunDefBase {
             super(call, calcs);
             this.method = method;
             this.args = new Object[calcs.length];
+            this.distinguishUndefined =
+                MondrianProperties.instance().DistinguishUndefinedCells.get();
         }
 
         public Object evaluate(Evaluator evaluator) {
@@ -357,6 +360,13 @@ public class JavaFunDef extends FunDefBase {
             } catch (IllegalAccessException e) {
                 throw newEvalException(e);
             } catch (InvocationTargetException e) {
+                if (distinguishUndefined
+                    && e.getCause() instanceof ArithmeticException)
+                {
+                    // no mathematical result, for example "Mod(4, 0)"
+                    evaluator.setUndefined();
+                    return nullValue;
+                }
                 throw newEvalException(e.getCause());
             } catch (IllegalArgumentException e) {
                 if (e.getMessage().equals("argument type mismatch")) {
