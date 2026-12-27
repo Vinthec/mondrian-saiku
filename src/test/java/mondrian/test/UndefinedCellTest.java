@@ -299,6 +299,17 @@ public class UndefinedCellTest extends FoodMartTestCase {
         final Object infinity =
             getTestContext().executeExprRaw("1 / " + empty).getValue();
         assertEquals(Double.POSITIVE_INFINITY, infinity);
+
+        // A comparison with an empty cell is false, whatever the operator.
+        for (String operator
+            : new String[] {"=", "<>", "<", "<=", ">", ">="})
+        {
+            for (String other : new String[] {"0", "5", empty}) {
+                assertValue(
+                    "Iif(" + empty + " " + operator + " " + other + ", 1, 2)",
+                    "2");
+            }
+        }
     }
 
     // ~ Operations that have no result ---------------------------------------
@@ -460,7 +471,7 @@ public class UndefinedCellTest extends FoodMartTestCase {
     public void testFunctionsWithoutResult() {
         for (String expression : new String[] {
             "Log(0)", "Log(-1)", "Sqr(-1)", "Exp(1000)",
-            "1.0E300 * 1.0E300", "- (1.0E300 * 1.0E300)"})
+            "1.0E300 * 1.0E300", "- (1.0E300 * 1.0E300)", "Mod(4, 0)"})
         {
             assertUndefined(expression);
             assertUndefined("Iif(" + expression + " > 0, 1, 2)");
@@ -468,6 +479,7 @@ public class UndefinedCellTest extends FoodMartTestCase {
         }
         assertValue("Log(1)", "0");
         assertValue("Sqr(4)", "2");
+        assertValue("Mod(5, 3)", "2");
     }
 
     /** A ratio that is zero for want of data does not add rows. */
@@ -634,6 +646,135 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertUndefined("Iif(1 = 0, 1, " + x + ")");
         assertUndefined("Case " + x + " + 0 When 0 Then 1 Else 2 End");
         assertValue("Iif(" + DAY + " IS NULL, 1, 2)", "2");
+    }
+
+    public void testComparisonOfEmpty() {
+        final String empty = at(SALES, CLOSED_DAY);
+        final String zero = "(" + at(SALES, DAY) + " - " + at(SALES, DAY) + ")";
+        final String[] operators = {"=", "<>", "<", "<=", ">", ">="};
+        final String[][] outcomes = {
+            // operands, then one letter per operator
+            {empty, "0", "TFFTFT"},
+            {"0", empty, "TFFTFT"},
+            {empty, zero, "TFFTFT"},
+            {empty, empty, "TFFTFT"},
+            {empty, "5", "FTTTFF"},
+            {"5", empty, "FTFFTT"},
+            {empty, "-5", "FTFFTT"},
+            {empty, "0.001", "FTTTFF"},
+            {"NULL", "0", "TFFTFT"},
+            {"Iif(1 = 0, \"a\", NULL)", "\"\"", "TFFTFT"},
+            {"Iif(1 = 0, \"a\", NULL)", "\"a\"", "FTTTFF"},
+            {"\"a\"", "Iif(1 = 0, \"a\", NULL)", "FTFFTT"},
+            {
+                "Iif(1 = 0, \"a\", NULL)", "Iif(1 = 0, \"b\", NULL)",
+                "TFFTFT"
+            },
+        };
+        for (String[] outcome : outcomes) {
+            for (int i = 0; i < operators.length; i++) {
+                final String condition =
+                    outcome[0] + " " + operators[i] + " " + outcome[1];
+                final boolean holds = outcome[2].charAt(i) == 'T';
+                assertValue("Iif(" + condition + ", 1, 2)", holds ? "1" : "2");
+                assertValue(
+                    "Iif(NOT " + condition + ", 1, 2)", holds ? "2" : "1");
+                assertValue(
+                    "Iif(" + condition + " AND 1 = 1, 1, 2)",
+                    holds ? "1" : "2");
+                assertValue(
+                    "Iif(" + condition + " OR 1 = 0, 1, 2)", holds ? "1" : "2");
+                assertValue(
+                    "Iif(" + condition + " XOR 1 = 1, 1, 2)",
+                    holds ? "2" : "1");
+            }
+        }
+
+        // An undefined operand still makes the comparison undefined.
+        for (String operator : operators) {
+            final String undefined = at(TARGET, DAY);
+            for (String other : new String[] {"0", empty, undefined}) {
+                assertUndefined(
+                    "Iif(" + undefined + " " + operator + " " + other
+                    + ", 1, 2)");
+                assertUndefined(
+                    "Iif(NOT " + other + " " + operator + " " + undefined
+                    + ", 1, 2)");
+            }
+        }
+
+        // The usual guard against a division by zero.
+        assertValue(
+            "Iif(" + empty + " = 0, 0, " + at("[Measures].[Baking]", CLOSED_DAY)
+            + " / " + empty + ")",
+            "0");
+    }
+
+    public void testCaseOfEmpty() {
+        // CASE accepts a function call, but not a tuple.
+        final String empty = "Sum({" + CLOSED_DAY + "}, " + SALES + ")";
+        final String sales = "Sum({" + OTHER_DAY + "}, " + SALES + ")";
+        final String undefined = "Sum({" + DAY + "}, " + TARGET + ")";
+        final String noString = "Iif(1 = 0, \"a\", NULL)";
+        assertEmpty(empty);
+        assertUndefined(undefined);
+        assertValue("CASE " + empty + " WHEN 1 THEN 1 WHEN 0 THEN 2 END", "2");
+        assertValue("CASE 0 WHEN " + empty + " THEN 1 ELSE 2 END", "1");
+        assertValue(
+            "CASE " + empty + " WHEN " + empty + " THEN 1 ELSE 2 END", "1");
+        assertValue("CASE " + empty + " WHEN 5 THEN 1 ELSE 2 END", "2");
+        assertValue("CASE " + noString + " WHEN \"\" THEN 1 ELSE 2 END", "1");
+        assertValue("CASE " + noString + " WHEN \"a\" THEN 1 ELSE 2 END", "2");
+        // like the "=" operator, whatever the classes of the numbers
+        assertValue("CASE " + sales + " WHEN 50 THEN 1 ELSE 2 END", "1");
+        assertValue("CASE " + sales + " WHEN 50.5 THEN 1 ELSE 2 END", "2");
+        assertUndefined("CASE " + undefined + " WHEN 0 THEN 1 ELSE 2 END");
+        assertUndefined("CASE 0 WHEN " + undefined + " THEN 1 ELSE 2 END");
+        assertValue("CASE WHEN " + empty + " = 0 THEN 1 ELSE 2 END", "1");
+    }
+
+    /**
+     * A filter finds the members that have no facts, but does not add them to a
+     * NON EMPTY axis.
+     */
+    public void testFilterOfEmpty() {
+        final String june = "{[Time].[Calendar].[1997].[Q2].[6].Children}";
+        final List<String> none =
+            names("Filter(" + june + ", IsEmpty(" + SALES + "))");
+        assertTrue(none.contains("8"));
+        assertFalse(none.contains("1"));
+        assertEquals(none, names("Filter(" + june + ", " + SALES + " = 0)"));
+        assertEquals(none, names("Filter(" + june + ", 1 > " + SALES + ")"));
+        assertEquals(
+            30 - none.size(),
+            names("Filter(" + june + ", " + SALES + " <> 0)").size());
+        assertEquals(
+            30, names("Filter(" + june + ", " + SALES + " >= 0)").size());
+        assertSet("Filter(" + june + ", " + TARGET + " = 0)");
+        assertSet("Filter(" + june + ", " + TARGET + " <> 0)");
+
+        for (String condition : new String[] {" = 0", " < 60"}) {
+            final String set = "Filter(" + june + ", " + SALES + condition + ")";
+            for (String nonEmpty : new String[] {
+                "NON EMPTY " + set,
+                "NON EMPTY CrossJoin(" + set + ", {[Product].[Products]})"})
+            {
+                final List<String> kept = new ArrayList<String>();
+                for (String name : names(set)) {
+                    if (!none.contains(name)) {
+                        kept.add(name);
+                    }
+                }
+                assertEquals(
+                    nonEmpty,
+                    kept.size(),
+                    getTestContext().executeQuery(
+                        "select {" + SALES + ", [Measures].[Progress],"
+                        + " [Measures].[Baking Rate]} on 0,\n"
+                        + nonEmpty + " on 1 from [Sales and Targets]")
+                        .getAxes()[1].getPositions().size());
+            }
+        }
     }
 
     public void testFilter() {
@@ -874,17 +1015,51 @@ public class UndefinedCellTest extends FoodMartTestCase {
             "BottomCount(" + days + ", 30, 100 / " + SALES + ")",
             "Filter(" + days + ", [Measures].[Least Units] < 2)",
             "BottomCount(" + days + ", 2, [Measures].[Least Units])",
+            "Filter(" + days + ", " + SALES + " = 0)",
+            "Filter(" + days + ", 0 = " + SALES + ")",
+            "Filter(" + days + ", " + SALES + " < 60)",
+            "Filter(" + days + ", " + SALES + " <= 60)",
+            "Filter(" + days + ", " + SALES + " <> 50)",
+            "Filter(" + days + ", " + SALES + " >= 0)",
+            "Filter(" + days + ", " + SALES + " > -1)",
+            "Filter(" + days + ", " + SALES + " > 60)",
+            "Filter(" + days + ", NOT " + SALES + " > 60)",
+            "Filter(" + days + ", NOT " + SALES + " < 60)",
+            "Filter(" + days + ", NOT (" + SALES + " < 60 OR " + SALES
+            + " > 300))",
+            "Filter(" + days + ", " + SALES + " > 60 AND " + SALES
+            + " < 300)",
+            "Filter(" + days + ", " + SALES + " > 300 OR " + SALES + " < 60)",
+            "Filter(" + days + ", " + SALES + " > 300 OR 1 = 1)",
+            "Filter(" + days + ", IsEmpty(" + SALES + "))",
+            "Filter(" + days + ", NOT IsEmpty(" + SALES + "))",
+            "Filter(" + days + ", " + SALES + " = [Measures].[Sale Count])",
+            "Filter(" + days + ", " + SALES
+            + " - [Measures].[Sale Count] < 60)",
+            "Filter(" + days + ", Iif(" + SALES + " = 0, 1, 0) = 1)",
+            "TopCount(" + days + ", 12, Iif(" + SALES + " = 0, 1000, "
+            + SALES + "))",
+            // the product category exists on no sale row of some days
+            "Filter({[Product].[Products].[Product Category].Members}, "
+            + SALES + " < 200)",
+            "Filter(" + days + ", " + TARGET + " > 0)",
+            "Filter(" + days + ", " + TARGET + " <> 0)",
+            "TopCount(" + days + ", 3, " + TARGET + ")",
+            "NonEmptyCrossJoin(" + days + ", {[Customer].[Gender].Members})",
         };
         for (String set : sets) {
             propSaver.set(propSaver.props.EnableNativeFilter, false);
             propSaver.set(propSaver.props.EnableNativeTopCount, false);
             propSaver.set(propSaver.props.EnableNativeCrossJoin, false);
             propSaver.set(propSaver.props.EnableNativeNonEmpty, false);
+            // A schema reads these properties when it is loaded.
+            getTestContext().flushSchemaCache();
             final List<String> expected = names(set);
             propSaver.set(propSaver.props.EnableNativeFilter, true);
             propSaver.set(propSaver.props.EnableNativeTopCount, true);
             propSaver.set(propSaver.props.EnableNativeCrossJoin, true);
             propSaver.set(propSaver.props.EnableNativeNonEmpty, true);
+            getTestContext().flushSchemaCache();
             assertEquals(set, expected, names(set));
         }
         assertSet(sets[0]);
