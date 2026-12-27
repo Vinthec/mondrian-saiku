@@ -1713,39 +1713,88 @@ public class UndefinedCellTest extends FoodMartTestCase {
         }
     }
 
+    /** Contains June for certain, and may contain the days. */
+    private static final String UNCERTAIN_SLICER =
+        "Filter({" + BAKING_DAY + ", " + OTHER_DAY + ", " + MONTH + "}, "
+        + TARGET + " > 5)";
+
     /**
-     * If it is not known which members the slicer contains, then no measure is
-     * known.
+     * If it is not known which members the slicer contains, then nothing is
+     * evaluated: neither what reads a measure, nor what reads the context in
+     * another way, nor what does not depend on it.
      */
     public void testUncertainSlicer() {
-        final String days =
-            "{" + BAKING_DAY + ", " + OTHER_DAY + ", " + MONTH + "}";
+        final String families = "[Product].[Products].[Product Family].Members";
         final String members =
             "with member [Measures].[One] as 1\n"
             + "member [Measures].[None] as 1 / 0\n"
-            + "set [S] as TopCount({[Product].[Products].[Product Family]"
-            + ".Members}, 2, " + SALES + ")\n"
+            + "member [Measures].[Name] as"
+            + " [Time].[Calendar].CurrentMember.Name\n"
+            + "member [Measures].[Days] as"
+            + " Count([Time].[Calendar].CurrentMember.Children)\n"
+            + "set [S] as Order({" + families + "}, " + SALES + ", BDESC)\n"
+            + "set [T] as Filter({" + families + "},"
+            + " [Time].[Calendar].CurrentMember.Name = \"6\")\n"
             + "member [Measures].[Size] as Count([S])\n";
-        final String select =
-            "select {" + SALES + ", [Measures].[Progress], [Measures].[One],\n"
-            + "  [Measures].[None], [Measures].[Size]} on 0\n"
-            + "from [Sales and Targets] where ";
-        // none, one or two members for certain
-        for (String set : new String[] {
-            "{" + BAKING_DAY + "}", "{" + BAKING_DAY + ", " + MONTH + "}",
-            days, "{" + MONTH + ", [Time].[Calendar].[1997].[Q3].[7], "
-            + BAKING_DAY + "}"})
-        {
-            final Result result = getTestContext().executeQuery(
-                members + select + "Filter(" + set + ", " + TARGET + " > 5)");
-            assertTrue(set, result.getSlicerAxis().isUncertain());
-            for (int i : new int[] {0, 1, 4}) {
-                assertEquals(
-                    set + i,
-                    Undefined.UNKNOWN,
-                    result.getCell(new int[] {i}).getUndefined());
+        final String[] axes = {
+            "{" + SALES + ", [Measures].[Progress], [Measures].[One],\n"
+            + " [Measures].[None], [Measures].[Size], [Measures].[Name],\n"
+            + " [Measures].[Days]}",
+            // does not depend on the slicer
+            "{" + families + "}",
+            "Filter({" + families + "},"
+            + " [Time].[Calendar].CurrentMember.Name = \"6\")",
+            "[S]", "[T]",
+            "Crossjoin({" + families + "}, {[Measures].[Days]})"};
+        for (String axis : axes) {
+            for (String nonEmpty : new String[] {"", "non empty "}) {
+                final String select =
+                    members + "select " + nonEmpty + axis + " on 0,\n"
+                    + " " + nonEmpty + "{[Customer].[Gender].Members} on 1\n"
+                    + "from [Sales and Targets] where ";
+                Result result = getTestContext().executeQuery(
+                    select + UNCERTAIN_SLICER);
+                assertUncertainSlicer(select, result, "6");
+                assertUncertain(select, result.getAxes(), 2);
+                // Whereas nothing changes if the slicer is certain.
+                result = getTestContext().executeQuery(
+                    select + "Filter({" + MONTH + "}, " + TARGET + " > 5)");
+                assertFalse(select, result.getSlicerAxis().isUncertain());
+                for (Axis a : result.getAxes()) {
+                    assertFalse(select, a.isUncertain());
+                    assertFalse(select, a.getPositions().isEmpty());
+                }
             }
         }
+
+        // none, one or two members for certain
+        final String select = "select " + axes[0] + " on 0\n"
+            + "from [Sales and Targets] where ";
+        final String july = "[Time].[Calendar].[1997].[Q3].[7]";
+        final String[][] slicers = {
+            {"{" + BAKING_DAY + "}"},
+            {"{" + BAKING_DAY + ", " + MONTH + "}", "6"},
+            {"{" + MONTH + ", " + july + ", " + BAKING_DAY + "}", "6", "7"}};
+        for (String[] slicer : slicers) {
+            final Result result = getTestContext().executeQuery(
+                members + select
+                + "Filter(" + slicer[0] + ", " + TARGET + " > 5)");
+            assertUncertainSlicer(
+                slicer[0], result,
+                Arrays.copyOfRange(slicer, 1, slicer.length));
+            assertUncertain(slicer[0], result.getAxes(), 1);
+        }
+
+        // a measure in the slicer
+        final Result measure = getTestContext().executeQuery(
+            "with member [Measures].[M] as 1\n"
+            + "select Filter({" + families + "},"
+            + " [Measures].CurrentMember.Name = \"M\") on 0\n"
+            + "from [Sales and Targets]\n"
+            + "where " + UNCERTAIN_SLICER + " * {[Measures].[M]}");
+        assertUncertainSlicer("measure", measure, "6,M");
+        assertUncertain("measure", measure.getAxes(), 1);
+
         // Whereas it is known that a day that has no value is not there.
         final Result result = getTestContext().executeQuery(
             members + select + "Filter(" + THREE_DAYS
@@ -1757,8 +1806,78 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertEquals(
             Undefined.NO_VALUE, result.getCell(new int[] {3}).getUndefined());
         assertEquals(
-            2, ((Number) result.getCell(new int[] {4}).getValue()).intValue());
+            3, ((Number) result.getCell(new int[] {4}).getValue()).intValue());
     }
+
+    private static void assertUncertainSlicer(
+        String message, Result result, String... names)
+    {
+        assertTrue(message, result.getSlicerAxis().isUncertain());
+        assertEquals(
+            message, Arrays.asList(names), names(result.getSlicerAxis()));
+    }
+
+    private static void assertUncertain(
+        String message, Axis[] axes, int count)
+    {
+        assertEquals(message, count, axes.length);
+        for (Axis axis : axes) {
+            assertTrue(message, axis.isUncertain());
+            assertEquals(message, 0, axis.getPositions().size());
+        }
+    }
+
+    /**
+     * Without axes, there is a cell, which is unknown. So are its properties
+     * and the rows that contribute to it.
+     */
+    public void testUncertainSlicerWithoutAxes() {
+        final String query =
+            "with member [Measures].[M] as " + SALES + ",\n"
+            + "  FORMAT_STRING = Iif([Time].[Calendar].CurrentMember.Name"
+            + " = \"6\", \"#\", \"0\"),\n"
+            + "  BACK_COLOR = 255\n"
+            + "select from [Sales and Targets] where ";
+        for (String slicer : new String[] {
+            UNCERTAIN_SLICER,
+            UNCERTAIN_SLICER + " * {" + SALES + "}",
+            UNCERTAIN_SLICER + " * {[Measures].[M]}",
+            // two members for certain
+            "Filter({" + BAKING_DAY + ", " + MONTH
+            + ", [Time].[Calendar].[1997].[Q3].[7]}, " + TARGET + " > 5)",
+            // none
+            "Filter({" + BAKING_DAY + "}, " + TARGET + " > 5)"})
+        {
+            final Result result =
+                getTestContext().executeQuery(query + slicer);
+            assertTrue(slicer, result.getSlicerAxis().isUncertain());
+            final Cell cell = result.getCell(new int[0]);
+            assertEquals(slicer, Undefined.UNKNOWN, cell.getUndefined());
+            assertNull(slicer, cell.getValue());
+            assertEquals(slicer, "", cell.getFormattedValue());
+            for (Property property : new Property[] {
+                Property.FORMAT_STRING, Property.BACK_COLOR})
+            {
+                assertNull(slicer, cell.getPropertyValue(property.name));
+            }
+            assertFalse(slicer, cell.canDrillThrough());
+            assertNull(slicer, cell.getDrillThroughSQL(false));
+            assertEquals(slicer, -1, cell.getDrillThroughCount());
+        }
+
+        // Whereas nothing changes if the slicer is certain.
+        final Cell cell = getTestContext().executeQuery(
+            query + "Filter({" + MONTH + "}, " + TARGET + " > 5)"
+            + " * {[Measures].[M]}").getCell(new int[0]);
+        assertEquals("21350", cell.getFormattedValue());
+        assertEquals("#", cell.getPropertyValue(Property.FORMAT_STRING.name));
+        assertEquals(
+            "255",
+            String.valueOf(cell.getPropertyValue(Property.BACK_COLOR.name)));
+        assertTrue(cell.canDrillThrough());
+        assertTrue(cell.getDrillThroughCount() > 0);
+    }
+
 
     // ~ Axes -----------------------------------------------------------------
 
@@ -2468,6 +2587,63 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertFalse(rows[1], rows[1].contains(tag));
         assertTrue(rows[2], rows[2].contains(">17314</" + tag + ">"));
         assertTrue(rows[3], rows[3].contains("></" + tag + ">"));
+    }
+
+    public void testOlap4jUncertainSlicer() throws SQLException {
+        final String from = " from [Sales and Targets] where ";
+        final CellSet cellSet = getTestContext().executeOlap4jQuery(
+            "select {" + SALES + "} on 0, {[Customer].[Gender].Members} on 1"
+            + from + UNCERTAIN_SLICER);
+        final CellSetAxis slicer = cellSet.getFilterAxis();
+        assertEquals(1, slicer.getPositionCount());
+        assertTrue(((OlapWrapper) slicer).unwrap(Axis.class).isUncertain());
+        assertEquals(2, cellSet.getAxes().size());
+        for (CellSetAxis axis : cellSet.getAxes()) {
+            assertEquals(0, axis.getPositionCount());
+            assertTrue(((OlapWrapper) axis).unwrap(Axis.class).isUncertain());
+        }
+        final org.olap4j.Cell cell =
+            getTestContext().executeOlap4jQuery(
+                "select" + from + UNCERTAIN_SLICER).getCell(0);
+        assertTrue(cell.isNull());
+        assertEquals("", cell.getFormattedValue());
+        assertEquals(
+            Undefined.UNKNOWN,
+            ((OlapWrapper) cell).unwrap(Cell.class).getUndefined());
+        // as any cell that has no drill-through
+        assertNull(cell.drillThrough());
+        try {
+            getTestContext().getOlap4jConnection().createStatement()
+                .executeQuery("drillthrough select" + from + UNCERTAIN_SLICER);
+            fail("expected error");
+        } catch (SQLException e) {
+            assertTrue(
+                e.getMessage(),
+                e.getMessage().contains("Cannot do DrillThrough"));
+        }
+    }
+
+    public void testXmlaUncertainSlicer() throws Exception {
+        final String from = " from [Sales and Targets] where ";
+        final String mdx =
+            "select {" + SALES + "} on 0, {[Customer].[Gender].Members} on 1"
+            + from + UNCERTAIN_SLICER;
+        final String response = executeXmla("Multidimensional", mdx);
+        assertFalse(response, response.contains("Fault"));
+        // both axes and the slicer
+        assertEquals(response, 4, response.split("<UNCERTAIN ").length);
+        assertFalse(response, response.contains("<Cell "));
+        final String tabular = executeXmla("Tabular", mdx);
+        assertFalse(tabular, tabular.contains("Fault"));
+        assertFalse(tabular, tabular.contains("<row>"));
+
+        final String cell =
+            executeXmla("Multidimensional", "select" + from + UNCERTAIN_SLICER);
+        assertEquals(
+            "<CellData>\n"
+            + "<Cell CellOrdinal=\"0\"/>\n"
+            + "</CellData>",
+            getCellData(cell));
     }
 
     public void testXmlaUndefined() throws Exception {

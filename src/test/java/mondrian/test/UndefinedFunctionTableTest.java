@@ -541,7 +541,7 @@ public class UndefinedFunctionTableTest extends FoodMartTestCase {
                     }
                 }
                 final Cell cell = getTestContext().executeQuery(
-                    select + from + " where " + set).getCell(new int[] {0});
+                    "select" + from + " where " + set).getCell(new int[0]);
                 outcome.cells.put("where " + set, toString(cell));
             }
         } catch (RuntimeException | AssertionError e) {

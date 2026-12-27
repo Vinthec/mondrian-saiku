@@ -78,8 +78,22 @@ use:
 | XMLA | a `Cell` without `FmtValue`; its `Value` is `NaN` if there is no value, absent if it is unknown | a member property named `UNCERTAIN` in `AxisInfo` |
 
 An axis is uncertain if it might have other positions, or have them in another
-order. The positions that it has are certain. If the slicer is uncertain, all
-stored measures are unknown.
+order. The positions that it has are certain.
+
+### Uncertain slicer
+
+In `SELECT … WHERE Filter(days, [Target] > 5)`, it is not known which days the
+query is about, so no axis is computed: all are empty and uncertain. A query
+without axes returns one cell, which is unknown, has neither format nor colors,
+and does not allow drill-through. The slicer axis has the members that belong
+there for certain, and tells that it is uncertain.
+
+This is the rule of sets applied to the whole query. It also hides what does not
+depend on the slicer, such as a constant: whether an expression does is not
+always known.
+
+Mondrian evaluates the axes once before that, to find their members. If that
+fails, the query fails, as it does with a certain slicer.
 
 ### NON EMPTY
 
@@ -107,18 +121,12 @@ with the setting off. What never keeps a position is the zero that stands for
 not at the values of formulas: `[Sales] + 1` keeps no tuple without sales, with
 the setting on or off.
 
-The axis is uncertain if it is not known which facts count: the slicer or
-another axis is uncertain, or a formula did not read all that it might, because
-a condition is unknown.
+The axis is uncertain if it is not known which facts count: another axis is
+uncertain, or a formula did not read all that it might, because a condition is
+unknown.
 
 ### Known limits
 
-- **Uncertain slicer.** Only stored measures become unknown. A formula that
-  reads the context in another way, such as `[Time].CurrentMember.Name` or
-  `Count([Time].CurrentMember.Children)`, is computed for the members that the
-  slicer has for certain, and does not tell that there might be others.
-- **Drill-through under an uncertain slicer** returns the rows of the members
-  that the slicer has for certain.
 - **XMLA, tabular format.** It has no place for the `UNCERTAIN` property, so a
   client cannot tell that an axis is uncertain.
 - **Recursive formulas.** One that reads an unknown value and never ends is

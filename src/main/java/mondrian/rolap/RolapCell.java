@@ -105,6 +105,14 @@ public class RolapCell implements Cell {
         return ci.value instanceof Undefined ? (Undefined) ci.value : null;
     }
 
+    /**
+     * Returns whether it is not known which members the slicer contains. Then
+     * this is the only cell of a query without axes, and is not evaluated.
+     */
+    private boolean isContextUnknown() {
+        return result.getSlicerAxis().isUncertain();
+    }
+
     public boolean isError() {
         return (ci.value instanceof Throwable);
     }
@@ -127,6 +135,9 @@ public class RolapCell implements Cell {
                 .DrillthroughDisabled.ex(
                     MondrianProperties.instance()
                         .EnableDrillThrough.getPath());
+        }
+        if (isContextUnknown()) {
+            return null;
         }
         final List<RolapMember> currentMembers = getMembersForDrillThrough();
         // Create a StarPredicate to represent the compound slicer
@@ -164,6 +175,9 @@ public class RolapCell implements Cell {
     }
 
     public int getDrillThroughCount() {
+        if (isContextUnknown()) {
+            return -1;
+        }
         final List<RolapMember> currentMembers = getMembersForDrillThrough();
         // Create a StarPredicate to represent the compound
         // slicer (if necessary)
@@ -343,7 +357,7 @@ public class RolapCell implements Cell {
      */
     public boolean canDrillThrough() {
         if (!MondrianProperties.instance()
-            .EnableDrillThrough.get())
+            .EnableDrillThrough.get() || isContextUnknown())
         {
             return false;
         }
@@ -525,7 +539,7 @@ public class RolapCell implements Cell {
             case Property.VALUE_ORDINAL:
                 return getValue();
             case Property.FORMAT_STRING_ORDINAL:
-                if (ci.formatString == null) {
+                if (ci.formatString == null && !isContextUnknown()) {
                     final Evaluator evaluator = result.getRootEvaluator();
                     final int savepoint = evaluator.savepoint();
                     try {
@@ -553,6 +567,9 @@ public class RolapCell implements Cell {
             default:
                 // fall through
             }
+        }
+        if (isContextUnknown()) {
+            return defaultValue;
         }
         final Evaluator evaluator = result.getRootEvaluator();
         final int savepoint = evaluator.savepoint();

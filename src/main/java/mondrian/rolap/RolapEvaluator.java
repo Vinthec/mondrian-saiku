@@ -578,11 +578,6 @@ public class RolapEvaluator implements Evaluator {
      * current context.
      */
     private boolean isStoredMeasureUnknown() {
-        if (root.slicerUnknown) {
-            // Nor is it known which facts there are.
-            noteUnread(Undefined.UNKNOWN);
-            return true;
-        }
         final RolapMeasureGroup measureGroup = getMeasureGroup();
         if (measureGroup == null || !measureGroup.hasUndefinedLevel()) {
             return false;

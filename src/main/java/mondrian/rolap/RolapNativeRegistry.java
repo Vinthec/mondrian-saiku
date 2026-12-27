@@ -104,9 +104,6 @@ public class RolapNativeRegistry extends RolapNative {
     private static boolean mightReadUndefinedCell(
         RolapEvaluator evaluator, Exp[] args, List<RolapCubeLevel> levels)
     {
-        if (evaluator.root.slicerUnknown) {
-            return true;
-        }
         final MeasureAndLevelFinder finder = new MeasureAndLevelFinder();
         finder.levels.addAll(levels);
         finder.add(evaluator.getMembers()[0]);

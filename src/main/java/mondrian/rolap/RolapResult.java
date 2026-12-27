@@ -339,21 +339,20 @@ public class RolapResult extends ResultBase {
                 // Materialize the iterable as a list. Although it may take
                 // memory, we need the first member below, and besides, slicer
                 // axes are generally small.
-                evaluator.root.slicerUnknown = false;
                 this.slicerAxis =
                     evalExecute(
                         nonAllMembers,
                         savedEvaluator,
                         query.getSlicerAxis(),
                         query.slicerCalc);
+                if (this.slicerAxis.isUncertain()) {
+                    // The context of the query is unknown, so do not evaluate
+                    // anything in it.
+                    setUnknown();
+                    return;
+                }
                 TupleList tupleList =
                     ((RolapAxis) this.slicerAxis).getTupleList();
-                if (this.slicerAxis.isUncertain()) {
-                    // What has been evaluated so far does not take it into
-                    // account.
-                    evaluator.root.slicerUnknown = true;
-                    invalidateSlicerValues();
-                }
                 // the slicerAxis may be overwritten during slicer execution
                 // if there is a compound slicer.  Save it so that it can be
                 // reverted before completing result construction.
@@ -553,6 +552,20 @@ public class RolapResult extends ResultBase {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("RolapResult<init>: " + Util.printMemory());
             }
+        }
+    }
+
+    /** Makes all axes empty and uncertain; without axes, the cell unknown. */
+    private void setUnknown() {
+        for (int i = 0; i < axes.length; i++) {
+            axes[i] =
+                new RolapAxis(
+                    TupleCollections.emptyList(
+                        query.axisCalcs[i].getType().getArity()),
+                    true);
+        }
+        if (axes.length == 0) {
+            cellInfos.create(point.getOrdinals()).value = Undefined.UNKNOWN;
         }
     }
 
@@ -1206,9 +1219,6 @@ public class RolapResult extends ResultBase {
                     ci.hasData = hasData;
                     ci.mightHaveData = mightHaveData;
                 }
-            } else if (axis.isUncertain()) {
-                cellInfos.create(point.getOrdinals()).value =
-                    Undefined.UNKNOWN;
             }
         } else {
             RolapAxis axis = (RolapAxis) axes[axisOrdinal];

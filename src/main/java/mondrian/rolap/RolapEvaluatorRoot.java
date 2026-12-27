@@ -88,12 +88,6 @@ class RolapEvaluatorRoot {
     RolapEvaluator.FactSearch factSearch;
 
     /**
-     * Whether it is not known which members the slicer contains; if so, then no
-     * stored measure is known.
-     */
-    boolean slicerUnknown;
-
-    /**
      * The size of the command stack at which we will next check for recursion.
      */
     int recursionCheckCommandCount;

@@ -828,10 +828,10 @@ public class RolapConnection extends ConnectionBase {
 
         /**
          * Returns whether a position of this axis might have data at positions
-         * that another axis or the slicer does not have.
+         * that another axis does not have.
          */
         private boolean isAnotherAxisUncertain() {
-            boolean uncertain = slicerAxis.isUncertain();
+            boolean uncertain = false;
             for (int i = 0; i < axes.length; i++) {
                 uncertain |= i != axis && axes[i].isUncertain();
             }
