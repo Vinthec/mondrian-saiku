@@ -9,6 +9,7 @@
 package mondrian.test;
 
 import mondrian.olap.*;
+import mondrian.rolap.RolapUtil;
 import mondrian.tui.XmlUtil;
 import mondrian.xmla.Enumeration;
 import mondrian.xmla.*;
@@ -29,12 +30,16 @@ import java.util.*;
  * {@link mondrian.olap.MondrianProperties#DistinguishUndefinedCells}.
  *
  * <p>In the cube of this test, [Unit Sales] is known by day and by customer,
- * whereas [Target] is known by month, and not by customer.
+ * whereas [Target] is known by month, and not by customer. [Balance] and [Large
+ * Units] are like [Unit Sales], but the former may be negative, and the latter
+ * is empty on most days.
  */
 public class UndefinedCellTest extends FoodMartTestCase {
 
     private static final String SALES = "[Measures].[Unit Sales]";
     private static final String TARGET = "[Measures].[Target]";
+    private static final String BALANCE = "[Measures].[Balance]";
+    private static final String LARGE = "[Measures].[Large Units]";
 
     /** The month that contains {@link #DAY}. */
     private static final String MONTH = "[Time].[Calendar].[1997].[Q2].[6]";
@@ -45,6 +50,27 @@ public class UndefinedCellTest extends FoodMartTestCase {
     private static final String OTHER_DAY = MONTH + ".[24]";
     /** Day without sales. */
     private static final String CLOSED_DAY = MONTH + ".[8]";
+    private static final String JUNE = "{" + MONTH + ".Children}";
+    /**
+     * Days of June, those with a positive [Balance] first, in the order of a
+     * SQL query on the fact table: "order by sum(unit_sales - 3) desc,
+     * day_of_month".
+     */
+    private static final List<String> POSITIVE_BALANCE = Arrays.asList(
+        "11", "15", "18", "16", "22", "7", "23", "14", "4", "5", "1", "3", "19",
+        "20", "17", "2", "27", "12", "28");
+    private static final List<String> EMPTY_BALANCE =
+        Arrays.asList("8", "9", "13", "25", "26");
+    private static final List<String> NEGATIVE_BALANCE =
+        Arrays.asList("21", "10", "6", "29", "30", "24");
+    /**
+     * The same days, lowest [Balance] first: "order by sum(unit_sales - 3),
+     * day_of_month", if NULL counts as zero.
+     */
+    private static final List<String> ASCENDING_BALANCE = Arrays.asList(
+        "24", "30", "6", "29", "10", "21", "8", "9", "13", "25", "26", "28",
+        "12", "27", "2", "17", "20", "19", "1", "3", "5", "4", "14", "23", "7",
+        "22", "16", "18", "15", "11");
     private static final String THREE_DAYS =
         "{" + BAKING_DAY + ", " + CLOSED_DAY + ", " + OTHER_DAY + "}";
     private static final String RATE = "[Measures].[Baking Rate]";
@@ -121,6 +147,8 @@ public class UndefinedCellTest extends FoodMartTestCase {
             + "        <Measure name='Most Units' column='unit_sales' aggregator='max'/>\n"
             + "        <Measure name='Sale Count' column='unit_sales' aggregator='count'/>\n"
             + "        <Measure name='Buyers' column='customer_id' aggregator='distinct-count'/>\n"
+            + "        <Measure name='Balance' column='balance' aggregator='sum'/>\n"
+            + "        <Measure name='Large Units' column='large_units' aggregator='sum'/>\n"
             + "      </Measures>\n"
             + "      <DimensionLinks>\n"
             + "        <ForeignKeyLink dimension='Time' foreignKeyColumn='time_id'/>\n"
@@ -150,6 +178,19 @@ public class UndefinedCellTest extends FoodMartTestCase {
             + "</Cube>\n";
     }
 
+    private static final String COLUMNS =
+        "<CalculatedColumnDef name='balance' type='Integer'>\n"
+        + "  <ExpressionView><SQL dialect='generic'>\n"
+        + "    <Column table='sales_fact_1997' name='unit_sales'/> - 3\n"
+        + "  </SQL></ExpressionView>\n"
+        + "</CalculatedColumnDef>\n"
+        + "<CalculatedColumnDef name='large_units' type='Integer'>\n"
+        + "  <ExpressionView><SQL dialect='generic'>\n"
+        + "    case when <Column table='sales_fact_1997' name='unit_sales'/> &gt;= 6\n"
+        + "    then <Column table='sales_fact_1997' name='unit_sales'/> end\n"
+        + "  </SQL></ExpressionView>\n"
+        + "</CalculatedColumnDef>\n";
+
     private static final String MONTHLY = "granularityAttribute='Month'";
 
     protected void setUp() throws Exception {
@@ -163,6 +204,7 @@ public class UndefinedCellTest extends FoodMartTestCase {
 
     private TestContext getTestContext(String targetGroup, String timeLink) {
         return super.getTestContext()
+            .insertCalculatedColumnDef("sales_fact_1997", COLUMNS)
             .insertCube(cube(targetGroup, timeLink))
             .withCube("Sales and Targets");
     }
@@ -213,6 +255,59 @@ public class UndefinedCellTest extends FoodMartTestCase {
     /** Asserts that a set contains given members, identified by name. */
     private void assertSet(String set, String... names) {
         assertEquals(set, Arrays.asList(names), names(set));
+    }
+
+    private static String day(int day) {
+        return MONTH + ".[" + day + "]";
+    }
+
+    @SafeVarargs
+    private static List<String> join(List<String>... lists) {
+        final List<String> joined = new ArrayList<String>();
+        for (List<String> list : lists) {
+            joined.addAll(list);
+        }
+        return joined;
+    }
+
+    private void setNative(boolean enable) {
+        propSaver.set(propSaver.props.EnableNativeFilter, enable);
+        propSaver.set(propSaver.props.EnableNativeTopCount, enable);
+        propSaver.set(propSaver.props.EnableNativeCrossJoin, enable);
+        propSaver.set(propSaver.props.EnableNativeNonEmpty, enable);
+        // A schema reads these properties when it is loaded.
+        getTestContext().flushSchemaCache();
+    }
+
+    /**
+     * Checks a set evaluated in memory, then in SQL if possible.
+     *
+     * @param set Set expression
+     * @param inSql Whether SQL is expected to filter
+     * @param expected Names of the members
+     */
+    private void assertNative(
+        String set, boolean inSql, List<String> expected)
+    {
+        setNative(false);
+        assertEquals(set, expected, names(set));
+        setNative(true);
+        final List<String> having =
+            Collections.synchronizedList(new ArrayList<String>());
+        RolapUtil.setHook(
+            new RolapUtil.ExecuteQueryHook() {
+                public void onExecuteQuery(String sql) {
+                    if (sql.toLowerCase().contains("having")) {
+                        having.add(sql);
+                    }
+                }
+            });
+        try {
+            assertEquals(set, expected, names(set));
+        } finally {
+            RolapUtil.setHook(null);
+        }
+        assertEquals(set + having, inSql, !having.isEmpty());
     }
 
     private List<String> names(String set) {
@@ -310,6 +405,19 @@ public class UndefinedCellTest extends FoodMartTestCase {
                     "2");
             }
         }
+
+        // An empty cell comes below all values.
+        final String days =
+            "{" + day(24) + ", " + day(8) + ", " + day(1) + "}";
+        assertSet("Order(" + days + ", " + BALANCE + ", BASC)", "8", "24", "1");
+        assertSet("Order(" + days + ", " + BALANCE + ", BDESC)", "1", "24", "8");
+        assertSet("BottomCount(" + days + ", 1, " + BALANCE + ")", "8");
+        assertValue("Rank(" + day(8) + ", " + days + ", " + BALANCE + ")", "3");
+        assertEquals(
+            join(POSITIVE_BALANCE, NEGATIVE_BALANCE),
+            names("TopCount(" + JUNE + ", 30, " + BALANCE + ")"));
+        assertEmpty("Mod(4, " + empty + ")");
+        assertEmpty("Log(" + empty + ")");
     }
 
     // ~ Operations that have no result ---------------------------------------
@@ -480,6 +588,35 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertValue("Log(1)", "0");
         assertValue("Sqr(4)", "2");
         assertValue("Mod(5, 3)", "2");
+    }
+
+    /**
+     * A function of an empty argument is empty, unless it has no result for
+     * zero.
+     */
+    public void testFunctionsOfEmpty() {
+        final String empty = at(SALES, CLOSED_DAY);
+        final String undefined = at(TARGET, DAY);
+        for (String expression : new String[] {
+            "Mod(4, " + empty + ")", "Mod(" + empty + ", " + empty + ")",
+            "Mod(4, NULL)", "Mod(4, Abs(" + empty + "))",
+            "Log(" + empty + ")", "Log(Abs(" + empty + "))",
+            "Power(" + empty + ", -1)",
+            // an undefined argument prevails, wherever it is
+            "Mod(" + empty + ", " + undefined + ")",
+            "Mod(" + undefined + ", " + empty + ")",
+            "Power(" + empty + ", " + undefined + ")"})
+        {
+            assertUndefined(expression);
+        }
+        for (String expression : new String[] {
+            "Mod(" + empty + ", 4)", "Abs(" + empty + ")",
+            "Exp(" + empty + ")", "Exp(Abs(" + empty + "))",
+            "Sqr(" + empty + ")", "Round(" + empty + ", 1)",
+            "Power(" + empty + ", 2)"})
+        {
+            assertEmpty(expression);
+        }
     }
 
     /** A ratio that is zero for want of data does not add rows. */
@@ -874,6 +1011,217 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertValue("Rank(" + DAY + ", " + set + ", " + SALES + ")", "2");
     }
 
+    /**
+     * An empty value comes after negative values and before positive ones, and
+     * ties with zero.
+     */
+    public void testSortOfEmpty() {
+        // -43, empty, 31, -9, empty
+        final String days =
+            "{" + day(24) + ", " + day(8) + ", " + day(1) + ", " + day(21)
+            + ", " + day(9) + "}";
+        final String[] ascending = {"24", "21", "8", "9", "1"};
+        final String[] descending = {"1", "8", "9", "21", "24"};
+        final String args = "(" + days + ", " + BALANCE;
+        assertSet("Order" + args + ", BASC)", ascending);
+        assertSet("Order" + args + ", ASC)", ascending);
+        assertSet("Order" + args + ", BDESC)", descending);
+        assertSet("Order" + args + ", DESC)", descending);
+        assertSet("TopCount(" + days + ", 3, " + BALANCE + ")", "1", "8", "9");
+        assertSet(
+            "BottomCount(" + days + ", 3, " + BALANCE + ")", "24", "21", "8");
+        assertSet("TopSum(" + days + ", 31, " + BALANCE + ")", "1");
+        assertSet("TopSum(" + days + ", 32, " + BALANCE + ")", descending);
+        assertSet(
+            "BottomSum({" + day(1) + ", " + day(8) + ", " + day(9) + "}, 1, "
+            + BALANCE + ")",
+            "8", "9", "1");
+        // units sold: 50, none, 379, 1665, none
+        assertSet(
+            "TopPercent(" + days + ", 100, " + SALES + ")", "21", "1", "24");
+        assertSet(
+            "BottomPercent(" + days + ", 1, " + SALES + ")", "8", "9", "24");
+
+        // a tie with zero: in the order of the set
+        for (String[] pair : new String[][] {{"8", "9"}, {"9", "8"}}) {
+            final String set =
+                "{" + day(1) + ", " + MONTH + ".[" + pair[0] + "], "
+                + MONTH + ".[" + pair[1] + "], " + day(24) + "}";
+            final String key =
+                "Iif([Time].[Calendar].CurrentMember.Name = \"9\", 0, "
+                + BALANCE + ")";
+            assertSet(
+                "Order(" + set + ", " + key + ", BASC)",
+                "24", pair[0], pair[1], "1");
+            assertSet(
+                "Order(" + set + ", " + key + ", BDESC)",
+                "1", pair[0], pair[1], "24");
+            for (int day : new int[] {8, 9}) {
+                assertValue(
+                    "Rank(" + day(day) + ", " + set + ", " + key + ")", "2");
+            }
+            assertValue("Rank(" + day(24) + ", " + set + ", " + key + ")", "4");
+        }
+
+        // an undefined value comes last
+        final String partly =
+            "Iif([Time].[Calendar].CurrentMember.Name = \"21\", " + TARGET
+            + ", " + BALANCE + ")";
+        assertSet(
+            "Order(" + days + ", " + partly + ", BASC)",
+            "24", "8", "9", "1", "21");
+        assertSet(
+            "Order(" + days + ", " + partly + ", BDESC)",
+            "1", "8", "9", "24", "21");
+
+        // the second key breaks the tie of an empty first key and zero
+        assertSet(
+            "Order(" + days + ", Iif(" + SALES + " > 0, 0, " + SALES
+            + "), BDESC, " + BALANCE + ", BDESC)",
+            descending);
+
+        // strings: "b", empty, ""
+        final String strings =
+            "Iif([Time].[Calendar].CurrentMember.Name = \"24\", \"b\","
+            + " Iif([Time].[Calendar].CurrentMember.Name = \"1\", \"\", NULL))";
+        final String three =
+            "{" + day(24) + ", " + day(8) + ", " + day(1) + "}";
+        assertSet(
+            "Order(" + three + ", " + strings + ", BASC)", "8", "1", "24");
+        assertSet(
+            "Order(" + three + ", " + strings + ", BDESC)", "24", "8", "1");
+
+        // tuples
+        final String tuples =
+            "(Crossjoin({[Product].[Products].[All Products]}, " + days + "), ";
+        final String all = "All Products,";
+        assertSet(
+            "Order" + tuples + BALANCE + ", BASC)",
+            all + "24", all + "21", all + "8", all + "9", all + "1");
+        assertSet(
+            "Order" + tuples + BALANCE + ", BDESC)",
+            all + "1", all + "8", all + "9", all + "21", all + "24");
+        // DESC reverses siblings that tie, whatever their value
+        assertSet(
+            "Order" + tuples + BALANCE + ", DESC)",
+            all + "1", all + "9", all + "8", all + "21", all + "24");
+        assertSet(
+            "TopCount" + tuples + "2, " + BALANCE + ")", all + "1", all + "8");
+
+        assertEquals(
+            join(
+                Arrays.asList("6"), POSITIVE_BALANCE, EMPTY_BALANCE,
+                NEGATIVE_BALANCE),
+            names("DrilldownLevelTop({" + MONTH + "}, 30, , " + BALANCE + ")"));
+        assertEquals(
+            join(Arrays.asList("6"), ASCENDING_BALANCE.subList(0, 8)),
+            names(
+                "DrilldownLevelBottom({" + MONTH + "}, 8, , " + BALANCE + ")"));
+    }
+
+    public void testRankOfEmpty() {
+        final String days =
+            "{" + day(24) + ", " + day(8) + ", " + day(1) + ", " + day(21)
+            + ", " + day(9) + "}";
+        final int[][] ranks = {
+            {1, 1}, {8, 2}, {9, 2}, {21, 4}, {24, 5},
+            // not in the set: 84, empty, -17
+            {11, 1}, {13, 2}, {10, 5}};
+        for (int[] rank : ranks) {
+            assertValue(
+                "Rank(" + day(rank[0]) + ", " + days + ", " + BALANCE + ")",
+                String.valueOf(rank[1]));
+            assertValue(
+                "Rank(([Product].[Products].[All Products], " + day(rank[0])
+                + "), Crossjoin({[Product].[Products].[All Products]}, "
+                + days + "), " + BALANCE + ")",
+                String.valueOf(rank[1]));
+        }
+        // below all
+        assertValue(
+            "Rank(" + day(24) + ", {" + day(1) + ", " + day(8) + "}, "
+            + BALANCE + ")",
+            "3");
+        // a day that is there twice
+        assertValue(
+            "Rank(" + day(24) + ", {" + day(8) + ", " + day(8) + ", "
+            + day(24) + "}, " + BALANCE + ")",
+            "3");
+    }
+
+    /** SQL does not see the days without facts, which come before others. */
+    public void testNativeSortOfEmpty() {
+        final List<String> descending =
+            join(POSITIVE_BALANCE, EMPTY_BALANCE, NEGATIVE_BALANCE);
+        assertEquals(30, descending.size());
+        assertEquals(30, ASCENDING_BALANCE.size());
+        for (int count : new int[] {3, 19, 20, 25, 30}) {
+            assertNative(
+                "TopCount(" + JUNE + ", " + count + ", " + BALANCE + ")",
+                true,
+                descending.subList(0, count));
+            assertNative(
+                "BottomCount(" + JUNE + ", " + count + ", " + BALANCE + ")",
+                false,
+                ASCENDING_BALANCE.subList(0, count));
+        }
+        // no sort key: the first days, even if they have no facts
+        assertNative(
+            "TopCount(" + JUNE + ", 9)",
+            false,
+            Arrays.asList("1", "2", "3", "4", "5", "6", "7", "8", "9"));
+        // an enumerated set that is not in the order of the hierarchy: 31, 31
+        assertNative(
+            "TopCount({" + day(3) + ", " + day(1) + "}, 1, " + BALANCE + ")",
+            false,
+            Arrays.asList("3"));
+        // 12, 6, 6, 6, then only empty values
+        final String large = "TopCount(" + JUNE + ", %d, " + LARGE + ")";
+        assertNative(
+            String.format(large, 4), true,
+            Arrays.asList("22", "20", "21", "27"));
+        assertNative(
+            String.format(large, 6), true,
+            Arrays.asList("22", "20", "21", "27", "1", "2"));
+    }
+
+    /**
+     * A condition on two measures, one of which is empty on most days while the
+     * other is not.
+     */
+    public void testNativeFilterOnTwoMeasures() {
+        final String filter = "Filter(" + JUNE + ", ";
+        // more than 1500 units: 3, 21, 22; large units: 20, 21, 22, 27
+        assertNative(
+            filter + SALES + " > 1500 OR " + LARGE + " > 5)",
+            true, Arrays.asList("3", "20", "21", "22", "27"));
+        assertNative(
+            filter + SALES + " > 1500 AND " + LARGE + " > 5)",
+            true, Arrays.asList("21", "22"));
+        // at least 1200 units: 3, 15, 18, 21, 22; 10 large units: 22
+        assertNative(
+            filter + "NOT (" + SALES + " < 1200 AND " + LARGE + " < 10))",
+            true, Arrays.asList("3", "15", "18", "21", "22"));
+        assertNative(
+            filter + "NOT (" + SALES + " < 1200 OR " + LARGE + " < 10))",
+            true, Arrays.asList("22"));
+        assertNative(
+            filter + SALES + " > 1500 OR NOT IsEmpty(" + LARGE + "))",
+            true, Arrays.asList("3", "20", "21", "22", "27"));
+        // true if there are no large units, contrary to SQL
+        assertNative(
+            filter + SALES + " > 1500 AND NOT " + LARGE + " > 5)",
+            false, Arrays.asList("3"));
+        assertNative(
+            filter + SALES + " > 1500 AND " + LARGE + " = 0)",
+            false, Arrays.asList("3"));
+        assertNative(
+            filter + SALES + " < 100 OR " + LARGE + " > 5)",
+            false,
+            Arrays.asList(
+                "8", "9", "13", "20", "21", "22", "24", "25", "26", "27"));
+    }
+
     // ~ Caches ---------------------------------------------------------------
 
     /** An expression that is not evaluated again is still undefined. */
@@ -1048,18 +1396,9 @@ public class UndefinedCellTest extends FoodMartTestCase {
             "NonEmptyCrossJoin(" + days + ", {[Customer].[Gender].Members})",
         };
         for (String set : sets) {
-            propSaver.set(propSaver.props.EnableNativeFilter, false);
-            propSaver.set(propSaver.props.EnableNativeTopCount, false);
-            propSaver.set(propSaver.props.EnableNativeCrossJoin, false);
-            propSaver.set(propSaver.props.EnableNativeNonEmpty, false);
-            // A schema reads these properties when it is loaded.
-            getTestContext().flushSchemaCache();
+            setNative(false);
             final List<String> expected = names(set);
-            propSaver.set(propSaver.props.EnableNativeFilter, true);
-            propSaver.set(propSaver.props.EnableNativeTopCount, true);
-            propSaver.set(propSaver.props.EnableNativeCrossJoin, true);
-            propSaver.set(propSaver.props.EnableNativeNonEmpty, true);
-            getTestContext().flushSchemaCache();
+            setNative(true);
             assertEquals(set, expected, names(set));
         }
         assertSet(sets[0]);
