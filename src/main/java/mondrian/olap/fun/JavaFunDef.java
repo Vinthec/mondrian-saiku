@@ -14,6 +14,7 @@ import mondrian.calc.impl.AbstractCalc;
 import mondrian.calc.impl.GenericCalc;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
+import mondrian.olap.type.*;
 
 import java.lang.annotation.*;
 import java.lang.reflect.*;
@@ -329,6 +330,8 @@ public class JavaFunDef extends FunDefBase {
         private final Method method;
         private final Object[] args;
         private final boolean distinguishUndefined;
+        /** What each argument counts as if it is empty; null if nothing. */
+        private final Object[] zeros;
 
         /**
          * Creates a JavaMethodCalc.
@@ -345,18 +348,72 @@ public class JavaFunDef extends FunDefBase {
             this.args = new Object[calcs.length];
             this.distinguishUndefined =
                 MondrianProperties.instance().DistinguishUndefinedCells.get();
+            this.zeros = new Object[calcs.length];
+            for (int i = 0; i < zeros.length; i++) {
+                zeros[i] = zero(method.getParameterTypes()[i], call.getArg(i));
+            }
         }
 
+        /**
+         * Returns zero as an argument of a method, or null if the argument is
+         * not a number.
+         */
+        private static Object zero(Class<?> parameterType, Exp exp) {
+            if (parameterType == double.class) {
+                return 0d;
+            } else if (parameterType == float.class) {
+                return 0f;
+            } else if (parameterType == long.class) {
+                return 0L;
+            } else if (parameterType == int.class) {
+                return 0;
+            } else if (parameterType == short.class) {
+                return (short) 0;
+            } else if (parameterType == byte.class) {
+                return (byte) 0;
+            } else if (parameterType == Object.class
+                && !(exp.getType() instanceof StringType)
+                && !(exp.getType() instanceof BooleanType)
+                && !(exp.getType() instanceof DateTimeType))
+            {
+                return 0d;
+            } else {
+                return null;
+            }
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * <p>A function of an empty argument is empty. But if undefined cells
+         * are distinguished, it is undefined if it has no mathematical result
+         * when empty arguments count as zero: like "4 / 0" and "4 / NULL",
+         * "Mod(4, 0)" and "Mod(4, NULL)" are undefined.
+         */
         public Object evaluate(Evaluator evaluator) {
             final Calc[] calcs = getCalcs();
+            boolean empty = false;
+            boolean canInvoke = true;
             for (int i = 0; i < args.length; i++) {
                 args[i] = calcs[i].evaluate(evaluator);
-                if (args[i] == null) {
+                if (distinguishUndefined) {
+                    // Evaluate all arguments: the next may be undefined.
+                    if (Util.isNull(args[i])) {
+                        empty = true;
+                        args[i] = zeros[i];
+                        canInvoke &= args[i] != null;
+                    }
+                } else if (args[i] == null) {
                     return nullValue;
                 }
             }
+            if (!canInvoke) {
+                return nullValue;
+            }
             try {
-                return method.invoke(null, args);
+                final Object result = method.invoke(null, args);
+                // NumberCheckCalc deals with a result that is not a number.
+                return empty && !isNaNOrInfinite(result) ? nullValue : result;
             } catch (IllegalAccessException e) {
                 throw newEvalException(e);
             } catch (InvocationTargetException e) {
@@ -365,6 +422,10 @@ public class JavaFunDef extends FunDefBase {
                 {
                     // no mathematical result, for example "Mod(4, 0)"
                     evaluator.setUndefined();
+                    return nullValue;
+                }
+                if (empty) {
+                    // The function does not accept zero.
                     return nullValue;
                 }
                 throw newEvalException(e.getCause());
@@ -397,6 +458,11 @@ public class JavaFunDef extends FunDefBase {
                     throw e;
                 }
             }
+        }
+
+        private static boolean isNaNOrInfinite(Object o) {
+            return o instanceof Double
+                && (((Double) o).isNaN() || ((Double) o).isInfinite());
         }
     }
 }

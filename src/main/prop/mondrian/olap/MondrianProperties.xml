@@ -1210,17 +1210,21 @@ division whose denominator is empty or zero, whatever its numerator and
 variance or standard deviation of no values, be it a function or the aggregator
 of a stored measure; and any function whose result is infinite or not a number,
 or that fails for an arithmetic reason, such as the logarithm of zero or
-<code>Mod(4, 0)</code>. But a sum or a count of nothing is empty, and an
+<code>Mod(4, 0)</code>, also if zero stands for an empty argument. But a sum or a count of nothing is empty, and an
 empty numerator divided by a denominator that is neither empty nor zero is
 zero. That zero does not add positions to a <code>NON EMPTY</code> axis, unless
 the denominator has facts at that position.</p>
 
 <p>If true, any expression that uses an undefined value is itself undefined,
-whereas an empty value counts as zero in an addition or a comparison (and as the
-empty string if it is compared with a string): <code>[Sales] = 0</code> is true
-where there are no sales, whereas it is always false there if this property is
-not set. For example, if targets
-are known by month and sales by day, <code>[Sales] - [Target]</code> is
+whereas an empty value counts as zero in an addition, a comparison or a sort (and
+as the empty string among strings): <code>[Sales] = 0</code> is true where there
+are no sales, whereas it is always false there if this property is not set. In
+<code>Order</code>, <code>TopCount</code>, <code>BottomSum</code>,
+<code>Rank</code> and other functions that sort by value, an empty value thus
+comes after negative values and before positive ones, and ties with zero, instead
+of coming below all values; an undefined value comes last in any order.</p>
+
+<p>For example, if targets are known by month and sales by day, <code>[Sales] - [Target]</code> is
 undefined at a day, instead of being equal to <code>[Sales]</code>. Likewise, the
 average of a set of ratios is undefined if one of them is. But the ratio of
 several members, for instance in the slicer or in a member defined by
