@@ -95,9 +95,7 @@ abstract class MondrianOlap4jCellSet
         for (int i = 0; i < axes.length; i++) {
             Axis axis = axes[i];
             QueryAxis queryAxis = queryAxes[i];
-            axisList.add(
-                new MondrianOlap4jCellSetAxis(
-                    this, queryAxis, (RolapAxis) axis));
+            axisList.add(createAxis(queryAxis, (RolapAxis) axis));
         }
 
         // initialize filter axis
@@ -110,8 +108,15 @@ abstract class MondrianOlap4jCellSet
                     false, null, AxisOrdinal.StandardAxisOrdinal.SLICER,
                     QueryAxis.SubtotalVisibility.Undefined);
         }
-        filterAxis =
-            new MondrianOlap4jCellSetAxis(this, queryAxis, (RolapAxis) axis);
+        filterAxis = createAxis(queryAxis, (RolapAxis) axis);
+    }
+
+    private CellSetAxis createAxis(QueryAxis queryAxis, RolapAxis axis) {
+        // Only the XMLA server prefers lists.
+        return axis.isUncertain()
+            && olap4jStatement.olap4jConnection.preferList
+            ? new UncertainXmlaAxis(this, queryAxis, axis)
+            : new MondrianOlap4jCellSetAxis(this, queryAxis, axis);
     }
 
     public CellSetMetaData getMetaData() {

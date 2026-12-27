@@ -15,6 +15,7 @@ import mondrian.rolap.RolapAxis;
 import org.olap4j.*;
 import org.olap4j.metadata.Member;
 
+import java.sql.SQLException;
 import java.util.*;
 
 /**
@@ -24,7 +25,7 @@ import java.util.*;
  * @author jhyde
  * @since May 24, 2007
  */
-class MondrianOlap4jCellSetAxis implements CellSetAxis {
+class MondrianOlap4jCellSetAxis implements CellSetAxis, OlapWrapper {
     private final MondrianOlap4jCellSet olap4jCellSet;
     private final mondrian.olap.QueryAxis queryAxis;
     private final RolapAxis axis;
@@ -47,6 +48,27 @@ class MondrianOlap4jCellSetAxis implements CellSetAxis {
         this.olap4jCellSet = olap4jCellSet;
         this.queryAxis = queryAxis;
         this.axis = axis;
+    }
+
+    /**
+     * Unwraps the axis. For example, the following tells whether an axis might
+     * have other positions:
+     *
+     * <blockquote><code>((OlapWrapper) axis).unwrap(mondrian.olap.Axis.class)
+     * .isUncertain()</code></blockquote>
+     */
+    public <T> T unwrap(Class<T> iface) throws SQLException {
+        if (iface.isInstance(this)) {
+            return iface.cast(this);
+        } else if (iface.isInstance(axis)) {
+            return iface.cast(axis);
+        }
+        throw olap4jCellSet.olap4jStatement.olap4jConnection.helper
+            .createException("does not implement '" + iface + "'");
+    }
+
+    public boolean isWrapperFor(Class<?> iface) {
+        return iface.isInstance(this) || iface.isInstance(axis);
     }
 
     public Axis getAxisOrdinal() {
