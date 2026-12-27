@@ -485,9 +485,7 @@ public class RolapEvaluator implements Evaluator {
     {
         final FactSearch search = new FactSearch(rows);
         if (evaluation.undefined == null) {
-            if (Util.isNull(evaluation.value)
-                || evaluation.value instanceof Throwable)
-            {
+            if (Util.isNull(evaluation.value)) {
                 return search.found;
             }
             if (!evaluation.emptyCounted) {

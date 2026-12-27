@@ -9,7 +9,9 @@
 package mondrian.test;
 
 import mondrian.olap.*;
+import mondrian.olap.type.*;
 import mondrian.rolap.RolapUtil;
+import mondrian.spi.UserDefinedFunction;
 import mondrian.tui.XmlUtil;
 import mondrian.xmla.Enumeration;
 import mondrian.xmla.*;
@@ -235,6 +237,14 @@ public class UndefinedCellTest extends FoodMartTestCase {
             .insertCalculatedColumnDef("sales_fact_1997", COLUMNS)
             .insertCube(cube(targetGroup, timeLink, aggregate))
             .withCube("Sales and Targets");
+    }
+
+    /** As {@link #getTestContext()}, with the function {@link FailUdf}. */
+    private TestContext getFailTestContext() {
+        return getTestContext().replace(
+            "</Schema>",
+            "<UserDefinedFunction name='Fail' className='"
+            + FailUdf.class.getName() + "'/></Schema>");
     }
 
     private static String at(String measure, String... members) {
@@ -1848,6 +1858,21 @@ public class UndefinedCellTest extends FoodMartTestCase {
         }
     }
 
+    /** An error says nothing about facts; so a row stays if there are any. */
+    public void testNonEmptyError() {
+        final Result result = getFailTestContext().executeQuery(
+            "with member [Measures].[A] as Iif(" + SALES + " + "
+            + at(SALES, CLOSED_DAY) + " / 100 < 0, 1, Fail(1, \"error\"))\n"
+            + "select {[Measures].[A]} on 0,\n"
+            + " non empty {" + BAKING_DAY + ", " + CLOSED_DAY + ", "
+            + OTHER_DAY + "} on 1\n"
+            + "from [Sales and Targets]");
+        assertEquals(Arrays.asList("1", "24"), names(result.getAxes()[1]));
+        for (int row = 0; row < 2; row++) {
+            assertTrue(result.getCell(new int[] {0, row}).isError());
+        }
+    }
+
     /** Conditions have their values loaded together, as many as possible. */
     public void testLoading() {
         final int count = 12;
@@ -2528,6 +2553,58 @@ public class UndefinedCellTest extends FoodMartTestCase {
                 + "\\(in ForeignKeyLink\\) \\(at ${pos}\\)",
                 "<ForeignKeyLink dimension='Time' foreignKeyColumn='time_id' "
                 + "granularityAttribute='Fortnight'/>");
+    }
+
+    /**
+     * Function that evaluates its first argument, then fails in the way that
+     * the second one tells.
+     */
+    public static class FailUdf implements UserDefinedFunction {
+        public String getName() {
+            return "Fail";
+        }
+
+        public String getDescription() {
+            return "Fails";
+        }
+
+        public Syntax getSyntax() {
+            return Syntax.Function;
+        }
+
+        public Type getReturnType(Type[] parameterTypes) {
+            return new NumericType();
+        }
+
+        public Type[] getParameterTypes() {
+            return new Type[] {new NumericType(), new StringType()};
+        }
+
+        public Object execute(Evaluator evaluator, Argument[] arguments) {
+            arguments[0].evaluateScalar(evaluator);
+            throw new RuntimeException(
+                "Failure",
+                getCause((String) arguments[1].evaluateScalar(evaluator)));
+        }
+
+        private static Exception getCause(String name) {
+            switch (name) {
+            case "canceled":
+                return new QueryCanceledException(name);
+            case "timeout":
+                return new QueryTimeoutException(name);
+            case "limit":
+                return new ResourceLimitExceededException(name);
+            case "database":
+                return new SQLException(name);
+            default:
+                return null;
+            }
+        }
+
+        public String[] getReservedWords() {
+            return null;
+        }
     }
 }
 
