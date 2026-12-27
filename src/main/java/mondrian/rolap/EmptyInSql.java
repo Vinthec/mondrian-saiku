@@ -29,9 +29,9 @@ class EmptyInSql {
      * <p>Consider the comparisons that a condition consists of, each of them
      * negated if it is inside of an odd number of NOTs. Suppose that each of
      * them that uses a measure is false in MDX where that measure is empty. In
-     * SQL, it is NULL or false. AND and OR treat both alike, as far as knowing whether
-     * the condition holds: "FALSE OR TRUE" and "NULL OR TRUE" hold, "FALSE AND
-     * TRUE" and "NULL AND TRUE" do not. So MDX and SQL agree, although the
+     * SQL, it is NULL or false. AND and OR treat both alike, as far as knowing
+     * whether the condition holds: "FALSE OR TRUE" and "NULL OR TRUE" hold,
+     * "FALSE AND TRUE" and "NULL AND TRUE" do not. So MDX and SQL agree, although the
      * condition may hold where one of several measures is empty: "a &gt; 60 OR
      * b &gt; 60" does if b is 100.
      *
@@ -40,7 +40,7 @@ class EmptyInSql {
      * would not be the case of "a &gt; 60 OR 1 = 1".
      */
     private enum Outcome {
-        /** The condition uses no measure: it does not matter which are empty. */
+        /** The condition uses no measure, so does not depend on empty ones. */
         NO_MEASURE,
         /**
          * MDX and SQL agree wherever measures are empty, and the condition does
