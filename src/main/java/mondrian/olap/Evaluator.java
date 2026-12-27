@@ -608,14 +608,20 @@ public interface Evaluator {
     }
 
     /**
-     * Returns, for each row, whether an expression has data there: whether it
-     * has a value and, if that value might only come from empty values that
-     * {@link #setEmptyCounted() count as zero}, whether it reads a fact of that
-     * row.
+     * Returns, for each row, whether an expression has data there. If the value
+     * of the expression might only come from empty values that
+     * {@link #setEmptyCounted() count as zero}, or if it is undefined, there is
+     * data if the expression reads a fact of that row; otherwise, if it has a
+     * value.
+     *
+     * <p>If the expression does not read everything that it would read if an
+     * unknown value were known, and finds no fact for a row, it is not known
+     * whether there is data. So the current expression is
+     * {@link #setUndefined(Undefined) unknown}.
      *
      * @param expression Expression, evaluated in the current context
      * @param rows Rows whose members are part of the current context
-     * @return Whether each row has data
+     * @return Whether each row has data for certain
      */
     default boolean[] haveData(
         Supplier<Object> expression, List<List<Member>> rows)

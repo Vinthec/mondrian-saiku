@@ -89,7 +89,15 @@ public class RolapCell implements Cell {
      * is NON EMPTY.
      */
     boolean hasData(int axis) {
-        return !isNull() && (ci.hasData == null || ci.hasData[axis]);
+        return ci.hasData == null ? !isNull() : ci.hasData[axis];
+    }
+
+    /**
+     * Returns whether the cell might be a reason to keep its positions on the
+     * axes that are NON EMPTY, although {@link #hasData} does not tell so.
+     */
+    boolean mightHaveData() {
+        return ci.mightHaveData;
     }
 
     @Override

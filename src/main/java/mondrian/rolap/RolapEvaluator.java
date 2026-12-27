@@ -104,6 +104,11 @@ public class RolapEvaluator implements Evaluator {
     static class FactSearch {
         private final List<List<Member>> rows;
         private final boolean[] found;
+        /**
+         * Whether the evaluation might have read other facts if it had not met
+         * an unknown value, for example the condition of <code>Iif</code>.
+         */
+        private boolean partial;
 
         FactSearch(List<List<Member>> rows) {
             this.rows = rows;
@@ -115,6 +120,15 @@ public class RolapEvaluator implements Evaluator {
             for (int i = 0; i < found.length; i++) {
                 found[i] = found[i] || evaluator.isWithin(rows.get(i));
             }
+        }
+
+        private boolean isAllFound() {
+            for (boolean b : found) {
+                if (!b) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
@@ -327,14 +341,30 @@ public class RolapEvaluator implements Evaluator {
     }
 
     public final Undefined getUndefined() {
-        return undefinedSoFar();
+        final Undefined undefined = undefinedSoFar();
+        noteUnread(undefined);
+        return undefined;
     }
 
+    /**
+     * As {@link #getUndefined()}, for a caller that evaluates the whole
+     * expression in any case.
+     */
     private Undefined undefinedSoFar() {
         // If there are cells to load, the values are not the actual ones.
         return root.undefined != null && !cellReader.isDirty()
             ? root.undefined
             : null;
+    }
+
+    /**
+     * Notes that a function gets to know that a value is unknown. It might not
+     * evaluate the rest of the expression.
+     */
+    private void noteUnread(Object value) {
+        if (value == Undefined.UNKNOWN && root.factSearch != null) {
+            root.factSearch.partial = true;
+        }
     }
 
     public final boolean isDueToUndefined(Throwable e) {
@@ -414,7 +444,9 @@ public class RolapEvaluator implements Evaluator {
     }
 
     public final Object evaluateApart(Supplier<Object> expression) {
-        return evaluateValue(expression);
+        final Object o = evaluateValue(expression);
+        noteUnread(o);
+        return o;
     }
 
     public final Object evaluateElement(Supplier<Object> expression) {
@@ -452,15 +484,16 @@ public class RolapEvaluator implements Evaluator {
         List<List<Member>> rows)
     {
         final FactSearch search = new FactSearch(rows);
-        if (Util.isNull(evaluation.value)
-            || evaluation.undefined != null
-            || evaluation.value instanceof Throwable)
-        {
-            return search.found;
-        }
-        if (!evaluation.emptyCounted) {
-            Arrays.fill(search.found, true);
-            return search.found;
+        if (evaluation.undefined == null) {
+            if (Util.isNull(evaluation.value)
+                || evaluation.value instanceof Throwable)
+            {
+                return search.found;
+            }
+            if (!evaluation.emptyCounted) {
+                Arrays.fill(search.found, true);
+                return search.found;
+            }
         }
         final FactSearch outer = root.factSearch;
         root.factSearch = search;
@@ -468,6 +501,9 @@ public class RolapEvaluator implements Evaluator {
             evaluate(expression);
         } finally {
             root.factSearch = outer;
+        }
+        if (search.partial && !search.isAllFound()) {
+            setUndefined(Undefined.UNKNOWN);
         }
         return search.found;
     }
@@ -538,6 +574,8 @@ public class RolapEvaluator implements Evaluator {
      */
     private boolean isStoredMeasureUnknown() {
         if (root.slicerUnknown) {
+            // Nor is it known which facts there are.
+            noteUnread(Undefined.UNKNOWN);
             return true;
         }
         final RolapMeasureGroup measureGroup = getMeasureGroup();

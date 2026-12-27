@@ -1253,7 +1253,12 @@ none. For example, <code>TopSum</code> with an unknown sort key and
 
 <p>A position of a <code>NON EMPTY</code> axis is kept if there are fact rows
 for a measure that its cells use, even if the cells are undefined; it is not
-kept merely because a formula has a value there.</p>
+kept merely because a formula has a value there. The same goes for
+<code>NonEmptyCrossJoin</code>. So if targets are known by month, no target
+belongs to a day, and a day is empty if its cells only use targets. If it is not
+known which fact rows count, because the <code>WHERE</code> clause is
+uncertain, or the condition of a formula is unknown, then the axis is
+uncertain.</p>
 
 <p>An undefined cell looks like an empty cell to clients that do not know the
 difference; see {@link mondrian.olap.Cell#getUndefined()}.</p>

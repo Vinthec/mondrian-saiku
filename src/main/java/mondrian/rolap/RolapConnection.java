@@ -785,6 +785,8 @@ public class RolapConnection extends ConnectionBase {
         private final Map<Integer, Integer> map;
         /** workspace. Synchronized access only. */
         private final int[] pos;
+        /** workspace: whether a cell of the position might have data */
+        private boolean mightHaveData;
 
         /**
          * Creates a NonEmptyResult.
@@ -808,17 +810,32 @@ public class RolapConnection extends ConnectionBase {
             final TupleList filteredTupleList;
             filteredTupleList =
                 TupleCollections.createList(tupleList.getArity());
+            boolean uncertain = underlying.getAxes()[axis].isUncertain();
             int i = -1;
             TupleCursor tupleCursor = tupleList.tupleCursor();
             while (tupleCursor.forward()) {
                 ++i;
+                mightHaveData = isAnotherAxisUncertain();
                 if (! isEmpty(i, axis)) {
                     map.put(filteredTupleList.size(), i);
                     filteredTupleList.addCurrent(tupleCursor);
+                } else {
+                    uncertain |= mightHaveData;
                 }
             }
-            this.axes[axis] = new RolapAxis(
-                filteredTupleList, underlying.getAxes()[axis].isUncertain());
+            this.axes[axis] = new RolapAxis(filteredTupleList, uncertain);
+        }
+
+        /**
+         * Returns whether a position of this axis might have data at positions
+         * that another axis or the slicer does not have.
+         */
+        private boolean isAnotherAxisUncertain() {
+            boolean uncertain = slicerAxis.isUncertain();
+            for (int i = 0; i < axes.length; i++) {
+                uncertain |= i != axis && axes[i].isUncertain();
+            }
+            return uncertain;
         }
 
         protected Logger getLogger() {
@@ -842,6 +859,7 @@ public class RolapConnection extends ConnectionBase {
         private boolean isEmptyRecurse(int fixedAxis, int axis) {
             if (axis < 0) {
                 RolapCell cell = (RolapCell) underlying.getCell(pos);
+                mightHaveData |= cell.mightHaveData();
                 return !cell.hasData(fixedAxis);
             } else if (axis == fixedAxis) {
                 return isEmptyRecurse(fixedAxis, axis - 1);

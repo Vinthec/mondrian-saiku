@@ -1126,17 +1126,24 @@ public class RolapResult extends ResultBase {
                 revaluator.setContext(members);
                 Object o;
                 boolean[] hasData = null;
+                boolean mightHaveData = false;
                 try {
                     final RolapEvaluator.Evaluation evaluation =
                         revaluator.evaluate(revaluator::evaluateCurrent);
                     o = evaluation.undefined != null
                         ? evaluation.undefined
                         : evaluation.value;
-                    if (evaluation.emptyCounted && hasNonEmptyAxis()) {
-                        hasData = revaluator.haveData(
-                            evaluation,
-                            revaluator::evaluateCurrent,
-                            getRows(point.getOrdinals()));
+                    if (evaluation.hasSideEffect() && hasNonEmptyAxis()) {
+                        final List<List<Member>> rows =
+                            getRows(point.getOrdinals());
+                        final RolapEvaluator.Evaluation search =
+                            revaluator.evaluate(
+                                () -> revaluator.haveData(
+                                    evaluation,
+                                    revaluator::evaluateCurrent,
+                                    rows));
+                        hasData = (boolean[]) search.value;
+                        mightHaveData = search.undefined != null;
                     }
                 } catch (MondrianEvaluationException e) {
                     LOGGER.warn("Mondrian: exception in executeStripe.", e);
@@ -1191,6 +1198,7 @@ public class RolapResult extends ResultBase {
                 if (o != RolapUtil.valueNotReadyException) {
                     ci.value = o;
                     ci.hasData = hasData;
+                    ci.mightHaveData = mightHaveData;
                 }
             } else if (axis.isUncertain()) {
                 cellInfos.create(point.getOrdinals()).value =
@@ -1775,11 +1783,14 @@ public class RolapResult extends ResultBase {
         long key;
 
         /**
-         * For each axis, whether there is data for its position, as opposed to
-         * a value that only comes from empty values that count as zero. Null
-         * if there is no doubt.
+         * For each axis, whether there is data for its position: whether the
+         * cell reads a fact there. Null if the value tells. See
+         * {@link mondrian.olap.Evaluator#haveData}.
          */
         boolean[] hasData;
+
+        /** Whether the cell might read other facts, if values were known. */
+        boolean mightHaveData;
 
         /**
          * Creates a CellInfo representing the position of a cell.
