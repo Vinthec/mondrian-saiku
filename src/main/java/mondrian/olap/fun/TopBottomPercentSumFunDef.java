@@ -118,7 +118,7 @@ class TopBottomPercentSumFunDef extends FunDefBase {
         }
 
         public TupleList evaluateList(Evaluator evaluator) {
-            TupleList list = listCalc.evaluateList(evaluator);
+            TupleList list = evaluateRankedList(listCalc, evaluator);
             double target = doubleCalc.evaluateDouble(evaluator);
             if (list.isEmpty()) {
                 return list;
