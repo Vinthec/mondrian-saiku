@@ -118,12 +118,8 @@ public class RolapDependencyTestingEvaluator extends RolapEvaluator {
         setContext(otherMember);
         // The second evaluation is a mere check. The expression is undefined
         // only if the first evaluation says so.
-        final boolean undefined = clearUndefined();
-        final Object otherResult = calc.evaluate(this);
-        clearUndefined();
-        if (undefined) {
-            setUndefined();
-        }
+        final Object otherResult =
+            evaluate(() -> calc.evaluate(this)).value;
         if (false) {
             System.out.println(
                 "original=" + saveMember.getUniqueName()

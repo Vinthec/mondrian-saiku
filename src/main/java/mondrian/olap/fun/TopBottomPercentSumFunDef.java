@@ -118,6 +118,16 @@ class TopBottomPercentSumFunDef extends FunDefBase {
         }
 
         public TupleList evaluateList(Evaluator evaluator) {
+            // The total depends on every element. So if a value is not known,
+            // no element of the result is certain.
+            final Object list = evaluateOperand(
+                () -> evaluateListInternal(evaluator), evaluator);
+            return list instanceof Undefined
+                ? TupleCollections.emptyList(getType().getArity())
+                : (TupleList) list;
+        }
+
+        private TupleList evaluateListInternal(Evaluator evaluator) {
             TupleList list = listCalc.evaluateList(evaluator);
             double target = doubleCalc.evaluateDouble(evaluator);
             if (list.isEmpty()) {
@@ -152,7 +162,7 @@ class TopBottomPercentSumFunDef extends FunDefBase {
                 }
                 final List<Member> key = list.get(i);
                 final Object o = mapMemberToValue.get(key);
-                if (o == Util.nullValue || o == Util.undefinedValue) {
+                if (o == Util.nullValue || o instanceof Undefined) {
                     nullCount++;
                 } else if (o instanceof Number) {
                     runningTotal += ((Number) o).doubleValue();

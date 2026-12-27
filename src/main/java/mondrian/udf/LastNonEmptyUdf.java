@@ -14,7 +14,9 @@ import mondrian.olap.type.*;
 import mondrian.rolap.RolapUtil;
 import mondrian.spi.UserDefinedFunction;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Definition of the user-defined function "LastNonEmpty".
@@ -67,21 +69,24 @@ public class LastNonEmptyUdf implements UserDefinedFunction {
             Evaluator subEvaluator = evaluator.push();
             subEvaluator.setContext(member);
             int missCountBefore = subEvaluator.getMissCount();
-            final boolean outer = subEvaluator.clearUndefined();
-            final boolean testing = subEvaluator.setTestingData(true);
-            final Object o;
-            final boolean undefined;
-            try {
-                o = exp.evaluateScalar(subEvaluator);
-            } finally {
-                undefined = subEvaluator.clearUndefined();
-                subEvaluator.setTestingData(testing);
-                if (outer) {
-                    subEvaluator.setUndefined();
-                }
-            }
+            final Supplier<Object> value =
+                () -> exp.evaluateScalar(subEvaluator);
+            final Object o = subEvaluator.evaluateApart(value);
             int missCountAfter = subEvaluator.getMissCount();
-            if (Util.isNull(o) || undefined) {
+            if (o == Undefined.UNKNOWN) {
+                // This member might be the one.
+                evaluator.setUndefined(Undefined.UNKNOWN);
+            }
+            // Zero might come from empty values.
+            final boolean zero =
+                o instanceof Number && ((Number) o).doubleValue() == 0;
+            if (Util.isNull(o)
+                || o instanceof Undefined
+                || zero && !subEvaluator.haveData(
+                    value,
+                    Collections.singletonList(
+                        Collections.singletonList(member)))[0])
+            {
                 ++nullCount;
                 continue;
             }

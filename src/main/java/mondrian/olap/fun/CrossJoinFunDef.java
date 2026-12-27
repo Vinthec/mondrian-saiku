@@ -938,7 +938,8 @@ public class CrossJoinFunDef extends FunDefBase {
                         nonAllMembers,
                         nonAllMembers.length - 1,
                         measureSet,
-                        evaluator))
+                        evaluator,
+                        cursor.current()))
                 {
                     result.addCurrent(cursor);
                 }
@@ -961,25 +962,27 @@ public class CrossJoinFunDef extends FunDefBase {
      * @param cnt which Member array is to be processed.
      * @param measureSet Set of all that should be tested against.
      * @param evaluator the Evaluator.
+     * @param row tuple that the data must belong to.
      * @return True if at least one combination evaluated to non-null.
      */
     private static boolean checkData(
         Member[][] nonAllMembers,
         int cnt,
         Set<Member> measureSet,
-        Evaluator evaluator)
+        Evaluator evaluator,
+        List<Member> row)
     {
         if (cnt < 0) {
             // no measures found, use standard algorithm
             if (measureSet.isEmpty()) {
-                return currentHasData(evaluator);
+                return currentHasData(evaluator, row);
             } else {
                 // Here we evaluate across all measures just to
                 // make sure that the data is all loaded
                 boolean found = false;
                 for (Member measure : measureSet) {
                     evaluator.setContext(measure);
-                    if (currentHasData(evaluator)) {
+                    if (currentHasData(evaluator, row)) {
                         found = true;
                     }
                 }
@@ -989,7 +992,9 @@ public class CrossJoinFunDef extends FunDefBase {
             boolean found = false;
             for (Member m : nonAllMembers[cnt]) {
                 evaluator.setContext(m);
-                if (checkData(nonAllMembers, cnt - 1, measureSet, evaluator)) {
+                if (checkData(
+                        nonAllMembers, cnt - 1, measureSet, evaluator, row))
+                {
                     found = true;
                 }
             }

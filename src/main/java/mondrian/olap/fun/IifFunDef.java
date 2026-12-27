@@ -63,6 +63,27 @@ public class IifFunDef extends FunDefBase {
         }
     }
 
+    /**
+     * Chooses a branch.
+     *
+     * @param condition Condition
+     * @param calc1 Branch if the condition is true
+     * @param calc2 Branch if the condition is false
+     * @param evaluator Evaluator
+     * @return Branch, or null if the condition is undefined, in which case the
+     *   current expression now is undefined too
+     */
+    private static <C extends Calc> C choose(
+        BooleanCalc condition,
+        C calc1,
+        C calc2,
+        Evaluator evaluator)
+    {
+        final Object b = evaluateOperand(
+            () -> condition.evaluateBoolean(evaluator), evaluator);
+        return b instanceof Undefined ? null : (Boolean) b ? calc1 : calc2;
+    }
+
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final BooleanCalc booleanCalc =
             compiler.compileBoolean(call.getArg(0));
@@ -75,10 +96,11 @@ public class IifFunDef extends FunDefBase {
         if (call.getType() instanceof SetType) {
             return new GenericIterCalc(call) {
                 public Object evaluate(Evaluator evaluator) {
-                    final boolean b =
-                        booleanCalc.evaluateBoolean(evaluator);
-                    Calc calc = b ? calc1 : calc2;
-                    return calc.evaluate(evaluator);
+                    final Calc calc =
+                        choose(booleanCalc, calc1, calc2, evaluator);
+                    return calc == null
+                        ? TupleCollections.emptyList(getType().getArity())
+                        : calc.evaluate(evaluator);
                 }
 
                 public Calc[] getCalcs() {
@@ -88,10 +110,11 @@ public class IifFunDef extends FunDefBase {
         } else {
             return new GenericCalc(call) {
                 public Object evaluate(Evaluator evaluator) {
-                    final boolean b =
-                        booleanCalc.evaluateBoolean(evaluator);
-                    Calc calc = b ? calc1 : calc2;
-                    return calc.evaluate(evaluator);
+                    final Calc calc =
+                        choose(booleanCalc, calc1, calc2, evaluator);
+                    // If the condition is undefined then so is the whole
+                    // expression, whatever the member is.
+                    return (calc == null ? calc2 : calc).evaluate(evaluator);
                 }
 
                 public Calc[] getCalcs() {
@@ -115,10 +138,9 @@ public class IifFunDef extends FunDefBase {
             return new AbstractStringCalc(
                 call, new Calc[] {booleanCalc, calc1, calc2}) {
                 public String evaluateString(Evaluator evaluator) {
-                    final boolean b =
-                        booleanCalc.evaluateBoolean(evaluator);
-                    StringCalc calc = b ? calc1 : calc2;
-                    return calc.evaluateString(evaluator);
+                    final StringCalc calc =
+                        choose(booleanCalc, calc1, calc2, evaluator);
+                    return calc == null ? null : calc.evaluateString(evaluator);
                 }
             };
         }
@@ -139,10 +161,9 @@ public class IifFunDef extends FunDefBase {
                 final Calc calc2 = compiler.compileScalar(call.getArg(2), true);
                 return new GenericCalc(call) {
                     public Object evaluate(Evaluator evaluator) {
-                        final boolean b =
-                            booleanCalc.evaluateBoolean(evaluator);
-                        Calc calc = b ? calc1 : calc2;
-                        return calc.evaluate(evaluator);
+                        final Calc calc =
+                            choose(booleanCalc, calc1, calc2, evaluator);
+                        return calc == null ? null : calc.evaluate(evaluator);
                     }
 
                     public Calc[] getCalcs() {
@@ -167,10 +188,12 @@ public class IifFunDef extends FunDefBase {
                 final Calc calc2 = compiler.compileTuple(call.getArg(2));
                 return new GenericCalc(call) {
                     public Object evaluate(Evaluator evaluator) {
-                        final boolean b =
-                            booleanCalc.evaluateBoolean(evaluator);
-                        Calc calc = b ? calc1 : calc2;
-                        return calc.evaluate(evaluator);
+                        final Calc calc =
+                            choose(booleanCalc, calc1, calc2, evaluator);
+                        // If the condition is undefined then so is the whole
+                        // expression, whatever the tuple is.
+                        return (calc == null ? calc2 : calc)
+                            .evaluate(evaluator);
                     }
 
                     public Calc[] getCalcs() {
@@ -196,13 +219,10 @@ public class IifFunDef extends FunDefBase {
             Calc[] calcs = {booleanCalc, booleanCalc1, booleanCalc2};
             return new AbstractBooleanCalc(call, calcs) {
                 public boolean evaluateBoolean(Evaluator evaluator) {
-                    final boolean condition =
-                        booleanCalc.evaluateBoolean(evaluator);
-                    if (condition) {
-                        return booleanCalc1.evaluateBoolean(evaluator);
-                    } else {
-                        return booleanCalc2.evaluateBoolean(evaluator);
-                    }
+                    final BooleanCalc calc =
+                        choose(
+                            booleanCalc, booleanCalc1, booleanCalc2, evaluator);
+                    return calc != null && calc.evaluateBoolean(evaluator);
                 }
             };
         }

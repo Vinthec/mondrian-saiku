@@ -1193,45 +1193,65 @@ construct for rollup. By default it is not enabled.</p>
         <Path>mondrian.olap.DistinguishUndefinedCells</Path>
         <Description>
 <p>Property that defines whether to distinguish a cell that is <em>undefined</em>
-from a cell that is merely empty. A cell is undefined for one of two
-reasons.</p>
+from a cell that is merely empty.</p>
 
-<p>First, a stored measure is empty where there are no fact rows, but undefined
-where the question has no meaning for its measure group: at a member of a
-dimension that is not linked to the measure group (unless the measure group has
+<p>If true, a cell where there are no fact rows is empty and counts as zero,
+whereas a cell is undefined for one of two reasons (see
+{@link mondrian.olap.Undefined}).</p>
+
+<p>First, its value is <em>unknown</em>: a stored measure has no value where
+the facts do not tell, at a member of a dimension that is not linked to the
+measure group (unless the measure group has
 <code>ignoreUnrelatedDimensions="true"</code>), or at a member of a level that
 is finer than the granularity at which the dimension is linked (see the
 <code>granularityAttribute</code> and <code>attribute</code> attributes of
-<code>ForeignKeyLink</code>).</p>
+<code>ForeignKeyLink</code>). For example, if targets are known by month and
+sales by day, <code>[Sales] - [Target]</code> is unknown at a day, instead of
+being equal to <code>[Sales]</code>.</p>
 
-<p>Second, an operation is undefined if it has no mathematical result: a
-division whose denominator is empty or zero, whatever its numerator and
-{@link #NullDenominatorProducesNull}; an average, minimum, maximum, median,
-variance or standard deviation of no values, be it a function or the aggregator
-of a stored measure; and any function whose result is infinite or not a number,
-or that fails for an arithmetic reason, such as the logarithm of zero or
-<code>Mod(4, 0)</code>, also if zero stands for an empty argument. But a sum or a count of nothing is empty, and an
-empty numerator divided by a denominator that is neither empty nor zero is
-zero. That zero does not add positions to a <code>NON EMPTY</code> axis, unless
-the denominator has facts at that position.</p>
+<p>Second, there is <em>no value</em>, because the operation has no
+mathematical result: a division whose denominator is empty or zero, whatever
+its numerator and {@link #NullDenominatorProducesNull}; an average, minimum,
+maximum, median or variance of an empty set, or the average, minimum or maximum
+of a stored measure where there are no fact rows; and any function whose result
+is infinite or not a number, or that fails for an arithmetic reason, such as
+the logarithm of zero or <code>Mod(4, 0)</code>, also if zero stands for an
+empty argument.</p>
 
-<p>If true, any expression that uses an undefined value is itself undefined,
-whereas an empty value counts as zero in an addition, a comparison or a sort (and
-as the empty string among strings): <code>[Sales] = 0</code> is true where there
-are no sales, whereas it is always false there if this property is not set. In
-<code>Order</code>, <code>TopCount</code>, <code>BottomSum</code>,
-<code>Rank</code> and other functions that sort by value, an empty value thus
-comes after negative values and before positive ones, and ties with zero, instead
-of coming below all values; an undefined value comes last in any order.</p>
+<p>An expression that uses an undefined value is undefined too. It has no value
+if one of its operands has none, otherwise it is unknown. But the other operand
+might be enough: <code>FALSE AND x</code> is false and <code>TRUE OR x</code>
+is true whatever <code>x</code> is. For that reason, <code>AND</code> and
+<code>OR</code> are unknown if either condition is.</p>
 
-<p>For example, if targets are known by month and sales by day, <code>[Sales] - [Target]</code> is
-undefined at a day, instead of being equal to <code>[Sales]</code>. Likewise, the
-average of a set of ratios is undefined if one of them is. But the ratio of
-several members, for instance in the slicer or in a member defined by
-<code>Aggregate</code>, is the ratio of their totals, and is defined if they are;
-see {@link #SolveOrderMode} for which of the two is evaluated first. An undefined
-cell looks like an empty cell to clients that do not know the difference; see
-{@link mondrian.olap.Cell#isUndefined()}.</p>
+<p>In a set, the two differ. An element that has no value is ignored, thus the
+average of a set of ratios is that of the ratios that exist. Whereas if the
+value of an element is unknown, then so are the sum, the average and any other
+aggregate.</p>
+
+<p>An empty value counts as zero in an addition, a comparison, a sort or a
+statistic such as <code>Avg</code> and <code>Min</code> (and as the empty
+string among strings). For example, <code>[Sales] = 0</code> is true where
+there are no sales, whereas it is always false there if this property is not
+set; and <code>TopCount</code> ranks an empty value after positive values and
+before negative ones. An empty numerator divided by a denominator that is
+neither empty nor zero is zero. The sum of an empty set is empty.</p>
+
+<p>An undefined value comes last in any order. <code>Filter</code> does not
+keep an element if its condition is undefined. If the condition is unknown,
+though, or if <code>TopCount</code> meets an unknown sort key, then the element
+might belong to the set. The set only has the elements that belong there for
+certain, and any computation on it is unknown. If it is an axis, the axis tells
+that it is uncertain; see {@link mondrian.olap.Axis#isUncertain()}. A set whose
+elements cannot be told apart, such as the result of <code>TopSum</code> with
+an unknown sort key, is empty and uncertain.</p>
+
+<p>A position of a <code>NON EMPTY</code> axis is kept if there are fact rows
+for a measure that its cells use, even if the cells are undefined; it is not
+kept merely because a formula has a value there.</p>
+
+<p>An undefined cell looks like an empty cell to clients that do not know the
+difference; see {@link mondrian.olap.Cell#getUndefined()}.</p>
 
 <p>If false, the default, there is no difference between the two.</p>
         </Description>

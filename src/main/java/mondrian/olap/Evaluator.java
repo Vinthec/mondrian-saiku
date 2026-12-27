@@ -11,12 +11,12 @@
 package mondrian.olap;
 
 import mondrian.calc.Calc;
-import mondrian.calc.DoubleCalc;
 import mondrian.calc.ParameterSlot;
 import mondrian.calc.TupleIterable;
 import mondrian.rolap.RolapMeasureGroup;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * An <code>Evaluator</code> holds the context necessary to evaluate an
@@ -477,69 +477,120 @@ public interface Evaluator {
     boolean currentIsEmpty();
 
     /**
-     * Records that the expression being evaluated is undefined, because it has
-     * read a stored measure where that measure has no meaning, or because an
-     * operation has no mathematical result. Does nothing unless
+     * Records that the expression being evaluated is undefined. An expression
+     * is undefined as soon as one of its operands is: whatever functions and
+     * types it uses, a function does not need to know about undefined values
+     * unless it must not let those of an argument spread to its own result. See
+     * {@link #evaluateApart(Supplier)}. The expression still returns something,
+     * null for instance, but that does not matter.
+     *
+     * <p>Has no effect unless
      * {@link MondrianProperties#DistinguishUndefinedCells} is set.
      *
-     * <p>Being undefined is a side effect of the evaluation, not a value: the
-     * measure or operation evaluates as usual, and whatever functions and types
-     * the expression uses, it is undefined as a whole. Thus a function does not
-     * need to know about undefined values, unless it must not let those of an
-     * argument spread to its own result. Such a function evaluates the
-     * argument apart:
-     *
-     * <blockquote><pre>
-     * final boolean outer = evaluator.clearUndefined();
-     * final Object o = calc.evaluate(evaluator);
-     * final boolean undefined = evaluator.clearUndefined();
-     * if (outer) {
-     *     evaluator.setUndefined();
-     * }</pre></blockquote>
+     * @param reason Why the expression is undefined; combined with the reasons
+     *   recorded so far
      */
-    default void setUndefined() {
+    default void setUndefined(Undefined reason) {
         // An evaluator that never encounters undefined values has no state.
     }
 
     /**
-     * Returns whether the expression being evaluated is undefined, and forgets
-     * it.
-     *
-     * @see #setUndefined()
-     * @return Whether an undefined value has been read since the last call
+     * Records that an operation has no result for the values of its operands,
+     * such as a division by zero. If an operand is not known, the operation
+     * cannot tell, and its result is not known either.
      */
-    default boolean clearUndefined() {
-        return false;
+    default void setUndefined() {
+        if (getUndefined() == null) {
+            setUndefined(Undefined.NO_VALUE);
+        }
     }
 
     /**
-     * Returns whether a ratio whose numerator is empty, and whose denominator
-     * is not zero, is equal to zero rather than empty.
+     * Returns why the expression being evaluated is undefined.
      *
-     * <p>It is, because its denominator is known: if nobody was late out of 10,
-     * the rate is zero, and it must weigh in an average. But it does not tell
-     * that there is data: if {@link #setTestingData testing data}, it is empty
-     * unless the denominator has read a fact in the current context.
-     *
-     * @param ratio Compiled expression of the ratio
-     * @param denominator Compiled expression of the denominator
-     * @return Whether the ratio is zero
+     * @return Reason, or null if the expression is defined so far
      */
-    default boolean isEmptyRatioZero(Calc ratio, DoubleCalc denominator) {
-        return false;
+    default Undefined getUndefined() {
+        return null;
     }
 
     /**
-     * Sets whether expressions are evaluated to know if there is data in the
-     * current context, for instance to remove the empty rows of a NON EMPTY
-     * axis, rather than to know their value.
+     * Starts an operation: {@link #getUndefined()} only takes its operands into
+     * account, until {@link #endOperation(Undefined)}.
      *
-     * @see #isEmptyRatioZero(Calc, DoubleCalc)
-     * @param testingData Whether to test data
-     * @return Previous value
+     * <blockquote><pre>{@code
+     * final Undefined outer = evaluator.beginOperation();
+     * try {
+     *     final double d = calc.evaluateDouble(evaluator);
+     *     if (d == 0) {
+     *         evaluator.setUndefined();
+     *     }
+     *     return 1 / d;
+     * } finally {
+     *     evaluator.endOperation(outer);
+     * }
+     * }</pre></blockquote>
+     *
+     * @return State of the enclosing expression, to give back to
+     *   {@link #endOperation(Undefined)}
      */
-    default boolean setTestingData(boolean testingData) {
-        return false;
+    default Undefined beginOperation() {
+        return null;
+    }
+
+    /**
+     * Ends an operation. If it is undefined, then so is the enclosing
+     * expression.
+     *
+     * @param outer What {@link #beginOperation()} returned
+     */
+    default void endOperation(Undefined outer) {
+        // An evaluator that never encounters undefined values has no state.
+    }
+
+    /**
+     * Evaluates an expression without making the current one undefined.
+     *
+     * @param expression Expression
+     * @return Value of the expression, or an {@link Undefined} if it is
+     *   undefined
+     */
+    default Object evaluateApart(Supplier<Object> expression) {
+        return expression.get();
+    }
+
+    /**
+     * Records that the value of the expression counts an empty value as zero,
+     * where it would otherwise be empty. So the fact that it has a value does
+     * not tell whether there is data.
+     *
+     * @see #haveData(Supplier, List)
+     */
+    default void setEmptyCounted() {
+        // By default, any value is data.
+    }
+
+    /**
+     * Returns, for each row, whether an expression has data there: whether it
+     * has a value and, if that value might only come from empty values that
+     * {@link #setEmptyCounted() count as zero}, whether it reads a fact of that
+     * row.
+     *
+     * @param expression Expression, evaluated in the current context
+     * @param rows Rows whose members are part of the current context
+     * @return Whether each row has data
+     */
+    default boolean[] haveData(
+        Supplier<Object> expression, List<List<Member>> rows)
+    {
+        final Object value = evaluateApart(expression);
+        final boolean[] haveData = new boolean[rows.size()];
+        Arrays.fill(
+            haveData,
+            !Util.isNull(value)
+            && !(value instanceof Undefined)
+            && !(value instanceof Throwable));
+        return haveData;
     }
 
     /**

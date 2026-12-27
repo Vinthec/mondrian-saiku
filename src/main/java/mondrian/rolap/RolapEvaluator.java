@@ -13,7 +13,6 @@
 package mondrian.rolap;
 
 import mondrian.calc.Calc;
-import mondrian.calc.DoubleCalc;
 import mondrian.calc.ParameterSlot;
 import mondrian.olap.*;
 import mondrian.olap.fun.FunUtil;
@@ -25,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * <code>RolapEvaluator</code> evaluates expressions in a dimensional
@@ -73,44 +73,47 @@ public class RolapEvaluator implements Evaluator {
     private static final Object nullResult = new Object();
 
     /**
-     * Result in the expression cache whose evaluation has a side effect.
+     * Result of evaluating an expression apart from the current one, including
+     * the side effects of the evaluation.
      */
-    private static class ResultWithSideEffect {
-        final Object result;
-        final boolean undefined;
-        final boolean emptyRatioZero;
+    static class Evaluation {
+        final Object value;
+        /** Why the expression is undefined, or null. */
+        final Undefined undefined;
+        /** See {@link mondrian.olap.Evaluator#setEmptyCounted()}. */
+        final boolean emptyCounted;
 
-        ResultWithSideEffect(
-            Object result, boolean undefined, boolean emptyRatioZero)
-        {
-            this.result = result;
-            this.undefined = undefined;
-            this.emptyRatioZero = emptyRatioZero;
+        Evaluation(Object value, Undefined undefined, boolean emptyCounted) {
+            this.value = value;
+            // If the value is an error (in particular, not loaded yet) then we
+            // do not know better.
+            this.undefined = value instanceof Throwable ? null : undefined;
+            this.emptyCounted = emptyCounted;
+        }
+
+        boolean hasSideEffect() {
+            return undefined != null || emptyCounted;
         }
     }
 
     /**
-     * Search for a fact in the context in which a ratio is evaluated, or in a
-     * more detailed one.
+     * Search for the rows that have a fact among those that an evaluation
+     * reads.
      */
     static class FactSearch {
-        /** Members of the context that the ratio depends on. */
-        private final List<RolapMember> members = new ArrayList<RolapMember>();
-        private boolean found;
+        private final List<List<Member>> rows;
+        private final boolean[] found;
+
+        FactSearch(List<List<Member>> rows) {
+            this.rows = rows;
+            this.found = new boolean[rows.size()];
+        }
 
         /** Called when a stored measure is not empty. */
         void onFact(RolapEvaluator evaluator) {
-            if (found) {
-                return;
+            for (int i = 0; i < found.length; i++) {
+                found[i] = found[i] || evaluator.isWithin(rows.get(i));
             }
-            for (RolapMember member : members) {
-                if (!evaluator.getContext(member.getHierarchy())
-                    .isChildOrEqualTo(member))
-                {
-                    return;
-                }
-            }
-            found = true;
         }
     }
 
@@ -295,7 +298,7 @@ public class RolapEvaluator implements Evaluator {
         if (root.distinguishUndefined) {
             for (Member member : members) {
                 if (!measureGroup.isDefinedAt((RolapMember) member)) {
-                    setUndefined();
+                    setUndefined(Undefined.UNKNOWN);
                     return true;
                 }
             }
@@ -310,51 +313,177 @@ public class RolapEvaluator implements Evaluator {
         return nativeEnabled;
     }
 
-    public final void setUndefined() {
-        root.undefined = root.distinguishUndefined;
-    }
-
-    public final boolean clearUndefined() {
-        final boolean undefined = root.undefined;
-        root.undefined = false;
-        return undefined;
-    }
-
-    public boolean isEmptyRatioZero(Calc ratio, DoubleCalc denominator) {
-        if (!root.testingData) {
-            root.emptyRatioZero = true;
-            return true;
+    public final void setUndefined(Undefined reason) {
+        if (root.distinguishUndefined) {
+            root.undefined = Undefined.combine(root.undefined, reason);
         }
-        final FactSearch search = new FactSearch();
-        for (RolapMember member : currentMembers) {
-            if (!member.isMeasure()
-                && !member.isAll()
-                && ratio.dependsOn(member.getHierarchy()))
-            {
-                search.members.add(member);
-            }
+    }
+
+    public final Undefined getUndefined() {
+        return root.undefined;
+    }
+
+    public final Undefined beginOperation() {
+        final Undefined outer = root.undefined;
+        root.undefined = null;
+        return outer;
+    }
+
+    public final void endOperation(Undefined outer) {
+        root.undefined = Undefined.combine(outer, root.undefined);
+    }
+
+    public final void setEmptyCounted() {
+        root.emptyCounted = true;
+    }
+
+    /**
+     * Evaluates an expression without any effect on the current one.
+     *
+     * @param expression Expression
+     * @return Value and side effects
+     */
+    final Evaluation evaluate(Supplier<Object> expression) {
+        final Undefined undefined = root.undefined;
+        final boolean emptyCounted = root.emptyCounted;
+        root.undefined = null;
+        root.emptyCounted = false;
+        try {
+            final Object value = expression.get();
+            return new Evaluation(value, root.undefined, root.emptyCounted);
+        } finally {
+            root.undefined = undefined;
+            root.emptyCounted = emptyCounted;
+        }
+    }
+
+    /**
+     * Applies the side effects of an evaluation to the current expression.
+     *
+     * @param evaluation Evaluation of a part of the current expression
+     * @return Value of that part
+     */
+    final Object include(Evaluation evaluation) {
+        setUndefined(evaluation.undefined);
+        root.emptyCounted |= evaluation.emptyCounted;
+        return evaluation.value;
+    }
+
+    public final Object evaluateApart(Supplier<Object> expression) {
+        if (!root.distinguishUndefined) {
+            return expression.get();
+        }
+        final Evaluation evaluation = evaluate(expression);
+        root.emptyCounted |= evaluation.emptyCounted;
+        return evaluation.undefined != null
+            ? evaluation.undefined
+            : evaluation.value;
+    }
+
+    public final boolean[] haveData(
+        Supplier<Object> expression, List<List<Member>> rows)
+    {
+        return haveData(evaluate(expression), expression, rows);
+    }
+
+    /**
+     * As {@link #haveData(Supplier, List)}, if the expression has been
+     * evaluated already.
+     */
+    final boolean[] haveData(
+        Evaluation evaluation,
+        Supplier<Object> expression,
+        List<List<Member>> rows)
+    {
+        final FactSearch search = new FactSearch(rows);
+        if (Util.isNull(evaluation.value)
+            || evaluation.undefined != null
+            || evaluation.value instanceof Throwable)
+        {
+            return search.found;
+        }
+        if (!evaluation.emptyCounted) {
+            Arrays.fill(search.found, true);
+            return search.found;
         }
         final FactSearch outer = root.factSearch;
         root.factSearch = search;
         try {
-            denominator.evaluateDouble(this);
+            evaluate(expression);
         } finally {
             root.factSearch = outer;
         }
         return search.found;
     }
 
-    public final boolean setTestingData(boolean testingData) {
-        final boolean previous = root.testingData;
-        root.testingData = testingData;
-        return previous;
+    /**
+     * Returns whether the current cell belongs to a row, that is, whether it is
+     * at each member of the row or below, be it because the row's member, or an
+     * aggregated one, is in the context, or because it is computed for a
+     * calculated member of the row.
+     */
+    private boolean isWithin(List<Member> row) {
+        for (Member member : row) {
+            if (!member.isMeasure()
+                && !member.isAll()
+                && !getContext(member.getHierarchy()).isChildOrEqualTo(member)
+                && !isAggregatedWithin(member)
+                && !isExpanding(member))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isAggregatedWithin(Member ancestor) {
+        if (aggregationLists == null) {
+            return false;
+        }
+        for (List<List<Member>> aggregationList : aggregationLists) {
+            for (List<Member> tuple : aggregationList) {
+                for (Member member : tuple) {
+                    if (member.getHierarchy().equals(ancestor.getHierarchy())
+                        && member.isChildOrEqualTo(ancestor))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Returns whether a calculated member is being computed. */
+    private boolean isExpanding(Member member) {
+        if (!member.isCalculated()) {
+            return false;
+        }
+        for (RolapEvaluator e = this; e != null; e = e.parent) {
+            if (member.equals(e.expandingMember)) {
+                return true;
+            }
+            for (int i = e.commandCount - 1; i > 0;) {
+                final Command command = (Command) e.commands[i];
+                if (command == Command.SET_EXPANDING
+                    && member.equals(e.commands[i - 2]))
+                {
+                    return true;
+                }
+                i -= command.width;
+            }
+        }
+        return false;
     }
 
     /**
-     * Returns whether the current measure is a stored measure that has no
-     * meaning in the current context.
+     * Returns whether the current measure, which is stored, is not known in the
+     * current context.
      */
-    private boolean isStoredMeasureUndefined() {
+    private boolean isStoredMeasureUnknown() {
+        if (root.slicerUnknown) {
+            return true;
+        }
         final RolapMeasureGroup measureGroup = getMeasureGroup();
         if (measureGroup == null || !measureGroup.hasUndefinedLevel()) {
             return false;
@@ -382,15 +511,11 @@ public class RolapEvaluator implements Evaluator {
     }
 
     public boolean currentIsEmpty() {
-        // An undefined cell is empty, and testing it does not make the
-        // expression that performs the test undefined.
-        final boolean outer = clearUndefined();
-        final boolean empty = currentIsEmptyInternal();
-        final boolean undefined = clearUndefined();
-        if (outer) {
-            setUndefined();
+        final Object empty = evaluateApart(this::currentIsEmptyInternal);
+        if (empty == Undefined.UNKNOWN) {
+            setUndefined(Undefined.UNKNOWN);
         }
-        return empty || undefined;
+        return empty instanceof Undefined || (Boolean) empty;
     }
 
     private boolean currentIsEmptyInternal() {
@@ -824,8 +949,8 @@ public class RolapEvaluator implements Evaluator {
         RolapCalculation maxSolveMember;
         switch (calculationCount) {
         case 0:
-            if (root.distinguishUndefined && isStoredMeasureUndefined()) {
-                setUndefined();
+            if (root.distinguishUndefined && isStoredMeasureUnknown()) {
+                setUndefined(Undefined.UNKNOWN);
                 return null;
             }
             final Object o = cellReader.get(this);
@@ -835,7 +960,7 @@ public class RolapEvaluator implements Evaluator {
                     && ((RolapStoredMeasure) measure).getAggregator()
                     .isUndefinedIfNoValue())
                 {
-                    setUndefined();
+                    setUndefined(Undefined.NO_VALUE);
                 }
                 return null;
             }
@@ -1121,9 +1246,6 @@ public class RolapEvaluator implements Evaluator {
                 key.add(member);
             }
         }
-        if (root.testingData) {
-            key.add(Boolean.TRUE);
-        }
         return key;
     }
 
@@ -1139,16 +1261,9 @@ public class RolapEvaluator implements Evaluator {
         if (result == null) {
             boolean aggCacheDirty = cellReader.isDirty();
             int aggregateCacheMissCountBefore = cellReader.getMissCount();
-            final boolean outer = clearUndefined();
-            final boolean outerRatio = root.emptyRatioZero;
-            root.emptyRatioZero = false;
-            result = cacheDescriptor.evaluate(this);
-            final boolean undefined = clearUndefined();
-            final boolean emptyRatioZero = root.emptyRatioZero;
-            if (outer || undefined) {
-                setUndefined();
-            }
-            root.emptyRatioZero |= outerRatio;
+            final Evaluation evaluation =
+                evaluate(() -> cacheDescriptor.evaluate(this));
+            result = include(evaluation);
             int aggregateCacheMissCountAfter = cellReader.getMissCount();
 
             boolean isValidResult;
@@ -1167,21 +1282,16 @@ public class RolapEvaluator implements Evaluator {
                 // evaluation uses missing aggregates.
                 isValidResult = false;
             }
-            final Object cached = result == null ? nullResult : result;
             root.putCacheResult(
                 key,
-                undefined || emptyRatioZero
-                    ? new ResultWithSideEffect(
-                        cached, undefined, emptyRatioZero)
-                    : cached,
+                evaluation.hasSideEffect() ? evaluation
+                    : result == null ? nullResult
+                    : result,
                 isValidResult);
             return result;
         }
-        if (result instanceof ResultWithSideEffect) {
-            final ResultWithSideEffect r = (ResultWithSideEffect) result;
-            root.undefined |= r.undefined;
-            root.emptyRatioZero |= r.emptyRatioZero;
-            result = r.result;
+        if (result instanceof Evaluation) {
+            result = include((Evaluation) result);
         }
         if (result == nullResult) {
             result = null;

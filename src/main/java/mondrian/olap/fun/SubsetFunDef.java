@@ -50,7 +50,8 @@ class SubsetFunDef extends FunDefBase {
                 final int savepoint = evaluator.savepoint();
                 try {
                     evaluator.setNonEmpty(false);
-                    final TupleList list = listCalc.evaluateList(evaluator);
+                    final TupleList list =
+                        evaluateWholeList(listCalc, evaluator);
                     final int start = startCalc.evaluateInteger(evaluator);
                     int end;
                     if (countCalc != null) {

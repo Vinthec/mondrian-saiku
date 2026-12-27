@@ -15,7 +15,7 @@ import mondrian.calc.impl.AbstractBooleanCalc;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.Evaluator;
 import mondrian.olap.FunDef;
-import mondrian.olap.Util;
+import mondrian.olap.Undefined;
 
 /**
  * Definition of the <code>IsEmpty</code> MDX function.
@@ -48,8 +48,8 @@ class IsEmptyFunDef extends FunDefBase {
         final Calc calc = compiler.compileScalar(call.getArg(0), true);
         return new AbstractBooleanCalc(call, new Calc[] {calc}) {
             public boolean evaluateBoolean(Evaluator evaluator) {
-                Object o = evaluateApart(calc, evaluator);
-                return o == null || o == Util.undefinedValue;
+                Object o = evaluateElement(calc, evaluator);
+                return o == null || o instanceof Undefined;
             }
         };
     }

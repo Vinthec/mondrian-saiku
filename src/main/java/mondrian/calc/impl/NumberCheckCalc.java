@@ -12,9 +12,10 @@ import mondrian.olap.fun.FunUtil;
 import mondrian.olap.type.ScalarType;
 
 /**
- * Calculation that evaluates a function call, and records that it is
- * {@link Evaluator#setUndefined() undefined} if the result is not a number:
- * NaN or infinity.
+ * Calculation that evaluates a function call as an
+ * {@link Evaluator#beginOperation() operation}, which is
+ * {@link Evaluator#setUndefined() undefined} if its result is not a number: NaN
+ * or infinity.
  *
  * <p>All function calls go through this class if
  * {@link MondrianProperties#DistinguishUndefinedCells} is set, hence functions
@@ -47,17 +48,27 @@ public class NumberCheckCalc extends GenericCalc {
     }
 
     public Object evaluate(Evaluator evaluator) {
-        final Object o = calc.evaluate(evaluator);
-        if (o instanceof Double) {
-            check((Double) o, evaluator);
+        final Undefined outer = evaluator.beginOperation();
+        try {
+            final Object o = calc.evaluate(evaluator);
+            if (o instanceof Double) {
+                check((Double) o, evaluator);
+            }
+            return o;
+        } finally {
+            evaluator.endOperation(outer);
         }
-        return o;
     }
 
     public double evaluateDouble(Evaluator evaluator) {
-        final double d = doubleCalc.evaluateDouble(evaluator);
-        check(d, evaluator);
-        return d;
+        final Undefined outer = evaluator.beginOperation();
+        try {
+            final double d = doubleCalc.evaluateDouble(evaluator);
+            check(d, evaluator);
+            return d;
+        } finally {
+            evaluator.endOperation(outer);
+        }
     }
 
     private static void check(double d, Evaluator evaluator) {

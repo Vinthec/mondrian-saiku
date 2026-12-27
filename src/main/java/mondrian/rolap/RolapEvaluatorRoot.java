@@ -64,28 +64,28 @@ class RolapEvaluatorRoot {
         MondrianProperties.instance().DistinguishUndefinedCells.get();
 
     /**
-     * Whether an undefined value has been met since this field was last
-     * cleared. See {@link mondrian.olap.Evaluator#setUndefined()}.
+     * Why the expression being evaluated is undefined, or null if it is defined
+     * so far. See {@link mondrian.olap.Evaluator#setUndefined(Undefined)}.
      */
-    boolean undefined;
+    Undefined undefined;
 
     /**
-     * Whether an empty ratio has been evaluated to zero since this field was
-     * last cleared. If so, a cell may have a value although there is no data.
-     * See {@link mondrian.olap.Evaluator#isEmptyRatioZero}.
+     * Whether the expression being evaluated counts empty values as zero. See
+     * {@link mondrian.olap.Evaluator#setEmptyCounted()}.
      */
-    boolean emptyRatioZero;
+    boolean emptyCounted;
 
     /**
-     * Whether expressions are evaluated to know if there is data. See
-     * {@link mondrian.olap.Evaluator#setTestingData(boolean)}.
-     */
-    boolean testingData;
-
-    /**
-     * Search for facts in progress, or null.
+     * Search for facts in progress, or null. See
+     * {@link mondrian.olap.Evaluator#haveData}.
      */
     RolapEvaluator.FactSearch factSearch;
+
+    /**
+     * Whether it is not known which members the slicer contains; if so, then no
+     * stored measure is known.
+     */
+    boolean slicerUnknown;
 
     /**
      * The size of the command stack at which we will next check for recursion.

@@ -24,9 +24,21 @@ import java.util.List;
  */
 public class RolapAxis implements Axis {
     private final TupleList list;
+    private final boolean uncertain;
 
     public RolapAxis(TupleList list) {
+        this(list, false);
+    }
+
+    /**
+     * Creates a RolapAxis.
+     *
+     * @param list List of tuples
+     * @param uncertain See {@link #isUncertain()}
+     */
+    RolapAxis(TupleList list, boolean uncertain) {
         this.list = list;
+        this.uncertain = uncertain;
     }
 
     public TupleList getTupleList() {
@@ -35,6 +47,11 @@ public class RolapAxis implements Axis {
 
     public List<Position> getPositions() {
         return new PositionList(list);
+    }
+
+    @Override
+    public boolean isUncertain() {
+        return uncertain;
     }
 
     public static String toString(Axis axis) {

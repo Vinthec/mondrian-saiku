@@ -69,15 +69,27 @@ public interface Cell {
     boolean isNull();
 
     /**
-     * Returns whether the cell is undefined, that is, whether its value uses a
-     * stored measure where that measure has no meaning, or an operation that
-     * has no mathematical result, such as a division by zero.
+     * Returns why the cell is undefined: because its value is not known, or
+     * because there is none. An undefined cell is also {@link #isNull() null},
+     * as is an empty cell; but a cell where there are merely no fact rows is
+     * not undefined.
      *
-     * <p>An undefined cell is also {@link #isNull() null}. Always false unless
+     * <p>Always null unless
      * {@link MondrianProperties#DistinguishUndefinedCells} is set.
+     *
+     * @return Reason, or null if the cell is not undefined
+     */
+    default Undefined getUndefined() {
+        return null;
+    }
+
+    /**
+     * Returns whether the cell is undefined.
+     *
+     * @see #getUndefined()
      */
     default boolean isUndefined() {
-        return false;
+        return getUndefined() != null;
     }
 
     /**

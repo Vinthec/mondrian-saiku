@@ -65,9 +65,18 @@ class CaseMatchFunDef extends FunDefBase {
 
         return new GenericCalc(call) {
             public Object evaluate(Evaluator evaluator) {
-                Object value = valueCalc.evaluate(evaluator);
+                final Object value = evaluateOperand(
+                    () -> valueCalc.evaluate(evaluator), evaluator);
+                if (value instanceof Undefined) {
+                    return null;
+                }
                 for (int i = 0; i < matchCalcs.length; i++) {
-                    Object match = matchCalcs[i].evaluate(evaluator);
+                    final Calc matchCalc = matchCalcs[i];
+                    final Object match = evaluateOperand(
+                        () -> matchCalc.evaluate(evaluator), evaluator);
+                    if (match instanceof Undefined) {
+                        return null;
+                    }
                     if (emptyCounts
                         ? ComparisonFunDef.areEqual(match, value)
                         : match.equals(value))

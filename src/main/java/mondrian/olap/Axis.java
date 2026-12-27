@@ -21,5 +21,23 @@ import java.util.List;
  */
 public interface Axis {
     List<Position> getPositions();
+
+    /**
+     * Returns whether the expression of the axis depends on a value that is
+     * {@link Undefined undefined}, so that it might have other positions than
+     * those of this axis, or in another order. The positions that this axis has
+     * are certain.
+     *
+     * <p>For example, if targets are known by month and sales by day, no day
+     * fulfills <code>[Target] &gt; 5</code> for certain. So an axis that
+     * filters the days is empty; but it is uncertain, because it does not tell
+     * that there is no such day.
+     *
+     * <p>Always false unless
+     * {@link MondrianProperties#DistinguishUndefinedCells} is set.
+     */
+    default boolean isUncertain() {
+        return false;
+    }
 }
 // End Axis.java

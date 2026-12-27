@@ -180,12 +180,15 @@ class GenerateFunDef extends FunDefBase {
                 final TupleCursor cursor = iter11.tupleCursor();
                 while (cursor.forward()) {
                     cursor.setContext(evaluator);
+                    final Object result2 =
+                        evaluateElement(stringCalc, evaluator);
+                    if (result2 instanceof Undefined) {
+                        continue;
+                    }
                     if (k++ > 0) {
                         String sep = sepCalc.evaluateString(evaluator);
                         buf.append(sep);
                     }
-                    final String result2 =
-                        stringCalc.evaluateString(evaluator);
                     buf.append(result2);
                 }
                 return buf.toString();

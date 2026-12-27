@@ -132,6 +132,8 @@ class DrilldownLevelTopBottomFunDef extends FunDefBase {
                         schemaReader.getMemberChildren(member);
                     final int savepoint = evaluator.savepoint();
                     List<Member> sortedChildren;
+                    int x;
+                    final Undefined outer = evaluator.beginOperation();
                     try {
                         evaluator.setNonEmpty(false);
                         sortedChildren =
@@ -142,10 +144,21 @@ class DrilldownLevelTopBottomFunDef extends FunDefBase {
                                 orderCalc,
                                 top,
                                 true);
+                        x = Math.min(n, sortedChildren.size());
+                        if (evaluator.getUndefined() != null
+                            && n < sortedChildren.size())
+                        {
+                            final TupleList known = keepKnownKeys(
+                                evaluator,
+                                new UnaryTupleList(sortedChildren),
+                                orderCalc);
+                            x -= sortedChildren.size() - known.size();
+                            sortedChildren = known.slice(0);
+                        }
                     } finally {
+                        evaluator.endOperation(outer);
                         evaluator.restore(savepoint);
                     }
-                    int x = Math.min(n, sortedChildren.size());
                     for (int i = 0; i < x; i++) {
                         result.add(sortedChildren.get(i));
                     }

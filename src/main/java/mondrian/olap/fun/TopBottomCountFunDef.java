@@ -93,7 +93,17 @@ class TopBottomCountFunDef extends FunDefBase {
                     return TupleCollections.emptyList(arity);
                 }
 
-                TupleList list = listCalc.evaluateList(evaluator);
+                final int savepoint = evaluator.savepoint();
+                final TupleList list;
+                try {
+                    // Members that have no facts take part in the ranking.
+                    if (ComparisonFunDef.isEmptyCounted()) {
+                        evaluator.setNonEmpty(false);
+                    }
+                    list = evaluateWholeList(listCalc, evaluator);
+                } finally {
+                    evaluator.restore(savepoint);
+                }
                 assert list.getArity() == arity;
                 if (list.isEmpty()) {
                     return list;
@@ -108,9 +118,22 @@ class TopBottomCountFunDef extends FunDefBase {
                     }
                 }
 
-                return partiallySortList(
-                    evaluator, list,
-                    Math.min(n, list.size()));
+                final Undefined outer = evaluator.beginOperation();
+                try {
+                    final TupleList result = partiallySortList(
+                        evaluator, list, Math.min(n, list.size()));
+                    if (evaluator.getUndefined() == null || n >= list.size()) {
+                        return result;
+                    }
+                    final TupleList known =
+                        keepKnownKeys(evaluator, list, orderCalc);
+                    final int certain = n - (list.size() - known.size());
+                    return certain <= 0
+                        ? TupleCollections.emptyList(arity)
+                        : partiallySortList(evaluator, known, certain);
+                } finally {
+                    evaluator.endOperation(outer);
+                }
             }
 
             private TupleList partiallySortList(

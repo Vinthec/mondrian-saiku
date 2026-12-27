@@ -30,10 +30,10 @@ class RolapNamedSetEvaluator
     private TupleList list;
 
     /**
-     * Whether evaluating the expression of the named set has read an undefined
-     * value. See {@link mondrian.olap.Evaluator#setUndefined()}.
+     * Why it is not known which elements the named set contains, or null if it
+     * is. See {@link mondrian.olap.Evaluator#setUndefined(Undefined)}.
      */
-    private boolean undefined;
+    private Undefined undefined;
 
     /**
      * Dummy list used as a marker to detect re-entrant calls to
@@ -65,9 +65,7 @@ class RolapNamedSetEvaluator
 
     public TupleIterable evaluateTupleIterable() {
         ensureList();
-        if (undefined) {
-            rrer.undefined = true;
-        }
+        rrer.undefined = Undefined.combine(rrer.undefined, undefined);
         return list;
     }
 
@@ -90,31 +88,13 @@ class RolapNamedSetEvaluator
                 "Named set " + namedSet.getName() + ": starting evaluation");
         }
         list = DUMMY_LIST; // recursion detection
-        final boolean outer = rrer.undefined;
-        rrer.undefined = false;
         try {
             final Calc calc =
                 rrer.getCompiled(
                     namedSet.getExp(), false, ResultStyle.ITERABLE);
-            TupleIterable iterable =
-                (TupleIterable)
-                    rrer.result.evaluateExp(
-                        calc,
-                        rrer.result.slicerEvaluator);
-
-            // Axes can be in two forms: list or iterable. If iterable, we
-            // need to materialize it, to ensure that all cell values are in
-            // cache.
-            final TupleList rawList;
-            if (iterable instanceof TupleList) {
-                rawList = (TupleList) iterable;
-            } else {
-                rawList = TupleCollections.createList(iterable.getArity());
-                TupleCursor cursor = iterable.tupleCursor();
-                while (cursor.forward()) {
-                    rawList.addCurrent(cursor);
-                }
-            }
+            final RolapEvaluator.Evaluation evaluation =
+                rrer.result.evaluateExp(calc, rrer.result.slicerEvaluator);
+            final TupleList rawList = (TupleList) evaluation.value;
             if (RolapResult.LOGGER.isDebugEnabled()) {
                 RolapResult.LOGGER.debug(generateDebugMessage(calc, rawList));
             }
@@ -122,9 +102,8 @@ class RolapNamedSetEvaluator
             // is accessed. The list is immutable, because we don't override
             // AbstractList.set(int, Object).
             this.list = rawList.withPositionCallback(this);
-            this.undefined = rrer.undefined;
+            this.undefined = evaluation.undefined;
         } finally {
-            rrer.undefined = outer;
             if (this.list == DUMMY_LIST) {
                 this.list = null;
             }

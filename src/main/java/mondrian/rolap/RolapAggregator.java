@@ -309,7 +309,7 @@ public abstract class RolapAggregator
     }
 
     /**
-     * Returns whether the aggregate of no values is undefined: there is no
+     * Returns whether the aggregate of no facts has no value: there is no
      * average, minimum, maximum or median of nothing, whereas the sum or the
      * count of nothing is zero.
      *

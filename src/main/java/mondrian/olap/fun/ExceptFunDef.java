@@ -47,7 +47,13 @@ class ExceptFunDef extends FunDefBase {
                 if (list0.isEmpty()) {
                     return list0;
                 }
-                TupleList list1 = listCalc1.evaluateList(evaluator);
+                final Object o1 = evaluateOperand(
+                    () -> listCalc1.evaluateList(evaluator), evaluator);
+                if (o1 instanceof Undefined) {
+                    // Any element might be in the second set.
+                    return TupleCollections.emptyList(list0.getArity());
+                }
+                final TupleList list1 = (TupleList) o1;
                 if (list1.isEmpty()) {
                     return list0;
                 }

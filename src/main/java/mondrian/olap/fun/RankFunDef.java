@@ -389,13 +389,13 @@ public class RankFunDef extends FunDefBase {
                     for (Member member : list.slice(0)) {
                         evaluator.setContext(member);
                         final Object keyValue =
-                            evaluateApart(keyCalc, evaluator);
+                            evaluateElement(keyCalc, evaluator);
                         if (keyValue instanceof RuntimeException) {
                             if (exception == null) {
                                 exception = (RuntimeException) keyValue;
                             }
                         } else if (Util.isNull(keyValue) && !emptyCounts
-                            || keyValue == Util.undefinedValue)
+                            || keyValue instanceof Undefined)
                         {
                             // nothing to do
                         } else {
@@ -417,13 +417,13 @@ public class RankFunDef extends FunDefBase {
                     for (List<Member> tuple : list) {
                         evaluator.setContext(tuple);
                         final Object keyValue =
-                            evaluateApart(keyCalc, evaluator);
+                            evaluateElement(keyCalc, evaluator);
                         if (keyValue instanceof RuntimeException) {
                             if (exception == null) {
                                 exception = (RuntimeException) keyValue;
                             }
                         } else if (Util.isNull(keyValue) && !emptyCounts
-                            || keyValue == Util.undefinedValue)
+                            || keyValue instanceof Undefined)
                         {
                             // nothing to do
                         } else {

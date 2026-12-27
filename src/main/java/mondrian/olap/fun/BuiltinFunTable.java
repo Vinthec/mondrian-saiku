@@ -1503,15 +1503,19 @@ public class BuiltinFunTable extends FunTableImpl {
                         call, new Calc[] {calc0, calc1})
                     {
                         public double evaluateDouble(Evaluator evaluator) {
-                            final double v0 = calc0.evaluateDouble(evaluator);
+                            // The denominator first: if it is zero then there
+                            // is no value, even if the numerator is unknown.
                             final double v1 = calc1.evaluateDouble(evaluator);
-                            if (v1 == DoubleNull || v1 == 0) {
+                            final boolean zero = v1 == DoubleNull || v1 == 0;
+                            if (zero) {
                                 evaluator.setUndefined();
+                            }
+                            final double v0 = calc0.evaluateDouble(evaluator);
+                            if (zero) {
                                 return DoubleNull;
                             } else if (v0 == DoubleNull) {
-                                return evaluator.isEmptyRatioZero(this, calc1)
-                                    ? 0
-                                    : DoubleNull;
+                                evaluator.setEmptyCounted();
+                                return 0;
                             } else {
                                 return v0 / v1;
                             }

@@ -40,12 +40,10 @@ class SortKeyComparator implements Comparator<Object> {
     }
 
     public int compare(Object value0, Object value1) {
-        if (value0 == Util.undefinedValue || value1 == Util.undefinedValue) {
-            return value0 == value1
-                ? 0
-                : value0 == Util.undefinedValue
-                ? 1
-                : -1;
+        final boolean undefined0 = value0 instanceof Undefined;
+        final boolean undefined1 = value1 instanceof Undefined;
+        if (undefined0 || undefined1) {
+            return Boolean.compare(undefined0, undefined1);
         }
         final Object v0 =
             emptyCounts

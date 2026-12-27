@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * A <code>RolapResult</code> is the result of running a query.
@@ -335,19 +336,25 @@ public class RolapResult extends ResultBase {
             //
             RolapEvaluator slicerEvaluator;
             do {
-                TupleIterable tupleIterable =
-                    evalExecute(
-                        nonAllMembers,
-                        nonAllMembers.size() - 1,
-                        savedEvaluator,
-                        query.getSlicerAxis(),
-                        query.slicerCalc);
                 // Materialize the iterable as a list. Although it may take
                 // memory, we need the first member below, and besides, slicer
                 // axes are generally small.
+                evaluator.root.slicerUnknown = false;
+                this.slicerAxis =
+                    evalExecute(
+                        nonAllMembers,
+                        savedEvaluator,
+                        query.getSlicerAxis(),
+                        query.slicerCalc);
                 TupleList tupleList =
-                    TupleCollections.materialize(tupleIterable, true);
-                this.slicerAxis = new RolapAxis(tupleList);
+                    ((RolapAxis) this.slicerAxis).getTupleList();
+                if (this.slicerAxis.isUncertain()) {
+                    // What has been evaluated so far does not take it into
+                    // account.
+                    evaluator.root.slicerUnknown = true;
+                    evaluator.clearExpResultCache(true);
+                    invalidateNamedSets();
+                }
                 // the slicerAxis may be overwritten during slicer execution
                 // if there is a compound slicer.  Save it so that it can be
                 // reverted before completing result construction.
@@ -418,11 +425,7 @@ public class RolapResult extends ResultBase {
                     // value cached for the rest of the query. Throw those
                     // values away so they are recomputed against the
                     // aggregate.
-                    final RolapEvaluatorRoot root =
-                        RolapResult.this.evaluator.root;
-                    if (root instanceof RolapResultEvaluatorRoot) {
-                        ((RolapResultEvaluatorRoot) root).invalidateNamedSets();
-                    }
+                    invalidateNamedSets();
                 }
             } while (phase());
 
@@ -439,17 +442,33 @@ public class RolapResult extends ResultBase {
                         for (int i = 0; i < axes.length; i++) {
                             QueryAxis axis = query.axes[i];
                             final Calc calc = query.axisCalcs[i];
-                            TupleIterable tupleIterable =
+                            // saiku#809: materialize EAGERLY. With
+                            // lazy materialization, the
+                            // axis kept a MaterializingTupleList wrapper
+                            // around the still-unconsumed TupleIterable that
+                            // evalExecute returned. Cell evaluation later
+                            // re-iterated that wrapper, which re-walked the
+                            // source iterable — and for calcs whose output
+                            // depends on cell values being evaluated mid-
+                            // iteration (TopCount, BottomCount, anything
+                            // that calls partiallySortMembers), the second
+                            // walk landed inside the segment loader's
+                            // cold-cache window and produced a different
+                            // sort order than the first walk. The visible
+                            // symptom was TopCount on a high-cardinality
+                            // numeric-keyed level (HR/Employee/Salary)
+                            // returning the right TOP-N members but with
+                            // ranks 3 and 4 swapped. Eager materialization
+                            // locks the order in at axis-build time so cell
+                            // evaluation can't shuffle it.
+                            final RolapAxis rolapAxis =
                                 evalExecute(
-                                    nonAllMembers,
-                                    nonAllMembers.size() - 1,
-                                    evaluator,
-                                    axis,
-                                    calc);
+                                    nonAllMembers, evaluator, axis, calc);
+                            this.axes[i] = rolapAxis;
 
                             if (!nonAllMembers.isEmpty()) {
                                 final TupleIterator tupleIterator =
-                                    tupleIterable.tupleIterator();
+                                    rolapAxis.getTupleList().tupleIterator();
                                 if (tupleIterator.hasNext()) {
                                     List<Member> tuple0 = tupleIterator.next();
                                     // Only need to process the first tuple on
@@ -470,29 +489,6 @@ public class RolapResult extends ResultBase {
                                     }
                                 }
                             }
-                            // saiku#809: materialize EAGERLY (true). With
-                            // lazy materialization (the prior false), the
-                            // axis kept a MaterializingTupleList wrapper
-                            // around the still-unconsumed TupleIterable that
-                            // evalExecute returned. Cell evaluation later
-                            // re-iterated that wrapper, which re-walked the
-                            // source iterable — and for calcs whose output
-                            // depends on cell values being evaluated mid-
-                            // iteration (TopCount, BottomCount, anything
-                            // that calls partiallySortMembers), the second
-                            // walk landed inside the segment loader's
-                            // cold-cache window and produced a different
-                            // sort order than the first walk. The visible
-                            // symptom was TopCount on a high-cardinality
-                            // numeric-keyed level (HR/Employee/Salary)
-                            // returning the right TOP-N members but with
-                            // ranks 3 and 4 swapped. Eager materialization
-                            // locks the order in at axis-build time so cell
-                            // evaluation can't shuffle it.
-                            this.axes[i] =
-                                new RolapAxis(
-                                    TupleCollections.materialize(
-                                        tupleIterable, true));
                         }
                     } while (redo);
                 } catch (CellRequestQuantumExceededException e) {
@@ -600,6 +596,13 @@ public class RolapResult extends ResultBase {
 
         this.slicerAxis = new RolapAxis(dummyList);
         return placeholderMember;
+    }
+
+    private void invalidateNamedSets() {
+        final RolapEvaluatorRoot root = evaluator.root;
+        if (root instanceof RolapResultEvaluatorRoot) {
+            ((RolapResultEvaluatorRoot) root).invalidateNamedSets();
+        }
     }
 
     private boolean phase() {
@@ -760,7 +763,37 @@ public class RolapResult extends ResultBase {
         }
     }
 
-    TupleIterable evalExecute(
+    /**
+     * Evaluates an axis.
+     *
+     * @param nonAllMembers List of root members for hierarchies that have no
+     *   ALL member
+     * @param evaluator Evaluator
+     * @param queryAxis Axis of the query
+     * @param calc Compiled expression of the axis
+     * @return Axis, whose list is materialized
+     */
+    private RolapAxis evalExecute(
+        List<List<Member>> nonAllMembers,
+        RolapEvaluator evaluator,
+        QueryAxis queryAxis,
+        Calc calc)
+    {
+        final RolapEvaluator.Evaluation evaluation =
+            evaluator.evaluate(
+                () -> TupleCollections.materialize(
+                    evalExecute(
+                        nonAllMembers,
+                        nonAllMembers.size() - 1,
+                        evaluator,
+                        queryAxis,
+                        calc),
+                    true));
+        return new RolapAxis(
+            (TupleList) evaluation.value, evaluation.undefined != null);
+    }
+
+    private TupleIterable evalExecute(
         List<List<Member>> nonAllMembers,
         int cnt,
         RolapEvaluator evaluator,
@@ -1000,16 +1033,22 @@ public class RolapResult extends ResultBase {
      *
      * @param calc Compiled expression
      * @param evaluator Evaluation context
-     * @return Result
+     * @return Result; if it is a set, a list
      */
-    Object evaluateExp(Calc calc, RolapEvaluator evaluator) {
+    RolapEvaluator.Evaluation evaluateExp(
+        Calc calc, RolapEvaluator evaluator)
+    {
+        // Materialize sets now, to ensure that all cell values are in cache,
+        // and because evaluating their elements has side effects.
+        final Supplier<Object> expression = () -> {
+            final Object value = calc.evaluate(evaluator);
+            return value instanceof TupleIterable
+                ? TupleCollections.materialize((TupleIterable) value, true)
+                : value;
+        };
         int attempt = 0;
         final int savepoint = evaluator.savepoint();
         boolean dirty = batchingReader.isDirty();
-        final boolean outer = evaluator.clearUndefined();
-        // The result may be kept for later, so it must not depend on what the
-        // caller is looking for.
-        final boolean testing = evaluator.setTestingData(false);
         final RolapEvaluator.FactSearch search = evaluator.root.factSearch;
         evaluator.root.factSearch = null;
         try {
@@ -1017,16 +1056,7 @@ public class RolapResult extends ResultBase {
                 evaluator.restore(savepoint);
 
                 evaluator.setCellReader(batchingReader);
-                Object preliminaryValue = calc.evaluate(evaluator);
-                if (preliminaryValue instanceof TupleIterable
-                    && !(preliminaryValue instanceof TupleList))
-                {
-                    TupleIterable iterable = (TupleIterable) preliminaryValue;
-                    final TupleCursor cursor = iterable.tupleCursor();
-                    while (cursor.forward()) {
-                        // ignore
-                    }
-                }
+                evaluator.evaluate(expression);
 
                 if (!phase()) {
                     break;
@@ -1053,19 +1083,20 @@ public class RolapResult extends ResultBase {
 
             evaluator.restore(savepoint);
             evaluator.setCellReader(aggregatingReader);
-            // Only the last evaluation tells whether the expression is
-            // undefined; the previous ones lacked some values.
-            evaluator.clearUndefined();
-            final Object o = calc.evaluate(evaluator);
-            return o;
+            return evaluator.evaluate(expression);
         } finally {
             evaluator.root.factSearch = search;
-            evaluator.setTestingData(testing);
             evaluator.restore(savepoint);
-            if (outer) {
-                evaluator.setUndefined();
-            }
         }
+    }
+
+    /** Returns the tuple of each axis at a given cell. */
+    private List<List<Member>> getRows(int[] ordinals) {
+        final List<List<Member>> rows = new ArrayList<List<Member>>();
+        for (int i = 0; i < axes.length; i++) {
+            rows.add(((RolapAxis) axes[i]).getTupleList().get(ordinals[i]));
+        }
+        return rows;
     }
 
     private boolean hasNonEmptyAxis() {
@@ -1092,19 +1123,18 @@ public class RolapResult extends ResultBase {
                 final int savepoint = revaluator.savepoint();
                 revaluator.setContext(members);
                 Object o;
-                boolean undefined = false;
-                boolean hasData = true;
-                revaluator.clearUndefined();
-                revaluator.root.emptyRatioZero = false;
+                boolean[] hasData = null;
                 try {
-                    o = revaluator.evaluateCurrent();
-                    undefined = revaluator.clearUndefined()
-                        && !(o instanceof Throwable);
-                    if (revaluator.root.emptyRatioZero
-                        && !undefined
-                        && hasNonEmptyAxis())
-                    {
-                        hasData = FunUtil.currentHasData(revaluator);
+                    final RolapEvaluator.Evaluation evaluation =
+                        revaluator.evaluate(revaluator::evaluateCurrent);
+                    o = evaluation.undefined != null
+                        ? evaluation.undefined
+                        : evaluation.value;
+                    if (evaluation.emptyCounted && hasNonEmptyAxis()) {
+                        hasData = revaluator.haveData(
+                            evaluation,
+                            revaluator::evaluateCurrent,
+                            getRows(point.getOrdinals()));
                     }
                 } catch (MondrianEvaluationException e) {
                     LOGGER.warn("Mondrian: exception in executeStripe.", e);
@@ -1157,9 +1187,12 @@ public class RolapResult extends ResultBase {
                     LOGGER.warn("Mondrian: exception in executeStripe.", e);
                 }
                 if (o != RolapUtil.valueNotReadyException) {
-                    ci.value = undefined ? Util.undefinedValue : o;
+                    ci.value = o;
                     ci.hasData = hasData;
                 }
+            } else if (axis.isUncertain()) {
+                cellInfos.create(point.getOrdinals()).value =
+                    Undefined.UNKNOWN;
             }
         } else {
             RolapAxis axis = (RolapAxis) axes[axisOrdinal];
@@ -1602,18 +1635,16 @@ public class RolapResult extends ResultBase {
             }
             // Set value to a sentinel, so we can detect cyclic evaluation.
             slot.setCachedDefaultValue(CycleSentinel);
-            final boolean outer = undefined;
-            undefined = false;
-            value =
+            final RolapEvaluator.Evaluation evaluation =
                 result.evaluateExp(
                     slot.getDefaultValueCalc(), result.slicerEvaluator);
-            if (undefined) {
+            value = result.slicerEvaluator.include(evaluation);
+            if (evaluation.undefined != null) {
                 // Do not cache the value, because the slot cannot tell that it
                 // is undefined.
                 slot.setCachedDefaultValue(null);
                 return value;
             }
-            undefined = outer;
             if (value == null) {
                 liftedValue = NullSentinel;
             } else {
@@ -1742,10 +1773,11 @@ public class RolapResult extends ResultBase {
         long key;
 
         /**
-         * False if the value does not come from data, so that it is not a
-         * reason to keep a position of a NON EMPTY axis.
+         * For each axis, whether there is data for its position, as opposed to
+         * a value that only comes from empty values that count as zero. Null
+         * if there is no doubt.
          */
-        boolean hasData = true;
+        boolean[] hasData;
 
         /**
          * Creates a CellInfo representing the position of a cell.
@@ -1801,7 +1833,7 @@ public class RolapResult extends ResultBase {
          * @return formatted value of the Cell
          */
         String getFormatValue() {
-            if (value == Util.undefinedValue) {
+            if (value instanceof Undefined) {
                 // Not the same as an empty cell, to which the format string may
                 // give a text, such as "0".
                 return "";

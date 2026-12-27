@@ -26,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * {@code FunUtil} contains a set of methods useful within the {@code
@@ -420,7 +421,7 @@ public class FunUtil extends Util {
                 }
                 while (true) {
                     evaluator.setContext(member);
-                    Object result = evaluateApart(exp, evaluator);
+                    Object result = evaluateElement(exp, evaluator);
                     if (result == null) {
                         result = Util.nullValue;
                     }
@@ -470,7 +471,7 @@ public class FunUtil extends Util {
             for (int i = 0, count = tuples.size(); i < count; i++) {
                 List<Member> tuple = tuples.get(i);
                 evaluator.setContext(tuple);
-                Object result = evaluateApart(exp, evaluator);
+                Object result = evaluateElement(exp, evaluator);
                 if (emptyCounts) {
                     result = ComparisonFunDef.countEmpty(result, null);
                 }
@@ -955,75 +956,129 @@ public class FunUtil extends Util {
     }
 
     /**
-     * Evaluates an expression without making the current expression undefined
-     * if the former is undefined.
+     * Evaluates an expression without making the current one undefined.
      *
-     * @see Evaluator#setUndefined()
+     * @see Evaluator#evaluateApart
      *
      * @param calc Expression
      * @param evaluator Evaluator
-     * @return Value of the expression, or {@link Util#undefinedValue}
+     * @return Value of the expression, or an {@link Undefined}
      */
-    public static Object evaluateApart(Calc calc, Evaluator evaluator) {
-        final boolean outer = evaluator.clearUndefined();
-        final Object o = calc.evaluate(evaluator);
-        final boolean undefined = evaluator.clearUndefined();
-        if (outer) {
-            evaluator.setUndefined();
-        }
-        // If the value is an error (in particular, not loaded yet) then we do
-        // not know better.
-        return undefined && !(o instanceof Throwable)
-            ? Util.undefinedValue
-            : o;
+    static Object evaluateApart(Calc calc, Evaluator evaluator) {
+        return evaluator.evaluateApart(() -> calc.evaluate(evaluator));
     }
 
     /**
-     * Returns whether there is data in the current context: whether the current
-     * cell has a value, as opposed to being empty, undefined or not loaded yet.
+     * Evaluates an expression for an element of a set: its value, the condition
+     * that keeps it, or its sort key. An element where the expression has no
+     * value is to be ignored; but if there is one where it is unknown, whatever
+     * is computed from the set is unknown too.
      *
-     * @see Evaluator#setTestingData(boolean)
+     * @param calc Expression
+     * @param evaluator Evaluator, whose context is the element
+     * @return Value of the expression, or an {@link Undefined}
+     */
+    static Object evaluateElement(Calc calc, Evaluator evaluator) {
+        final Object o = evaluateApart(calc, evaluator);
+        if (o == Undefined.UNKNOWN) {
+            evaluator.setUndefined(Undefined.UNKNOWN);
+        }
+        return o;
+    }
+
+    /**
+     * Evaluates an operand without which there is no result, such as the
+     * condition of <code>Iif</code>. If it is undefined, then so is the current
+     * expression.
+     *
+     * @param operand Operand
+     * @param evaluator Evaluator
+     * @return Value of the operand, or an {@link Undefined}
+     */
+    static Object evaluateOperand(
+        Supplier<Object> operand, Evaluator evaluator)
+    {
+        final Object o = evaluator.evaluateApart(operand);
+        if (o instanceof Undefined) {
+            evaluator.setUndefined((Undefined) o);
+        }
+        return o;
+    }
+
+    /**
+     * Evaluates a set for a function whose result depends on the position of
+     * the elements, or on those that are not in the set. If it is not known
+     * whether the set is complete and in order, then no element of the result
+     * is certain.
+     *
+     * @param calc Set
+     * @param evaluator Evaluator
+     * @return List, empty if it is undefined
+     */
+    static TupleList evaluateWholeList(ListCalc calc, Evaluator evaluator) {
+        final Object list = evaluateOperand(
+            () -> calc.evaluateList(evaluator), evaluator);
+        return list instanceof Undefined
+            ? TupleCollections.emptyList(calc.getType().getArity())
+            : (TupleList) list;
+    }
+
+    /**
+     * Finds the elements of a list whose sort key is known, in order to rank
+     * them. An element whose key is not known might take any rank; so if there
+     * are <i>u</i> of them, only the first <i>n - u</i> known elements are
+     * certain to be among the first <i>n</i>.
      *
      * @param evaluator Evaluator
-     * @return Whether there is data
+     * @param list List of elements
+     * @param keyCalc Sort key
+     * @return Elements whose key is known
      */
-    public static boolean currentHasData(Evaluator evaluator) {
-        final boolean outer = evaluator.clearUndefined();
-        final boolean testing = evaluator.setTestingData(true);
-        final Object value;
-        final boolean undefined;
+    static TupleList keepKnownKeys(
+        Evaluator evaluator, TupleList list, Calc keyCalc)
+    {
+        final TupleList result = TupleCollections.createList(list.getArity());
+        final int savepoint = evaluator.savepoint();
         try {
-            value = evaluator.evaluateCurrent();
-        } finally {
-            undefined = evaluator.clearUndefined();
-            evaluator.setTestingData(testing);
-            if (outer) {
-                evaluator.setUndefined();
+            final TupleCursor cursor = list.tupleCursor();
+            while (cursor.forward()) {
+                cursor.setContext(evaluator);
+                if (evaluateElement(keyCalc, evaluator) != Undefined.UNKNOWN) {
+                    result.addCurrent(cursor);
+                }
             }
+        } finally {
+            evaluator.restore(savepoint);
         }
-        return value != null
-            && !undefined
-            && !(value instanceof Throwable);
+        return result;
     }
 
     /**
-     * Returns whether a condition holds. A condition that is undefined does not
-     * hold, and neither does its negation.
+     * Returns whether there is data for a row at the current cell.
      *
-     * @see Evaluator#setUndefined()
+     * @see Evaluator#haveData
+     *
+     * @param evaluator Evaluator
+     * @param row Members of the row, which are part of the current context
+     * @return Whether there is data
+     */
+    static boolean currentHasData(Evaluator evaluator, List<Member> row) {
+        return evaluator.haveData(
+            evaluator::evaluateCurrent, Collections.singletonList(row))[0];
+    }
+
+    /**
+     * Returns whether a condition holds for an element of a set. A condition
+     * that is undefined does not hold, and neither does its negation.
+     *
+     * @see #evaluateElement(Calc, Evaluator)
      *
      * @param calc Condition
      * @param evaluator Evaluator
      * @return Whether condition is true, and not undefined
      */
     static boolean holds(BooleanCalc calc, Evaluator evaluator) {
-        final boolean outer = evaluator.clearUndefined();
-        final boolean b = calc.evaluateBoolean(evaluator);
-        final boolean undefined = evaluator.clearUndefined();
-        if (outer) {
-            evaluator.setUndefined();
-        }
-        return b && !undefined;
+        return evaluateElement(calc, evaluator) == Boolean.TRUE;
     }
 
     /**
@@ -1032,7 +1087,8 @@ public class FunUtil extends Util {
      * <p>If a condition is undefined, the result is the one that holds whatever
      * the value of that condition; if there is none, the result is undefined.
      * For example, "FALSE AND undefined" is false, but "TRUE AND undefined" is
-     * undefined.
+     * undefined. It is unknown if either condition is unknown, even if the
+     * other one has no value, because the former might be the one that decides.
      *
      * @param calc0 First condition
      * @param calc1 Second condition
@@ -1047,27 +1103,24 @@ public class FunUtil extends Util {
         Evaluator evaluator,
         boolean absorbing)
     {
-        final boolean outer = evaluator.clearUndefined();
-        final boolean b0 = calc0.evaluateBoolean(evaluator);
-        final boolean undefined0 = evaluator.clearUndefined();
-        boolean absorbed = b0 == absorbing && !undefined0;
-        boolean undefined = undefined0;
+        final Object o0 =
+            evaluator.evaluateApart(() -> calc0.evaluateBoolean(evaluator));
         // Don't short-circuit evaluation if we're evaluating the axes; that
         // way, we can combine all measures referenced in the expression in a
         // single query.
-        if (!absorbed || evaluator.isEvalAxes()) {
-            final boolean b1 = calc1.evaluateBoolean(evaluator);
-            final boolean undefined1 = evaluator.clearUndefined();
-            absorbed |= b1 == absorbing && !undefined1;
-            undefined |= undefined1;
+        final Object o1 =
+            o0.equals(absorbing) && !evaluator.isEvalAxes()
+            ? o0
+            : evaluator.evaluateApart(() -> calc1.evaluateBoolean(evaluator));
+        if (o0.equals(absorbing) || o1.equals(absorbing)) {
+            return absorbing;
         }
-        if (absorbed) {
-            undefined = false;
+        if (o0 == Undefined.UNKNOWN || o1 == Undefined.UNKNOWN) {
+            evaluator.setUndefined(Undefined.UNKNOWN);
+        } else if (o0 instanceof Undefined || o1 instanceof Undefined) {
+            evaluator.setUndefined(Undefined.NO_VALUE);
         }
-        if (outer || undefined) {
-            evaluator.setUndefined();
-        }
-        return absorbed ? absorbing : !absorbing;
+        return !absorbing;
     }
 
     /**
@@ -1290,7 +1343,7 @@ public class FunUtil extends Util {
         Calc exp,
         double p)
     {
-        SetWrapper sw = evaluateSet(evaluator, members, exp);
+        SetWrapper sw = evaluateNumbers(evaluator, members, exp);
         if (sw.errorCount > 0) {
             return Double.NaN;
         } else if (sw.v.size() == 0) {
@@ -1356,7 +1409,7 @@ public class FunUtil extends Util {
     {
         assert range >= 1 && range <= 3;
 
-        SetWrapper sw = evaluateSet(evaluator, members, exp);
+        SetWrapper sw = evaluateNumbers(evaluator, members, exp);
         if (sw.errorCount > 0) {
             return Double.NaN;
         } else if (sw.v.size() == 0) {
@@ -1383,7 +1436,7 @@ public class FunUtil extends Util {
         TupleList members,
         Calc calc)
     {
-        SetWrapper sw = evaluateSet(evaluator, members, calc);
+        SetWrapper sw = evaluateNumbers(evaluator, members, calc);
         if (sw.errorCount > 0) {
             return Double.NaN;
         } else {
@@ -1409,7 +1462,7 @@ public class FunUtil extends Util {
         TupleList members,
         Calc exp)
     {
-        SetWrapper sw = evaluateSet(evaluator, members, exp);
+        SetWrapper sw = evaluateNumbers(evaluator, members, exp);
         if (sw.errorCount > 0) {
             return Double.NaN;
         } else {
@@ -1436,7 +1489,7 @@ public class FunUtil extends Util {
         Calc exp,
         boolean biased)
     {
-        SetWrapper sw = evaluateSet(evaluator, members, exp);
+        SetWrapper sw = evaluateNumbers(evaluator, members, exp);
         if (sw.v.size() == 0) {
             evaluator.setUndefined();
         }
@@ -1469,8 +1522,10 @@ public class FunUtil extends Util {
         Calc exp1,
         Calc exp2)
     {
-        SetWrapper sw1 = evaluateSet(evaluator, memberList, exp1);
-        SetWrapper sw2 = evaluateSet(evaluator, memberList, exp2);
+        final SetWrapper[] sws =
+            evaluatePairs(evaluator, memberList, exp1, exp2);
+        final SetWrapper sw1 = sws[0];
+        final SetWrapper sw2 = sws[1];
         Object covar = _covariance(evaluator, sw1, sw2, false);
         Object var1 = _var(sw1, false); // this should be false, yes?
         Object var2 = _var(sw2, false);
@@ -1494,19 +1549,9 @@ public class FunUtil extends Util {
         Calc exp2,
         boolean biased)
     {
-        final int savepoint = evaluator.savepoint();
-        SetWrapper sw1;
-        try {
-            sw1 = evaluateSet(evaluator, members, exp1);
-        } finally {
-            evaluator.restore(savepoint);
-        }
-        SetWrapper sw2;
-        try {
-            sw2 = evaluateSet(evaluator, members, exp2);
-        } finally {
-            evaluator.restore(savepoint);
-        }
+        final SetWrapper[] sws = evaluatePairs(evaluator, members, exp1, exp2);
+        final SetWrapper sw1 = sws[0];
+        final SetWrapper sw2 = sws[1];
         // todo: because evaluateSet does not add nulls to the SetWrapper, this
         // solution may lead to mismatched lists and is therefore not robust
         return _covariance(evaluator, sw1, sw2, biased);
@@ -1559,7 +1604,7 @@ public class FunUtil extends Util {
         TupleList members,
         Calc calc)
     {
-        SetWrapper sw = evaluateSet(evaluator, members, calc);
+        SetWrapper sw = evaluateNumbers(evaluator, members, calc);
         if (sw.v.size() == 0) {
             evaluator.setUndefined();
         }
@@ -1592,40 +1637,22 @@ public class FunUtil extends Util {
 
     public static double sumDouble(
         Evaluator evaluator,
-        TupleList members,
-        Calc exp)
-    {
-        SetWrapper sw = evaluateSet(evaluator, members, exp);
-        if (sw.errorCount > 0) {
-            return Double.NaN;
-        } else if (sw.v.size() == 0) {
-            return DoubleNull;
-        } else {
-            double sum = 0.0;
-            for (int i = 0; i < sw.v.size(); i++) {
-                sum += ((Double) sw.v.get(i)).doubleValue();
-            }
-            return sum;
-        }
-    }
-
-    public static double sumDouble(
-        Evaluator evaluator,
         TupleIterable iterable,
         Calc exp)
     {
-        SetWrapper sw = evaluateSet(evaluator, iterable, exp);
+        final SetWrapper sw = evaluateSet(evaluator, iterable, exp, false);
         if (sw.errorCount > 0) {
             return Double.NaN;
-        } else if (sw.v.size() == 0) {
-            return DoubleNull;
-        } else {
-            double sum = 0.0;
-            for (int i = 0; i < sw.v.size(); i++) {
-                sum += ((Double) sw.v.get(i)).doubleValue();
-            }
-            return sum;
         }
+        if (sw.v.isEmpty()) {
+            // Empty rather than undefined, hence it counts as zero.
+            return DoubleNull;
+        }
+        double sum = 0.0;
+        for (Object o : sw.v) {
+            sum += (Double) o;
+        }
+        return sum;
     }
 
     public static int count(
@@ -1661,6 +1688,80 @@ public class FunUtil extends Util {
     }
 
     /**
+     * Evaluates two expressions over a set, for a function that relates one to
+     * the other. If undefined cells are distinguished, an empty value counts as
+     * zero, and an element where either expression has no value is ignored.
+     *
+     * @param evaluator Evaluator
+     * @param members Set
+     * @param calc0 First expression
+     * @param calc1 Second expression
+     * @return Values of each expression
+     */
+    private static SetWrapper[] evaluatePairs(
+        Evaluator evaluator,
+        TupleList members,
+        Calc calc0,
+        Calc calc1)
+    {
+        final int savepoint = evaluator.savepoint();
+        try {
+            if (!ComparisonFunDef.isEmptyCounted()) {
+                final SetWrapper sw0 =
+                    evaluateSet(evaluator, members, calc0, false);
+                evaluator.restore(savepoint);
+                return new SetWrapper[] {
+                    sw0, evaluateSet(evaluator, members, calc1, false)};
+            }
+            final SetWrapper sw0 = new SetWrapper();
+            final SetWrapper sw1 = new SetWrapper();
+            final TupleCursor cursor = members.tupleCursor();
+            while (cursor.forward()) {
+                cursor.setContext(evaluator);
+                final Object o0 = evaluateElement(calc0, evaluator);
+                final Object o1 = evaluateElement(calc1, evaluator);
+                if (o0 instanceof Throwable || o1 instanceof Throwable) {
+                    sw0.errorCount++;
+                    sw1.errorCount++;
+                } else if (!(o0 instanceof Undefined)
+                    && !(o1 instanceof Undefined))
+                {
+                    if (Util.isNull(o0) || Util.isNull(o1)) {
+                        evaluator.setEmptyCounted();
+                    }
+                    sw0.v.add(Util.isNull(o0) ? 0 : toDouble(o0));
+                    sw1.v.add(Util.isNull(o1) ? 0 : toDouble(o1));
+                }
+            }
+            return new SetWrapper[] {sw0, sw1};
+        } finally {
+            evaluator.restore(savepoint);
+        }
+    }
+
+    private static double toDouble(Object number) {
+        return ((Number) number).doubleValue();
+    }
+
+    /**
+     * Evaluates an expression over a set, for a statistic of its values. If
+     * undefined cells are distinguished, an empty value counts as zero.
+     *
+     * @param evaluator Evaluator
+     * @param members Set
+     * @param calc Expression
+     * @return Values
+     */
+    private static SetWrapper evaluateNumbers(
+        Evaluator evaluator,
+        TupleIterable members,
+        Calc calc)
+    {
+        return evaluateSet(
+            evaluator, members, calc, ComparisonFunDef.isEmptyCounted());
+    }
+
+    /**
      * Evaluates {@code exp} (if defined) over {@code members} to
      * generate a {@link List} of {@link SetWrapper} objects, which contains
      * a {@link Double} value and meta information, unlike
@@ -1668,10 +1769,11 @@ public class FunUtil extends Util {
      *
      * @pre exp != null
      */
-    static SetWrapper evaluateSet(
+    private static SetWrapper evaluateSet(
         Evaluator evaluator,
         TupleIterable members,
-        Calc calc)
+        Calc calc,
+        boolean emptyCounts)
     {
         assert members != null;
         assert calc != null;
@@ -1682,9 +1784,15 @@ public class FunUtil extends Util {
         final TupleCursor cursor = members.tupleCursor();
         while (cursor.forward()) {
             cursor.setContext(evaluator);
-            Object o = calc.evaluate(evaluator);
-            if (o == null || o == Util.nullValue) {
+            Object o = evaluateElement(calc, evaluator);
+            if (o instanceof Undefined) {
+                // There is no value here, or evaluateElement has recorded that
+                // the result is not known.
+            } else if (o == null || o == Util.nullValue) {
                 retval.nullCount++;
+                if (emptyCounts) {
+                    retval.v.add(0d);
+                }
             } else if (o instanceof Throwable) {
                 // Carry on summing, so that if we are running in a
                 // BatchingCellReader, we find out all the dependent cells we
@@ -1697,6 +1805,11 @@ public class FunUtil extends Util {
             } else {
                 retval.v.add(o);
             }
+        }
+        if (emptyCounts
+            && retval.nullCount > 0 && retval.nullCount == retval.v.size())
+        {
+            evaluator.setEmptyCounted();
         }
         return retval;
     }
@@ -1720,6 +1833,10 @@ public class FunUtil extends Util {
     {
         Util.assertPrecondition(calcs != null, "calcs != null");
 
+        if (ComparisonFunDef.isEmptyCounted()) {
+            assert calcs.length == 2;
+            return evaluatePairs(evaluator, list, calcs[0], calcs[1]);
+        }
         // todo: treat constant exps as evaluateMembers() does
         SetWrapper[] retvals = new SetWrapper[calcs.length];
         for (int i = 0; i < calcs.length; i++) {
@@ -3043,7 +3160,7 @@ public class FunUtil extends Util {
             Object val = valueMap.get(m);
             if (val == null) {
                 evaluator.setContext(m);
-                val = evaluateApart(exp, evaluator);
+                val = evaluateElement(exp, evaluator);
                 if (val == null) {
                     val = Util.nullValue;
                 }
@@ -3283,9 +3400,9 @@ public class FunUtil extends Util {
             final int savepoint = evaluator.savepoint();
             try {
                 evaluator.setContext(m1);
-                Object v1 = evaluateApart(calc, evaluator);
+                Object v1 = evaluateElement(calc, evaluator);
                 evaluator.setContext(m2);
-                Object v2 = evaluateApart(calc, evaluator);
+                Object v2 = evaluateElement(calc, evaluator);
                 c = keyComparator.compare(v1, v2);
                 return c;
             } finally {
@@ -3317,7 +3434,7 @@ public class FunUtil extends Util {
 
         private Object compute(List<Member> key) {
             evaluator.setContext(key);
-            Object val = evaluateApart(calc, evaluator);
+            Object val = evaluateElement(calc, evaluator);
             if (val == null) {
                 val = Util.nullValue;
             }

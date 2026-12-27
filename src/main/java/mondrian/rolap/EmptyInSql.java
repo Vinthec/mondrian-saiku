@@ -137,9 +137,6 @@ class EmptyInSql {
     {
         final boolean number0 = isNumber(exp0);
         final boolean number1 = isNumber(exp1);
-        if (number0 && number1) {
-            return Outcome.NO_MEASURE;
-        }
         if ((number0 || isMeasure(exp0)) && (number1 || isMeasure(exp1))
             && (number0 || number1))
         {

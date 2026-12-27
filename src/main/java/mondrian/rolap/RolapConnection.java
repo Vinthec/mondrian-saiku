@@ -817,7 +817,8 @@ public class RolapConnection extends ConnectionBase {
                     filteredTupleList.addCurrent(tupleCursor);
                 }
             }
-            this.axes[axis] = new RolapAxis(filteredTupleList);
+            this.axes[axis] = new RolapAxis(
+                filteredTupleList, underlying.getAxes()[axis].isUncertain());
         }
 
         protected Logger getLogger() {
@@ -841,7 +842,7 @@ public class RolapConnection extends ConnectionBase {
         private boolean isEmptyRecurse(int fixedAxis, int axis) {
             if (axis < 0) {
                 RolapCell cell = (RolapCell) underlying.getCell(pos);
-                return !cell.hasData();
+                return !cell.hasData(fixedAxis);
             } else if (axis == fixedAxis) {
                 return isEmptyRecurse(fixedAxis, axis - 1);
             } else {

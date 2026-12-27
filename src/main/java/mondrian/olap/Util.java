@@ -70,17 +70,6 @@ public class Util extends XOMUtil {
     public static final Object EmptyValue = new Double(FunUtil.DoubleEmpty);
 
     /**
-     * Placeholder which indicates an undefined value, where the distinction
-     * with NULL matters: the value of a cell, or a sort key. Expressions never
-     * return it; see {@link Evaluator#setUndefined()}.
-     */
-    public static final Object undefinedValue = new Object() {
-        public String toString() {
-            return "#undefined";
-        }
-    };
-
-    /**
      * Cumulative time spent accessing the database.
      */
     private static long databaseMillis = 0;
