@@ -338,12 +338,19 @@ public class RolapNativeSql {
                 if (dialect.requiresHavingAlias()) {
                     sourceExp = sqlQuery.getAlias(sourceExp);
                 }
+                final Object pattern =
+                    evaluator.getCachedResult(
+                        new ExpCacheDescriptor(arg1, evaluator));
+                if (((RolapEvaluator) evaluator).root
+                        .distinguishUndefined
+                    && (Util.isNull(pattern) || pattern instanceof Throwable))
+                {
+                    // Whether a name matches is for the function to tell.
+                    return null;
+                }
                 return
                     dialect.generateRegularExpression(
-                        sourceExp,
-                        String.valueOf(
-                            evaluator.getCachedResult(
-                                new ExpCacheDescriptor(arg1, evaluator))));
+                        sourceExp, String.valueOf(pattern));
             } else {
                 return null;
             }

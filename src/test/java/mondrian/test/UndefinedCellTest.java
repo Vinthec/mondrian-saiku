@@ -11,7 +11,9 @@ package mondrian.test;
 import mondrian.olap.*;
 import mondrian.olap.type.*;
 import mondrian.rolap.RolapUtil;
+import mondrian.spi.Dialect;
 import mondrian.spi.UserDefinedFunction;
+import mondrian.spi.impl.JdbcDialectImpl;
 import mondrian.tui.XmlUtil;
 import mondrian.xmla.Enumeration;
 import mondrian.xmla.*;
@@ -217,13 +219,23 @@ public class UndefinedCellTest extends FoodMartTestCase {
 
     private static final String MONTHLY = "granularityAttribute='Month'";
 
+    /** Dialect to use instead of that of the database, or null. */
+    private Class<? extends Dialect> dialect;
+
     protected void setUp() throws Exception {
         super.setUp();
         propSaver.set(propSaver.props.DistinguishUndefinedCells, true);
     }
 
     public TestContext getTestContext() {
-        return getTestContext("", MONTHLY);
+        final TestContext testContext = getTestContext("", MONTHLY);
+        if (dialect == null) {
+            return testContext;
+        }
+        final Util.PropertyList properties =
+            testContext.getConnectionProperties().clone();
+        properties.put("Dialect", dialect.getName());
+        return testContext.withProperties(properties);
     }
 
     private TestContext getTestContext(String targetGroup, String timeLink) {
@@ -1619,6 +1631,41 @@ public class UndefinedCellTest extends FoodMartTestCase {
                 "8", "9", "13", "20", "21", "22", "24", "25", "26", "27"));
     }
 
+    /** There is no SQL for a pattern that has no value. */
+    public void testNativeFilterWithoutPattern() {
+        dialect = MatchingDialect.class;
+        final String matches =
+            "Filter([Product].[Products].[Product Department].Members, "
+            + "[Product].[Products].CurrentMember.Name MATCHES ";
+        assertNative(
+            matches + "\"D.*\")", true,
+            Arrays.asList("Dairy", "Dairy", "Deli"));
+        for (String pattern : new String[] {
+            // unknown
+            "Iif(" + at(TARGET, DAY) + " > 0, \"D.*\", \"F.*\")",
+            // undefined
+            "Iif(" + at("[Measures].[Average Units]", CLOSED_DAY)
+            + " > 0, \"D.*\", \"F.*\")"})
+        {
+            assertNative(
+                matches + pattern + ")", false,
+                Collections.<String>emptyList());
+        }
+        // The function fails if there is no pattern, in SQL or not.
+        for (boolean enable : new boolean[] {false, true}) {
+            setNative(enable);
+            try {
+                final List<String> names =
+                    names(matches + "Iif(1 = 0, \"D.*\", NULL))");
+                fail("expected error, got " + names);
+            } catch (MondrianException e) {
+                assertTrue(
+                    Util.getErrorMessage(e),
+                    Util.getErrorMessage(e).contains("MATCHES"));
+            }
+        }
+    }
+
     // ~ Caches ---------------------------------------------------------------
 
     /** An expression that is not evaluated again is still undefined. */
@@ -2580,6 +2627,30 @@ public class UndefinedCellTest extends FoodMartTestCase {
                 + "\\(in ForeignKeyLink\\) \\(at ${pos}\\)",
                 "<ForeignKeyLink dimension='Time' foreignKeyColumn='time_id' "
                 + "granularityAttribute='Fortnight'/>");
+    }
+
+    /** Dialect that has regular expressions, by means of a Java function. */
+    public static class MatchingDialect extends JdbcDialectImpl {
+        public MatchingDialect(java.sql.Connection connection)
+            throws SQLException
+        {
+            super(connection);
+        }
+
+        public boolean allowsRegularExpressionInWhereClause() {
+            return true;
+        }
+
+        public String generateRegularExpression(
+            String source, String javaRegex)
+        {
+            return "\"" + UndefinedCellTest.class.getName() + ".matches\"("
+                + source + ", '" + javaRegex + "')";
+        }
+    }
+
+    public static boolean matches(String value, String regex) {
+        return value.matches(regex);
     }
 
     /**
