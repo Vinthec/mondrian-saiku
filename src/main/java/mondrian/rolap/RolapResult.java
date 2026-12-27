@@ -352,8 +352,7 @@ public class RolapResult extends ResultBase {
                     // What has been evaluated so far does not take it into
                     // account.
                     evaluator.root.slicerUnknown = true;
-                    evaluator.clearExpResultCache(true);
-                    invalidateNamedSets();
+                    invalidateSlicerValues();
                 }
                 // the slicerAxis may be overwritten during slicer execution
                 // if there is a compound slicer.  Save it so that it can be
@@ -420,12 +419,12 @@ public class RolapResult extends ResultBase {
                     // silently: TopCount inside a named set ranked on one
                     // month while the cells beside it displayed ten.
                     RolapResult.this.slicerEvaluator = evaluator.push();
-                    // Any named set evaluated by the member-discovery pass
-                    // above was evaluated against that stale context and its
-                    // value cached for the rest of the query. Throw those
-                    // values away so they are recomputed against the
-                    // aggregate.
-                    invalidateNamedSets();
+                    // Any named set, or default value of a parameter,
+                    // evaluated by the member-discovery pass above was
+                    // evaluated against that stale context and its value
+                    // cached for the rest of the query. Throw those values
+                    // away so they are recomputed against the aggregate.
+                    invalidateSlicerValues();
                 }
             } while (phase());
 
@@ -598,11 +597,18 @@ public class RolapResult extends ResultBase {
         return placeholderMember;
     }
 
-    private void invalidateNamedSets() {
+    /**
+     * Discards all values that were evaluated in the context of the slicer, or
+     * that might depend on one that was.
+     */
+    private void invalidateSlicerValues() {
         final RolapEvaluatorRoot root = evaluator.root;
         if (root instanceof RolapResultEvaluatorRoot) {
-            ((RolapResultEvaluatorRoot) root).invalidateNamedSets();
+            ((RolapResultEvaluatorRoot) root).invalidateSlicerValues();
         }
+        // The key of a cached result does not tell that it depends on a named
+        // set or a parameter.
+        evaluator.clearExpResultCache(true);
     }
 
     private boolean phase() {
@@ -1557,6 +1563,12 @@ public class RolapResult extends ResultBase {
         private final Map<String, RolapNamedSetEvaluator> namedSetEvaluators =
             new HashMap<String, RolapNamedSetEvaluator>();
 
+        /**
+         * Parameters whose default value has been evaluated.
+         */
+        private final Set<ParameterSlot> defaultValueSlots =
+            new HashSet<ParameterSlot>();
+
         final RolapResult result;
         private static final Object CycleSentinel = new Object();
         private static final Object NullSentinel = new Object();
@@ -1585,17 +1597,21 @@ public class RolapResult extends ResultBase {
         }
 
         /**
-         * Discards the cached value of every named set, so the next use
-         * re-evaluates it.
+         * Discards the cached value of every named set, and the cached
+         * default value of every parameter, so the next use re-evaluates it.
          *
-         * <p>Named-set values are cached for the life of the query, and the
+         * <p>These values are cached for the life of the query, and the
          * pass that discovers which members the axes reference evaluates them
          * before the slicer's own context is final. Under a compound slicer
          * that is the difference between seeing the whole slicer set and
          * seeing only its last member.
          */
-        void invalidateNamedSets() {
+        void invalidateSlicerValues() {
             namedSetEvaluators.clear();
+            for (ParameterSlot slot : defaultValueSlots) {
+                slot.setCachedDefaultValue(null);
+            }
+            defaultValueSlots.clear();
         }
 
         public Object getParameterValue(ParameterSlot slot) {
@@ -1661,6 +1677,7 @@ public class RolapResult extends ResultBase {
                 liftedValue = value;
             }
             slot.setCachedDefaultValue(liftedValue);
+            defaultValueSlots.add(slot);
             return value;
         }
     }

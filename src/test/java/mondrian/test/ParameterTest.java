@@ -485,6 +485,40 @@ public class ParameterTest extends FoodMartTestCase {
     }
 
     /**
+     * The default value of a parameter is that of all members of the slicer,
+     * rather than of the last one, wherever it is used.
+     */
+    public void testParameterDefaultValueInCompoundSlicer() {
+        // 66,291 and 62,610
+        final String condition =
+            "Parameter(\"P\", NUMERIC, [Measures].[Unit Sales]) > 100000";
+        for (String filter : new String[] {
+            condition,
+            // the ranked set is cached
+            "Rank([Time].[1997].[Q3], Filter({[Time].[1997].[Q3], "
+            + "[Time].[1997].[Q4]}, " + condition + ")) > 0"})
+        {
+            assertQueryReturns(
+                "select {[Measures].[Unit Sales]} on columns,\n"
+                + " Filter({[Gender].Members}, " + filter + ") on rows\n"
+                + "from [Sales]\n"
+                + "where {[Time].[1997].[Q1], [Time].[1997].[Q2]}",
+                "Axis #0:\n"
+                + "{[Time].[Time].[1997].[Q1]}\n"
+                + "{[Time].[Time].[1997].[Q2]}\n"
+                + "Axis #1:\n"
+                + "{[Measures].[Unit Sales]}\n"
+                + "Axis #2:\n"
+                + "{[Customer].[Gender].[All Gender]}\n"
+                + "{[Customer].[Gender].[F]}\n"
+                + "{[Customer].[Gender].[M]}\n"
+                + "Row #0: 128,901\n"
+                + "Row #1: 63,902\n"
+                + "Row #2: 64,999\n");
+        }
+    }
+
+    /**
      * Parameter in slicer and expression on columns axis are both of [Gender]
      * hierarchy, which is illegal.
      */
