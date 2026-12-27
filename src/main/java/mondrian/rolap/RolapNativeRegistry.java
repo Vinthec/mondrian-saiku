@@ -17,6 +17,7 @@ import mondrian.olap.type.*;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -61,13 +62,22 @@ public class RolapNativeRegistry extends RolapNative {
         // SQL has no notion of an undefined cell. If the function may encounter
         // one, evaluate it in memory.
         if (evaluator.root.distinguishUndefined
-            && (mightReadUndefinedCell(evaluator, args)
-                || rn.dependsOnValues() && mightBeUndefinedOperation(args)))
+            && rn.dependsOnValues()
+            && mightBeUndefinedOperation(args))
         {
             return null;
         }
 
         NativeEvaluator ne = rn.createEvaluator(evaluator, fun, args);
+
+        if (ne != null
+            && evaluator.root.distinguishUndefined
+            && mightReadUndefinedCell(
+                evaluator, args,
+                ((RolapNativeSet.SetEvaluator) ne).getLevels()))
+        {
+            return null;
+        }
 
         if (ne != null) {
             if (listener != null) {
@@ -83,17 +93,19 @@ public class RolapNativeRegistry extends RolapNative {
      * it is undefined.
      *
      * <p>Errs on the side of caution. Considers all measures used by the query
-     * or by the arguments, at the levels of the current context and at all
-     * levels that occur in the arguments.
+     * or by the arguments, at the levels of the current context, of the members
+     * that the function returns, and at all levels that calculated members use.
      *
      * @param evaluator Evaluation context
      * @param args Arguments of the function
+     * @param levels Levels of the members that the function returns
      * @return Whether an undefined cell might be read
      */
     private static boolean mightReadUndefinedCell(
-        RolapEvaluator evaluator, Exp[] args)
+        RolapEvaluator evaluator, Exp[] args, List<RolapCubeLevel> levels)
     {
         final MeasureAndLevelFinder finder = new MeasureAndLevelFinder();
+        finder.levels.addAll(levels);
         finder.add(evaluator.getMembers()[0]);
         for (Member measure : evaluator.getQuery().getMeasuresMembers()) {
             finder.add(measure);
@@ -142,10 +154,10 @@ public class RolapNativeRegistry extends RolapNative {
             new LinkedHashSet<RolapMeasureGroup>();
         final Set<RolapCubeLevel> levels = new LinkedHashSet<RolapCubeLevel>();
         boolean undefinedOperation;
+        private boolean inFormula;
         private final Set<OlapElement> expanded = new HashSet<OlapElement>();
 
         void add(Exp exp) {
-            addType(exp.getType());
             exp.accept(this);
         }
 
@@ -157,7 +169,10 @@ public class RolapNativeRegistry extends RolapNative {
                     measure.getAggregator().isUndefinedIfNoValue();
             } else if (member.isCalculated()) {
                 if (expanded.add(member) && member.getExpression() != null) {
+                    final boolean outer = inFormula;
+                    inFormula = true;
                     add(member.getExpression());
+                    inFormula = outer;
                 }
             } else {
                 add(member.getLevel());
@@ -174,7 +189,11 @@ public class RolapNativeRegistry extends RolapNative {
             }
         }
 
-        /** Adds the levels of the members that an expression may return. */
+        /**
+         * Adds the levels of the members that an expression may return: all
+         * levels of the hierarchy, because the type of a function call is a
+         * guess. For example, "[Month].Children" is said to return months.
+         */
         private void addType(Type type) {
             if (type instanceof SetType) {
                 addType(((SetType) type).getElementType());
@@ -183,16 +202,16 @@ public class RolapNativeRegistry extends RolapNative {
                     addType(elementType);
                 }
             } else if (type instanceof MemberType) {
-                if (type.getLevel() != null) {
-                    add(type.getLevel());
-                } else if (type.getHierarchy() != null) {
+                if (type.getHierarchy() != null) {
                     add(type.getHierarchy());
                 }
             }
         }
 
         public Object visit(ResolvedFunCall call) {
-            addType(call.getType());
+            if (inFormula) {
+                addType(call.getType());
+            }
             undefinedOperation |= call.getFunName().equals("/");
             return null;
         }

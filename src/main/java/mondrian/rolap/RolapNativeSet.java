@@ -199,6 +199,18 @@ public abstract class RolapNativeSet extends RolapNative {
             this.constraint = constraint;
         }
 
+        /** Returns the levels of the members that this evaluator returns. */
+        List<RolapCubeLevel> getLevels() {
+            final List<RolapCubeLevel> levels = new ArrayList<RolapCubeLevel>();
+            for (CrossJoinArg arg : args) {
+                // Level is null if there are no members.
+                if (arg.getLevel() != null) {
+                    levels.add(arg.getLevel());
+                }
+            }
+            return levels;
+        }
+
         public Object execute(ResultStyle desiredResultStyle) {
             switch (desiredResultStyle) {
             case ITERABLE:
