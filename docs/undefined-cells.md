@@ -1,0 +1,205 @@
+# Undefined cells — reference
+
+A null cell may mean three things: there are no facts, the value is not known,
+or there is no value at all. By default Mondrian treats them alike, which makes
+some results wrong without telling. This page describes the setting that tells
+them apart, `mondrian.olap.DistinguishUndefinedCells`, how it works, and what to
+look at when the code is rebased or a function is added.
+
+Audience: people who read or display cells, authors of MDX functions, and
+Mondrian developers.
+
+---
+
+## TL;DR
+
+| Situation | Off (default) | On |
+| --- | --- | --- |
+| No fact rows for `[Sales]` | null | empty; counts as zero |
+| Monthly `[Target]`, at a day | null | undefined: **unknown** |
+| `1 / 0`, average of no facts | null, or infinity | undefined: **no value** |
+| `[Sales] - [Target]`, at a day | same as `[Sales]` | unknown |
+| `Filter(days, [Target] > 5)` | no days | no days, and the axis tells that it is *uncertain* |
+
+With the setting off, nothing changes. With it on, the rule is: **what is given
+as certain is certain; when in doubt, the result is unknown.**
+
+---
+
+## The problem
+
+Sales are known by day, targets by month:
+
+```xml
+<MeasureGroup name='Targets' table='target'>
+  <DimensionLinks>
+    <ForeignKeyLink dimension='Time' foreignKeyColumn='time_id'
+        granularityAttribute='Month'/>
+```
+
+At June 4, `[Target]` is null. So `[Sales] - [Target]` equals `[Sales]`, as if
+the target were zero; `Sum(June.Children, [Target])` is null although June has a
+target; and `Filter(June.Children, [Target] > 5)` returns no day, as if it were
+known that no day has such a target. None of these results looks wrong.
+
+`granularityAttribute` is the finest attribute at which the facts are known. It
+defaults to the attribute that the foreign key references, if there is a level
+below it, otherwise to the key of the dimension. It has to be specified only if
+the foreign key references rows that stand for a coarser member. It is also
+available in YAML, as `granularity_attribute`. It changes no join.
+
+## The three cases
+
+| | Example | In a computation | In a set |
+| --- | --- | --- | --- |
+| **Empty** | sales of a closed day | counts as zero | counts as zero |
+| **Unknown** (`Undefined.UNKNOWN`) | target of a day | the result is unknown | the result is unknown |
+| **No value** (`Undefined.NO_VALUE`) | average price of a closed day | the result has no value | the element is ignored |
+
+- If one operand has no value and the other is unknown, there is no value.
+- An operand might be enough: `FALSE AND x` is false and `TRUE OR x` is true,
+  whatever `x` is.
+- `Iif`, `CASE`, `IsEmpty` and `CoalesceEmpty` are unknown if what they test is.
+- An undefined value comes last in any order.
+- `Filter` keeps the elements for which the condition holds for certain.
+  `TopCount(S, n, key)` with *u* unknown keys returns the first *n - u* of the
+  others: each of the *u* might precede them.
+
+A client that knows nothing about this sees an undefined cell as null. Others
+use:
+
+| API | Cell | Axis |
+| --- | --- | --- |
+| `mondrian.olap` | `Cell.getUndefined()` | `Axis.isUncertain()` |
+| olap4j | unwrap to `mondrian.olap.Cell` | unwrap to `mondrian.olap.Axis` |
+| XMLA | a `Cell` without `FmtValue`; its `Value` is `NaN` if there is no value, absent if it is unknown | a member property named `UNCERTAIN` in `AxisInfo` |
+
+An axis is uncertain if it might have other positions, or have them in another
+order. The positions that it has are certain. If the slicer is uncertain, all
+stored measures are unknown.
+
+### NON EMPTY
+
+The question is whether there are facts, not whether there is a value. A
+position stays if a fact exists for a measure that its cells read, even if the
+cells are undefined. `NonEmptyCrossJoin` follows the same rule. With targets by
+month and sales by day:
+
+| Cells | `NON EMPTY {June, June 1, June 2}` |
+| --- | --- |
+| `[Sales] - [Target]` | the month, and the days that have sales |
+| `[Target]` | the month: no target belongs to a day |
+
+The axis is uncertain if it is not known which facts count: the slicer or
+another axis is uncertain, or a formula did not read all that it might, because
+a condition is unknown.
+
+---
+
+## How it works
+
+**State.** While an expression is evaluated, `RolapEvaluator` holds why it is
+undefined so far (`Evaluator.setUndefined`, `getUndefined`). A function is an
+*operation*: it starts with a clean state, and adds its own to that of the
+enclosing one when it ends.
+
+**One place for all functions.** `ResolvedFunCall` wraps every compiled call in
+`OperationCalc`, if the setting is on. If the call is undefined, then
+
+- a member, tuple, string, level, etc. is null;
+- a set is empty, unless the function declares that its elements are certain;
+- an exception does not count, because its cause might be the undefined operand.
+  It does count if it comes from an operation that has no undefined operand, or
+  if it is a database error, a cancellation or a limit.
+
+So a function that knows nothing about undefined values never returns a wrong
+result. At worst it returns less than it could.
+
+**Loading.** Mondrian evaluates an expression several times: the first passes
+find out which cells to load. As long as cells are missing, `getUndefined()`
+returns null, therefore a pass goes through the whole expression as it does with
+the setting off. This is what keeps the number of SQL queries the same.
+
+**Facts.** `Evaluator.haveData` evaluates the expression again and notes which
+rows the stored measures find facts for.
+
+**SQL.** `RolapNativeRegistry` lets SQL compute a set only if it cannot meet an
+undefined value; otherwise the set is computed in memory. `EmptyInSql` writes
+the conditions and the sort keys where an empty value has to count as zero.
+
+### Declaring that a function is safe
+
+Override `FunDef.returnsOnlyCertainElements()` if every element that the
+function returns belongs there whatever the unknown value is, that is, if an
+element does not depend on those that may be missing:
+
+| Function | Why its elements are certain |
+| --- | --- |
+| `Filter` | whether an element fulfills the condition does not depend on the others |
+| `{}`, `Union`, `Intersect`, `Crossjoin`, `NonEmptyCrossJoin`, `Distinct`, `Generate` | an element comes from elements that are certain |
+| `Order`, `Hierarchize`, `AS`, `Cache` | same elements as the argument |
+| `Except` | same as the first set; empty if the *second* set is undefined |
+| `Iif` | same as the branch; empty if the condition is undefined |
+| `TopCount`, `BottomCount`, `DrilldownLevelTop`, `DrilldownLevelBottom` | the first *n - u*; empty if the set or the number is undefined |
+
+If only some of the arguments make the elements uncertain, the function returns
+true, but has to check these arguments with `getUndefined()` or
+`evaluateApart()`, as `Except` does.
+
+Do not declare a function that depends on positions or on totals: `Head`,
+`Tail`, `Subset`, `Item`, `TopSum`, `LastPeriods`, `VisualTotals`,
+`ToggleDrillState`. In doubt, declare nothing.
+
+---
+
+## Existing files that change
+
+| File | Why |
+| --- | --- |
+| `MondrianProperties.xml` | the setting |
+| `MondrianSchema.xml`, `mondrian.xsd`, `RolapSchemaLoader`, `M4CubeBuilder`, `M4CubeIngester` | `granularityAttribute` |
+| `RolapMeasureGroup`, `RolapCube` | whether a measure is known at a member |
+| `Evaluator`, `RolapEvaluator`, `RolapEvaluatorRoot`, `RolapDependencyTestingEvaluator` | state of the evaluation, search for facts |
+| `RolapNamedSetEvaluator` | a named set is evaluated once; it keeps its state for those who read it, or its current element or ordinal |
+| `ResolvedFunCall`, `TupleValueCalc`, `RolapProfilingEvaluator` | wrap function calls; see through the wrapper |
+| `FunDef`, and the functions of the table above | `returnsOnlyCertainElements()` |
+| `FunUtil` | aggregates, sorts and `AND`/`OR`: elements without value, unknown ones, empty ones |
+| `BuiltinFunTable`, `ComparisonFunDef` (new) | arithmetic, division, comparisons with an empty value |
+| `CaseTestFunDef`, `CaseMatchFunDef`, `IifFunDef`, `CoalesceEmptyFunDef`, `IsEmptyFunDef` | do not choose if the condition is undefined |
+| `TopBottomCountFunDef`, `TopBottomPercentSumFunDef`, `DrilldownLevelTopBottomFunDef`, `RankFunDef`, `OrderFunDef` | ranks with unknown keys; elements without facts take part |
+| `AggregateFunDef`, `AbstractAggregateFunDef`, `LinReg`, `GenerateFunDef`, `JavaFunDef`, `LastNonEmptyUdf`, `CrossJoinFunDef` | elements without value, results that are not a number, facts |
+| `RolapAggregator` | aggregates that have no value without facts |
+| `RolapNativeRegistry`, `RolapNative`, `RolapNativeSet`, `RolapNativeFilter`, `RolapNativeTopCount`, `NativeEvaluator`, `CalcitePlannerAdapters` | when SQL may compute a set, and how |
+| `RolapResult`, `RolapCell`, `RolapAxis`, `RolapConnection` | undefined cells, uncertain axes and slicer, NON EMPTY |
+| `Cell`, `Axis`, and `mondrian.olap4j` | what clients see |
+
+## Tests
+
+| Test | What it checks |
+| --- | --- |
+| `UndefinedCellTest` | each rule on an example; SQL and memory give the same sets, with and without NON EMPTY; the number of SQL queries |
+| `UndefinedCellTableTest` | thousands of formulas: the unknown value is replaced by several known ones; a cell that is given as certain has to be the same for all of them, and an element of an axis has to be there for all of them |
+| `UndefinedFunctionTableTest` | the same for each function of the function table, each argument in turn being uncertain |
+| `GranularityAttributeYamlRoundTripTest` | `granularity_attribute` |
+
+`UndefinedFunctionTableTest` reads the function table, so it calls a new
+function without any change to the test. It fails if it has no argument that suits the
+function: add one to `ARGUMENTS`, or a call to `SPECIAL_CALLS`.
+
+## After a rebase
+
+1. Run the three `Undefined*` tests, then the whole suite with the setting off:
+   it has to give the same results as without this change.
+2. A new function needs nothing, unless it has to return more than an empty set.
+3. If a function builds its result out of a `Calc` that it recognizes by class
+   (`instanceof X.CalcImpl`), use `isWrapperFor` and `unwrap` instead: the call
+   may be wrapped.
+4. If a new kind of set is computed in SQL, `RolapNativeRegistry` has to know
+   whether it reads values (`RolapNative.dependsOnValues`).
+5. New code that evaluates a sort key, a condition or a value *for an element of
+   a set* has to go through `FunUtil.evaluateElement`, otherwise an element
+   without value makes the whole set undefined. That is over-cautious, not
+   wrong.
+6. Look at conflicts in `FunUtil`, `RolapEvaluator.evaluateCurrent` and
+   `RolapResult.executeStripe` with care: most of the change to existing code is
+   there.
