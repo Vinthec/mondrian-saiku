@@ -1252,16 +1252,26 @@ none. For example, <code>TopSum</code> with an unknown sort key and
 <code>StrToMember</code> of an unknown string are empty and uncertain.</p>
 
 <p>A position of a <code>NON EMPTY</code> axis is kept if there are fact rows
-for a measure that its cells use, even if the cells are undefined; it is not
-kept merely because a formula has a value there. The same goes for
-<code>NonEmptyCrossJoin</code>. So if targets are known by month, no target
-belongs to a day, and a day is empty if its cells only use targets. If it is not
-known which fact rows count, because the <code>WHERE</code> clause is
-uncertain, or the condition of a formula is unknown, then the axis is
-uncertain.</p>
+for a measure that its cells use, even if the cells are undefined. It is also
+kept if the author of a formula wrote a value for it, such as <code>1</code>,
+<code>[Sales] + 1</code> or <code>CoalesceEmpty([Sales], 0)</code>, but not if
+the value is <code>null</code>, nor because of the zero that stands for the
+absence of facts, as in <code>[Sales] * 2</code>.
+<code>NonEmptyCrossJoin</code> only looks for fact rows. So if targets are known
+by month, no target belongs to a day, and a day is empty if its cells only use
+targets. If it is not known which fact rows count, because the
+<code>WHERE</code> clause is uncertain, or the condition of a formula is
+unknown, then the axis is uncertain.</p>
 
 <p>An undefined cell looks like an empty cell to clients that do not know the
 difference; see {@link mondrian.olap.Cell#getUndefined()}.</p>
+
+<p>Known limits: if the <code>WHERE</code> clause is uncertain, only stored
+measures become unknown, not a formula that reads the current member of a
+dimension in another way, and drill-through returns the rows of the members that
+the clause has for certain; the tabular format of XMLA does not tell that an
+axis is uncertain; and an endless recursive formula that reads an unknown value
+is unknown instead of failing.</p>
 
 <p>If false, the default, there is no difference between the two.</p>
         </Description>

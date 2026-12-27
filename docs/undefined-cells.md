@@ -22,7 +22,8 @@ Mondrian developers.
 | `Filter(days, [Target] > 5)` | no days | no days, and the axis tells that it is *uncertain* |
 
 With the setting off, nothing changes. With it on, the rule is: **what is given
-as certain is certain; when in doubt, the result is unknown.**
+as certain is certain; when in doubt, the result is unknown.** There are a few
+[known limits](#known-limits).
 
 ---
 
@@ -82,19 +83,46 @@ stored measures are unknown.
 
 ### NON EMPTY
 
-The question is whether there are facts, not whether there is a value. A
-position stays if a fact exists for a measure that its cells read, even if the
-cells are undefined. `NonEmptyCrossJoin` follows the same rule. With targets by
-month and sales by day:
+A position stays if a fact exists for a measure that its cells read, even if the
+cells are undefined or are errors. With targets by month and sales by day:
 
 | Cells | `NON EMPTY {June, June 1, June 2}` |
 | --- | --- |
 | `[Sales] - [Target]` | the month, and the days that have sales |
 | `[Target]` | the month: no target belongs to a day |
 
+It also stays, facts or not, if the author of a formula wrote a value for it, as
+with the setting off. What never keeps a position is the zero that stands for
+"no facts" in a computation. On a day without sales:
+
+| Cell | Value | The day |
+| --- | --- | --- |
+| `1` | 1 | stays |
+| `[Sales] + 1` | 1 | stays |
+| `CoalesceEmpty([Sales], 0)` | 0 | stays: this zero was written |
+| `[Sales] * 2` | empty | goes |
+| `null` | empty | goes: the author wrote an empty cell |
+
+`NonEmptyCrossJoin` looks for facts of the stored measures that the query uses,
+not at the values of formulas: `[Sales] + 1` keeps no tuple without sales, with
+the setting on or off.
+
 The axis is uncertain if it is not known which facts count: the slicer or
 another axis is uncertain, or a formula did not read all that it might, because
 a condition is unknown.
+
+### Known limits
+
+- **Uncertain slicer.** Only stored measures become unknown. A formula that
+  reads the context in another way, such as `[Time].CurrentMember.Name` or
+  `Count([Time].CurrentMember.Children)`, is computed for the members that the
+  slicer has for certain, and does not tell that there might be others.
+- **Drill-through under an uncertain slicer** returns the rows of the members
+  that the slicer has for certain.
+- **XMLA, tabular format.** It has no place for the `UNCERTAIN` property, so a
+  client cannot tell that an axis is uncertain.
+- **Recursive formulas.** One that reads an unknown value and never ends is
+  unknown, instead of failing with "Infinite loop".
 
 ---
 
