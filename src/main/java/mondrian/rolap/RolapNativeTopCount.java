@@ -229,6 +229,11 @@ public class RolapNativeTopCount extends RolapNativeSet {
             if (orderBySql == null) {
                 return null;
             }
+            if (evaluator.root.distinguishUndefined
+                && !EmptyInSql.canSort(orderByExpr))
+            {
+                return null;
+            }
         }
         LOGGER.debug("using native topcount");
         final int savepoint = evaluator.savepoint();

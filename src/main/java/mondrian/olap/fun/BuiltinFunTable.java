@@ -1705,327 +1705,51 @@ public class BuiltinFunTable extends FunTableImpl {
 
         // <String Expression> = <String Expression>
         builder.define(
-            new FunDefBase(
-                "=",
-                "Returns whether two expressions are equal.",
-                "ibSS")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final StringCalc calc0 = compiler.compileString(call.getArg(0));
-                final StringCalc calc1 = compiler.compileString(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final String b0 = calc0.evaluateString(evaluator);
-                        final String b1 = calc1.evaluateString(evaluator);
-                        if (b0 == null || b1 == null) {
-                            return BooleanNull;
-                        }
-                        return b0.equals(b1);
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofStrings(ComparisonFunDef.Operator.EQ));
 
         // <Numeric Expression> = <Numeric Expression>
         builder.define(
-            new FunDefBase(
-                "=",
-                "Returns whether two expressions are equal.",
-                "ibnn")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final DoubleCalc calc0 = compiler.compileDouble(call.getArg(0));
-                final DoubleCalc calc1 = compiler.compileDouble(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final double v0 = calc0.evaluateDouble(evaluator);
-                        final double v1 = calc1.evaluateDouble(evaluator);
-                        if (Double.isNaN(v0)
-                            || Double.isNaN(v1)
-                            || v0 == DoubleNull
-                            || v1 == DoubleNull)
-                        {
-                            return BooleanNull;
-                        }
-                        return v0 == v1;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofNumbers(ComparisonFunDef.Operator.EQ));
 
         // <String Expression> <> <String Expression>
         builder.define(
-            new FunDefBase(
-                "<>",
-                "Returns whether two expressions are not equal.",
-                "ibSS")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final StringCalc calc0 = compiler.compileString(call.getArg(0));
-                final StringCalc calc1 = compiler.compileString(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final String b0 = calc0.evaluateString(evaluator);
-                        final String b1 = calc1.evaluateString(evaluator);
-                        if (b0 == null || b1 == null) {
-                            return BooleanNull;
-                        }
-                        return !b0.equals(b1);
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofStrings(ComparisonFunDef.Operator.NE));
 
         // <Numeric Expression> <> <Numeric Expression>
         builder.define(
-            new FunDefBase(
-                "<>",
-                "Returns whether two expressions are not equal.",
-                "ibnn")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final DoubleCalc calc0 = compiler.compileDouble(call.getArg(0));
-                final DoubleCalc calc1 = compiler.compileDouble(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final double v0 = calc0.evaluateDouble(evaluator);
-                        final double v1 = calc1.evaluateDouble(evaluator);
-                        if (Double.isNaN(v0)
-                            || Double.isNaN(v1)
-                            || v0 == DoubleNull
-                            || v1 == DoubleNull)
-                        {
-                            return BooleanNull;
-                        }
-                        return v0 != v1;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofNumbers(ComparisonFunDef.Operator.NE));
 
         // <Numeric Expression> < <Numeric Expression>
         builder.define(
-            new FunDefBase(
-                "<",
-                "Returns whether an expression is less than another.",
-                "ibnn")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final DoubleCalc calc0 = compiler.compileDouble(call.getArg(0));
-                final DoubleCalc calc1 = compiler.compileDouble(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final double v0 = calc0.evaluateDouble(evaluator);
-                        final double v1 = calc1.evaluateDouble(evaluator);
-                        if (Double.isNaN(v0)
-                            || Double.isNaN(v1)
-                            || v0 == DoubleNull
-                            || v1 == DoubleNull)
-                        {
-                            return BooleanNull;
-                        }
-                        return v0 < v1;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofNumbers(ComparisonFunDef.Operator.LT));
 
         // <String Expression> < <String Expression>
         builder.define(
-            new FunDefBase(
-                "<",
-                "Returns whether an expression is less than another.",
-                "ibSS")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final StringCalc calc0 = compiler.compileString(call.getArg(0));
-                final StringCalc calc1 = compiler.compileString(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final String b0 = calc0.evaluateString(evaluator);
-                        final String b1 = calc1.evaluateString(evaluator);
-                        if (b0 == null || b1 == null) {
-                            return BooleanNull;
-                        }
-                        return b0.compareTo(b1) < 0;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofStrings(ComparisonFunDef.Operator.LT));
 
         // <Numeric Expression> <= <Numeric Expression>
         builder.define(
-            new FunDefBase(
-                "<=",
-                "Returns whether an expression is less than or equal to another.",
-                "ibnn")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final DoubleCalc calc0 = compiler.compileDouble(call.getArg(0));
-                final DoubleCalc calc1 = compiler.compileDouble(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final double v0 = calc0.evaluateDouble(evaluator);
-                        final double v1 = calc1.evaluateDouble(evaluator);
-                        if (Double.isNaN(v0)
-                            || Double.isNaN(v1)
-                            || v0 == DoubleNull
-                            || v1 == DoubleNull)
-                        {
-                            return BooleanNull;
-                        }
-                        return v0 <= v1;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofNumbers(ComparisonFunDef.Operator.LE));
 
         // <String Expression> <= <String Expression>
         builder.define(
-            new FunDefBase(
-                "<=",
-                "Returns whether an expression is less than or equal to another.",
-                "ibSS")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final StringCalc calc0 = compiler.compileString(call.getArg(0));
-                final StringCalc calc1 = compiler.compileString(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final String b0 = calc0.evaluateString(evaluator);
-                        final String b1 = calc1.evaluateString(evaluator);
-                        if (b0 == null || b1 == null) {
-                            return BooleanNull;
-                        }
-                        return b0.compareTo(b1) <= 0;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofStrings(ComparisonFunDef.Operator.LE));
 
         // <Numeric Expression> > <Numeric Expression>
         builder.define(
-            new FunDefBase(
-                ">",
-                "Returns whether an expression is greater than another.",
-                "ibnn")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final DoubleCalc calc0 = compiler.compileDouble(call.getArg(0));
-                final DoubleCalc calc1 = compiler.compileDouble(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final double v0 = calc0.evaluateDouble(evaluator);
-                        final double v1 = calc1.evaluateDouble(evaluator);
-                        if (Double.isNaN(v0)
-                            || Double.isNaN(v1)
-                            || v0 == DoubleNull
-                            || v1 == DoubleNull)
-                        {
-                            return BooleanNull;
-                        }
-                        return v0 > v1;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofNumbers(ComparisonFunDef.Operator.GT));
 
         // <String Expression> > <String Expression>
         builder.define(
-            new FunDefBase(
-                ">",
-                "Returns whether an expression is greater than another.",
-                "ibSS")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final StringCalc calc0 = compiler.compileString(call.getArg(0));
-                final StringCalc calc1 = compiler.compileString(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final String b0 = calc0.evaluateString(evaluator);
-                        final String b1 = calc1.evaluateString(evaluator);
-                        if (b0 == null || b1 == null) {
-                            return BooleanNull;
-                        }
-                        return b0.compareTo(b1) > 0;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofStrings(ComparisonFunDef.Operator.GT));
 
         // <Numeric Expression> >= <Numeric Expression>
         builder.define(
-            new FunDefBase(
-                ">=",
-                "Returns whether an expression is greater than or equal to another.",
-                "ibnn")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final DoubleCalc calc0 = compiler.compileDouble(call.getArg(0));
-                final DoubleCalc calc1 = compiler.compileDouble(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final double v0 = calc0.evaluateDouble(evaluator);
-                        final double v1 = calc1.evaluateDouble(evaluator);
-                        if (Double.isNaN(v0)
-                            || Double.isNaN(v1)
-                            || v0 == DoubleNull
-                            || v1 == DoubleNull)
-                        {
-                            return BooleanNull;
-                        }
-                        return v0 >= v1;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofNumbers(ComparisonFunDef.Operator.GE));
 
         // <String Expression> >= <String Expression>
         builder.define(
-            new FunDefBase(
-                ">=",
-                "Returns whether an expression is greater than or equal to another.",
-                "ibSS")
-        {
-            public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler)
-            {
-                final StringCalc calc0 = compiler.compileString(call.getArg(0));
-                final StringCalc calc1 = compiler.compileString(call.getArg(1));
-                return new AbstractBooleanCalc(call, new Calc[] {calc0, calc1})
-                {
-                    public boolean evaluateBoolean(Evaluator evaluator) {
-                        final String b0 = calc0.evaluateString(evaluator);
-                        final String b1 = calc1.evaluateString(evaluator);
-                        if (b0 == null || b1 == null) {
-                            return BooleanNull;
-                        }
-                        return b0.compareTo(b1) >= 0;
-                    }
-                };
-            }
-        });
+            ComparisonFunDef.ofStrings(ComparisonFunDef.Operator.GE));
 
         // NON-STANDARD FUNCTIONS
 

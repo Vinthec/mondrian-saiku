@@ -1216,7 +1216,10 @@ zero. That zero does not add positions to a <code>NON EMPTY</code> axis, unless
 the denominator has facts at that position.</p>
 
 <p>If true, any expression that uses an undefined value is itself undefined,
-whereas an empty value counts as zero in an addition. For example, if targets
+whereas an empty value counts as zero in an addition or a comparison (and as the
+empty string if it is compared with a string): <code>[Sales] = 0</code> is true
+where there are no sales, whereas it is always false there if this property is
+not set. For example, if targets
 are known by month and sales by day, <code>[Sales] - [Target]</code> is
 undefined at a day, instead of being equal to <code>[Sales]</code>. Likewise, the
 average of a set of ratios is undefined if one of them is. But the ratio of

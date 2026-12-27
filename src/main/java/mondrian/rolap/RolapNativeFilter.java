@@ -224,6 +224,11 @@ public class RolapNativeFilter extends RolapNativeSet {
         if (filterExprStr == null) {
             return null;
         }
+        if (evaluator.root.distinguishUndefined
+            && !EmptyInSql.canFilter(filterExpr))
+        {
+            return null;
+        }
 
         // Check to see if evaluator contains a calculated member.  This is
         // necessary due to the SqlConstraintsUtils.addContextConstraint()
