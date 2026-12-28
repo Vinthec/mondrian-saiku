@@ -604,9 +604,13 @@ public class SqlMemberSource
                 + member,
                 layoutBuilder);
         SqlQuery sqlQuery = queryBuilder.sqlQuery;
-        constraint.addMemberConstraint(queryBuilder, starSet, member);
-
         RolapCubeLevel level = member.getLevel().getChildLevel();
+        if (starSet.getMeasureGroup() != null
+            && starSet.getMeasureGroup().isCoarserThan(level))
+        {
+            return null;
+        }
+        constraint.addMemberConstraint(queryBuilder, starSet, member);
 /*
         boolean levelCollapsed =
             (aggStar != null)

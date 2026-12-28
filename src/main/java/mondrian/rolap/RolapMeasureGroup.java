@@ -74,6 +74,13 @@ public class RolapMeasureGroup {
         knownAttributesMap =
         new ConcurrentHashMap<RolapCubeDimension, Set<RolapAttribute>>();
 
+    /**
+     * Links to dimensions whose rows share the attribute that the facts are
+     * linked to.
+     */
+    private final Map<RolapCubeDimension, AttributeLink> attributeLinks =
+        new HashMap<RolapCubeDimension, AttributeLink>();
+
     /** Cached result of {@link #hasUndefinedLevel()}, or null. */
     private volatile Boolean hasUndefinedLevel;
 
@@ -349,6 +356,53 @@ public class RolapMeasureGroup {
     }
 
     /**
+     * Returns whether the facts of this measure group can be joined to the
+     * members of a given level.
+     *
+     * <p>They cannot if there is no link to its dimension, or if they are
+     * linked to an attribute that does not determine the level: facts linked to
+     * a month are not joined to days.
+     *
+     * @param level Level
+     * @return Whether there is a link
+     */
+    public boolean existsLink(RolapCubeLevel level) {
+        return existsLink(level.cubeDimension)
+            && existsLink(level.cubeDimension, level.attribute);
+    }
+
+    /**
+     * Returns whether the facts of this measure group are linked to the
+     * dimension of a level, but not to the level itself. If so, no fact has a
+     * member of the level.
+     *
+     * @param level Level
+     * @return Whether the facts are known only at coarser levels
+     */
+    public boolean isCoarserThan(RolapCubeLevel level) {
+        return existsLink(level.cubeDimension) && !existsLink(level);
+    }
+
+    /**
+     * Returns whether the facts of this measure group can be joined to an
+     * attribute of a dimension that they are linked to.
+     */
+    boolean existsLink(RolapCubeDimension dimension, RolapAttribute attribute) {
+        final AttributeLink link = attributeLinks.get(dimension);
+        return link == null || link.determines(attribute);
+    }
+
+    /**
+     * Returns whether the facts of this measure group are linked to an
+     * attribute that several rows of a dimension share. If so, they are joined
+     * to relations that stand for those of the dimension, by paths that only
+     * {@link #getPath(RolapCubeDimension, RolapSchema.PhysRelation)} knows.
+     */
+    public boolean isLinkedToSharedAttribute(RolapCubeDimension dimension) {
+        return attributeLinks.containsKey(dimension);
+    }
+
+    /**
      * Records that the facts of this measure group are known only down to a
      * given attribute of a dimension.
      *
@@ -445,9 +499,10 @@ public class RolapMeasureGroup {
     /**
      * Returns the attributes whose value is determined by the value of a given
      * attribute, according to the schema: the attribute itself; those above it
-     * in a hierarchy; its properties; and those whose key is part of its key.
+     * in a hierarchy; its parent; its properties; and those whose key is part
+     * of its key.
      */
-    private static Set<RolapAttribute> deduceAttributes(
+    static Set<RolapAttribute> deduceAttributes(
         RolapCubeDimension dimension,
         RolapAttribute granularity)
     {
@@ -468,6 +523,9 @@ public class RolapMeasureGroup {
                     }
                     if (level.attribute == attribute) {
                         pending.addAll(above);
+                        if (level.getParentAttribute() != null) {
+                            pending.add(level.getParentAttribute());
+                        }
                         break;
                     }
                     above.add(level.attribute);
@@ -506,6 +564,21 @@ public class RolapMeasureGroup {
             dimension = cubeDimension.rolapDimension;
         }
         dimensionMap2.put(dimension, path);
+    }
+
+    /**
+     * Defines a link from the measure group's fact table to an attribute that
+     * several rows of a dimension share.
+     *
+     * @param dimension Dimension
+     * @param link Link
+     */
+    void addLink(RolapCubeDimension dimension, AttributeLink link) {
+        attributeLinks.put(dimension, link);
+        granularityMap.put(dimension, link.getAttribute());
+        addLink(
+            dimension,
+            link.getPath(link.getAttribute().getKeyList().get(0).relation));
     }
 
     /**
@@ -659,18 +732,73 @@ public class RolapMeasureGroup {
         RolapCubeDimension cubeDimension,
         RolapSchema.PhysColumn column)
     {
-        final RolapSchema.PhysPathBuilder pathBuilder =
-            new RolapSchema.PhysPathBuilder(
-                getPath(cubeDimension));
-        try {
-            column.relation.getSchema().getGraph().findPath(
-                pathBuilder, column.relation);
-        } catch (RolapSchema.PhysSchemaException e) {
-            throw new RuntimeException(
-                "Could not find path",
-                e);
+        final RolapSchema.PhysPath path =
+            getPath(cubeDimension, column.relation);
+        if (path == null) {
+            throw Util.newInternal(
+                "no path from measure group '" + name + "' to " + column);
         }
-        return pathBuilder.done();
+        return path;
+    }
+
+    /**
+     * Finds the path from the fact table of this measure group to a given
+     * relation of a dimension that it is linked to.
+     *
+     * @param dimension Dimension
+     * @param relation Relation of the dimension
+     * @return Path from fact table to relation, or null if there is none
+     */
+    public RolapSchema.PhysPath getPath(
+        RolapCubeDimension dimension,
+        RolapSchema.PhysRelation relation)
+    {
+        final AttributeLink link = attributeLinks.get(dimension);
+        if (link != null) {
+            return link.getPath(relation);
+        }
+        final RolapSchema.PhysSchemaGraph graph =
+            relation.getSchema().getGraph();
+        final RolapSchema.PhysPath path = getPath(dimension);
+        try {
+            final RolapSchema.PhysPathBuilder pathBuilder =
+                new RolapSchema.PhysPathBuilder(path);
+            graph.findPath(pathBuilder, relation);
+            return pathBuilder.done();
+        } catch (RolapSchema.PhysSchemaException e) {
+            // No path following links from foreign key to primary key. A
+            // self-join has none -- the alias is reached from the table, not
+            // the other way round -- so try walking the links backwards
+            // before giving up. See PhysSchemaGraph.findPath.
+            try {
+                final RolapSchema.PhysPathBuilder pathBuilder =
+                    new RolapSchema.PhysPathBuilder(path);
+                graph.findPath(pathBuilder, relation, false);
+                return pathBuilder.done();
+            } catch (RolapSchema.PhysSchemaException e2) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Returns the table of the star that a relation used by a given level is,
+     * for the facts of this measure group.
+     *
+     * @param level Level
+     * @param relation Relation of the dimension of the level
+     * @return Table, or null if the facts are not joined to the level
+     */
+    public RolapStar.Table getStarTable(
+        RolapCubeLevel level,
+        RolapSchema.PhysRelation relation)
+    {
+        if (!existsLink(level)) {
+            return null;
+        }
+        final RolapSchema.PhysPath path =
+            getPath(level.cubeDimension, relation);
+        return path == null ? null : star.lookupTable(path);
     }
 
     /**

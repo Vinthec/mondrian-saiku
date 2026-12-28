@@ -9,12 +9,14 @@
 package mondrian.test.oracle;
 
 /**
- * Value of an expression, as {@link Calculator} sees it: a number, no facts, or
- * no value at all.
+ * Value of an expression, as {@link Calculator} sees it: a number, no facts, no
+ * value at all, or a value that is not known.
  */
 final class Value {
     /** Average of no facts, division by zero. */
-    static final Value UNDEFINED = new Value(Double.NaN, false);
+    static final Value NO_VALUE = new Value(Double.NaN, false);
+    /** Goal of a day: only that of its month is known. */
+    static final Value UNKNOWN = new Value(Double.NaN, false);
     /** No facts. It counts as zero. */
     static final Value NO_FACTS = new Value(0, true);
 
@@ -28,16 +30,33 @@ final class Value {
 
     static Value of(double number) {
         return Double.isNaN(number) || Double.isInfinite(number)
-            ? UNDEFINED
+            ? NO_VALUE
             : new Value(number, false);
     }
 
+    /**
+     * Returns why a computation has no result; null if it has one. An operand
+     * that has no value decides, whatever the unknown ones are.
+     */
+    static Value undefinedOf(Value... operands) {
+        Value undefined = null;
+        for (Value operand : operands) {
+            if (operand == NO_VALUE) {
+                return NO_VALUE;
+            }
+            if (operand == UNKNOWN) {
+                undefined = UNKNOWN;
+            }
+        }
+        return undefined;
+    }
+
     boolean isDefined() {
-        return this != UNDEFINED;
+        return this != NO_VALUE && this != UNKNOWN;
     }
 
     boolean isEmpty() {
-        return this == UNDEFINED || withoutFacts;
+        return !isDefined() || withoutFacts;
     }
 
     /** Whether an engine that shows {@code that} is right. */
@@ -51,8 +70,10 @@ final class Value {
 
     @Override
     public String toString() {
-        return this == UNDEFINED
-            ? "undefined"
+        return this == NO_VALUE
+            ? "no value"
+            : this == UNKNOWN
+            ? "unknown"
             : withoutFacts ? "no facts" : String.valueOf(number);
     }
 }

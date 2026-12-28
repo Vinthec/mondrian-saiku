@@ -127,7 +127,7 @@ public final class VirtualRelation {
         if (rel instanceof RolapSchema.PhysView) {
             return new VirtualRelation(
                 Kind.VIEW,
-                rel.getAlias(),
+                ((RolapSchema.PhysView) rel).getName(),
                 Collections.<String, Dialect.Datatype>emptyMap(),
                 Collections.<String[]>emptyList(),
                 ((RolapSchema.PhysView) rel).getSqlString());

@@ -1539,28 +1539,37 @@ Test that get error if a dimension has more than one hierarchy with same name.
             + "{[Store].[Stores].[USA].[CA]}\n"
             + "{[Store].[Stores].[USA].[OR]}\n"
             + "{[Store].[Stores].[USA].[WA]}\n"
-            + "Row #0: 7,700\n"
-            + "Row #0: 1,492\n"
+            + "Row #0: 3,850\n"
+            + "Row #0: 746\n"
             + "Row #0: 228\n"
             + "Row #0: 206\n"
             + "Row #0: 195\n"
             + "Row #0: 229\n"
-            + "Row #0: 1,209\n"
-            + "Row #0: 46,965\n"
-            + "Row #0: 4,686\n"
-            + "Row #0: 32,767\n");
+            + "Row #0: 403\n"
+            + "Row #0: 9,393\n"
+            + "Row #0: 2,343\n"
+            + "Row #0: 4,681\n");
 
-        // BC.children should return an empty list, considering that we've
-        // joined Store at the State level.
-        if (false) {
-            testContext.assertQueryReturns(
-                "select\n"
-                + " {[Store].[All Stores].[Canada].[BC].children} on columns \n"
-                + "From [Customer Usage Level]",
-                "Axis #0:\n"
-                + "{}\n"
-                + "Axis #1:\n");
-        }
+        // The stores of BC are members, whatever the facts. But since we've
+        // joined Store at the State level, no fact belongs to them.
+        testContext.assertQueryReturns(
+            "select\n"
+            + " {[Store].[All Stores].[Canada].[BC].children} on columns \n"
+            + "From [Customer Usage Level]",
+            "Axis #0:\n"
+            + "{}\n"
+            + "Axis #1:\n"
+            + "{[Store].[Stores].[Canada].[BC].[Vancouver]}\n"
+            + "{[Store].[Stores].[Canada].[BC].[Victoria]}\n"
+            + "Row #0: \n"
+            + "Row #0: \n");
+        testContext.assertQueryReturns(
+            "select\n"
+            + " NON EMPTY {[Store].[All Stores].[Canada].[BC].children} on columns \n"
+            + "From [Customer Usage Level]",
+            "Axis #0:\n"
+            + "{}\n"
+            + "Axis #1:\n");
     }
 
     /**

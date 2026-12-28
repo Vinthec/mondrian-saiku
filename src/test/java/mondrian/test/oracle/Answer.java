@@ -8,6 +8,8 @@
 */
 package mondrian.test.oracle;
 
+import mondrian.olap.Undefined;
+
 import org.olap4j.*;
 
 import java.util.*;
@@ -68,19 +70,23 @@ final class Answer {
         if (value != null) {
             return "not a number: " + value;
         }
-        return isUndefined(cell) ? Value.UNDEFINED : Value.NO_FACTS;
+        final Undefined undefined = undefinedOf(cell);
+        return undefined == null
+            ? Value.NO_FACTS
+            : undefined == Undefined.UNKNOWN ? Value.UNKNOWN : Value.NO_VALUE;
     }
 
-    private static boolean isUndefined(Cell cell) {
+    /** Returns why a cell is undefined, or null. */
+    private static Undefined undefinedOf(Cell cell) {
         if (!(cell instanceof OlapWrapper)) {
             // The original engine does not tell.
-            return false;
+            return null;
         }
         final OlapWrapper wrapper = (OlapWrapper) cell;
         try {
             return wrapper.isWrapperFor(mondrian.olap.Cell.class)
-                && wrapper.unwrap(mondrian.olap.Cell.class).getUndefined()
-                != null;
+                ? wrapper.unwrap(mondrian.olap.Cell.class).getUndefined()
+                : null;
         } catch (java.sql.SQLException e) {
             throw new AssertionError(e);
         }

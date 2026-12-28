@@ -423,41 +423,27 @@ public class RolapStar {
         return (table == null) ? null : table.lookupColumn(columnName);
     }
 
-    /** Looks up a table by its path. */
+    /** Looks up a table by its path. Returns null if it does not exist. */
     public Table lookupTable(RolapSchema.PhysPath path) {
-        final List<Table> tables = getTables();
-        for (Table table : tables) {
-            if (table.path.equals(path)) {
-                return table;
-            }
-        }
-        return null;
+        return findTable(path, false);
     }
 
     /** Gets a table by its path, creating it if it does not exist. */
     public Table getTable(RolapSchema.PhysPath path) {
+        return findTable(path, true);
+    }
+
+    private Table findTable(RolapSchema.PhysPath path, boolean add) {
         RolapStar.Table table = getFactTable();
         for (RolapSchema.PhysHop hop : path.hopList) {
             if (hop.link != null) {
-                table = table.findChild(hop, true);
+                table = table.findChild(hop, add);
+                if (table == null) {
+                    return null;
+                }
             }
         }
         return table;
-    }
-
-    /** Returns a list of tables in this star. */
-    private List<Table> getTables() {
-        // NOTE: Cheaper to maintain a Map<PhysPath, Table> member?
-        return populateTables(factTable, new ArrayList<Table>());
-    }
-
-    /** Helper for {@link #getTables()}. */
-    private List<Table> populateTables(Table table, List<Table> tables) {
-        tables.add(table);
-        for (Table childTable : table.children) {
-            populateTables(childTable, tables);
-        }
-        return tables;
     }
 
     /**

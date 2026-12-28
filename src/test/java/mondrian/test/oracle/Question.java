@@ -64,9 +64,9 @@ final class Question {
         // NON EMPTY is drawn with stored measures only.
         nonEmpty = random.nextInt(4) == 0;
         if (nonEmpty) {
-            measures.add(pick(Measure.values()));
+            measures.add(pick(cube.measures()));
         } else {
-            measures.addAll(Arrays.asList(Measure.values()));
+            measures.addAll(Arrays.asList(cube.measures()));
             formula = drawFormula(3);
         }
         if (random.nextInt(3) == 0) {
@@ -123,7 +123,7 @@ final class Question {
         if (depth == 0 || random.nextInt(4) == 0) {
             return random.nextInt(4) == 0
                 ? Formula.constant(pick(-3, 0, 1, 2, 5))
-                : Formula.measure(pick(Measure.values()));
+                : Formula.measure(pick(cube.measures()));
         }
         switch (random.nextInt(8)) {
         case 0:
@@ -146,7 +146,7 @@ final class Question {
                 // Without divisions by zero, no value of a dense cube is
                 // undefined.
                 operator == '/' && cube.isDense()
-                    ? Formula.measure(pick(Measure.values()))
+                    ? Formula.measure(pick(cube.measures()))
                     : drawFormula(depth - 1));
         }
     }
@@ -154,7 +154,7 @@ final class Question {
     private Condition drawCondition(int depth) {
         if (depth == 0 || random.nextInt(2) == 0) {
             return random.nextInt(5) == 0
-                ? Condition.isEmpty(pick(Measure.values()))
+                ? Condition.isEmpty(pick(cube.measures()))
                 : Condition.compare(
                     pick("=", "<>", "<", "<=", ">", ">="),
                     drawFormula(1),
@@ -227,11 +227,14 @@ final class Question {
                 }
             }
         }
+        boolean certain = true;
         for (Iterator<Row> it = rows.iterator(); it.hasNext();) {
             final Row row = it.next();
-            if (filter != null
-                && !Boolean.TRUE.equals(
-                    filter.evaluate(calculator, row.context))
+            final Truth truth = filter == null
+                ? Truth.TRUE
+                : filter.evaluate(calculator, row.context);
+            certain &= truth != Truth.UNKNOWN;
+            if (truth != Truth.TRUE
                 || calculator.makes(Mistake.MEMBERS_WITHOUT_FACTS_LEFT_OUT)
                 && !calculator.hasFacts(row.context))
             {
@@ -239,6 +242,17 @@ final class Question {
             }
         }
         if (key != null) {
+            int count = certain ? limit : 0;
+            if (count < rows.size()) {
+                for (Iterator<Row> it = rows.iterator(); it.hasNext();) {
+                    if (key.evaluate(calculator, it.next().context)
+                        == Value.UNKNOWN)
+                    {
+                        it.remove();
+                        count--;
+                    }
+                }
+            }
             // The sort is stable: elements of the same key keep their order.
             Collections.sort(
                 rows,
@@ -249,7 +263,8 @@ final class Question {
                             key.evaluate(calculator, row1.context));
                     }
                 });
-            rows = rows.subList(0, Math.min(limit, rows.size()));
+            rows =
+                rows.subList(0, Math.max(0, Math.min(count, rows.size())));
         }
         final Answer answer = new Answer();
         for (Row row : rows) {

@@ -937,6 +937,9 @@ public class RolapSchema extends OlapElementBase implements Schema {
 
         private int columnCount;
 
+        /** Statement that queries made to load the schema belong to. */
+        final Statement internalStatement;
+
         public final PhysStatistic statistic;
 
         /**
@@ -996,6 +999,7 @@ public class RolapSchema extends OlapElementBase implements Schema {
                 }
             }
             jdbcSchema.load();
+            internalStatement = internalConnection.getInternalStatement();
             statistic = new PhysStatistic(dialect, internalConnection);
         }
 
@@ -1744,6 +1748,18 @@ public class RolapSchema extends OlapElementBase implements Schema {
             physView.addAllKeys(this);
             physView.setPopulated(true);
             return physView;
+        }
+
+        /**
+         * Returns the name of this view, unique in the physical schema.
+         *
+         * <p>It is the alias, except if the view stands for another relation in
+         * some joins and therefore has the alias of that relation.
+         *
+         * @return Name of this view
+         */
+        public String getName() {
+            return alias;
         }
 
         /**

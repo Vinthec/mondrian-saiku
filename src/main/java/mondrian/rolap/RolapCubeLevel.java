@@ -430,7 +430,7 @@ public class RolapCubeLevel extends RolapLevel {
             RolapMeasureGroup measureGroup,
             RolapCacheRegion cacheRegion)
         {
-            if (!measureGroup.existsLink(cubeLevel.cubeDimension)) {
+            if (!measureGroup.existsLink(cubeLevel)) {
                 // This hierarchy is not one which qualifies the starMeasure
                 // (this happens in virtual cubes). The starMeasure only has
                 // a value for the 'all' member of the hierarchy (or for the
