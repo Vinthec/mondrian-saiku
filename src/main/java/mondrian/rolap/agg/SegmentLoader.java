@@ -1364,25 +1364,6 @@ public class SegmentLoader {
     }
 
     /**
-     * This is a private abstraction wrapper to perform
-     * rollups. It allows us to rollup from a mix of segments
-     * coming from either the local cache or the external one.
-     */
-    abstract class SegmentRollupWrapper {
-        abstract BitKey getConstrainedColumnsBitKey();
-        abstract SegmentColumn[] getConstrainedColumns();
-        abstract SegmentDataset getDataset();
-        abstract Object[] getValuesForColumn(SegmentColumn cc);
-        abstract mondrian.spi.SegmentColumn getHeader();
-        public int hashCode() {
-            return getHeader().hashCode();
-        }
-        public boolean equals(Object obj) {
-            return getHeader().equals(obj);
-        }
-    }
-
-    /**
      * Collection of rows, each with a set of columns of type Object, double, or
      * int. Native types are not boxed.
      */

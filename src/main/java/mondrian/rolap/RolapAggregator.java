@@ -37,53 +37,6 @@ public abstract class RolapAggregator
             {
                 return FunUtil.sum(evaluator, members, exp);
             }
-            public boolean supportsFastAggregates(Dialect.Datatype dataType) {
-                switch (dataType) {
-                case Integer:
-                case Numeric:
-                    return true;
-                default:
-                    return false;
-                }
-            };
-            public Object aggregate(List<Object> rawData, Datatype datatype) {
-                assert rawData.size() > 0;
-                switch (datatype) {
-                case Integer:
-                    int sumInt = Integer.MIN_VALUE;
-                    for (Object data : rawData) {
-                        if (data != null) {
-                            if (sumInt == Integer.MIN_VALUE) {
-                                sumInt = 0;
-                            }
-                            if (data instanceof Double) {
-                                data = ((Double) data).intValue();
-                            }
-                            sumInt += (Integer) data;
-                        }
-                    }
-                    return sumInt == Integer.MIN_VALUE
-                        ? null
-                        : sumInt;
-                case Numeric:
-                    double sumDouble = Double.MIN_VALUE;
-                    for (Object data : rawData) {
-                        if (data != null) {
-                            if (sumDouble == Double.MIN_VALUE) {
-                                sumDouble = 0;
-                            }
-                            sumDouble += ((Number) data).doubleValue();
-                        }
-                    }
-                    return sumDouble == Double.MIN_VALUE
-                        ? null
-                        : sumDouble;
-                default:
-                    throw new MondrianException(
-                        "Aggregator " + this.name
-                        + " does not support datatype" + datatype.name());
-                }
-            }
         };
 
     public static final RolapAggregator Count =
@@ -112,48 +65,6 @@ public abstract class RolapAggregator
             {
                 return FunUtil.min(evaluator, members, exp);
             }
-
-            public boolean supportsFastAggregates(Dialect.Datatype dataType) {
-                switch (dataType) {
-                case Integer:
-                case Numeric:
-                    return true;
-                default:
-                    return false;
-                }
-            };
-            public Object aggregate(List<Object> rawData, Datatype datatype) {
-                assert rawData.size() > 0;
-                switch (datatype) {
-                case Integer:
-                    int minInt = Integer.MAX_VALUE;
-                    for (Object data : rawData) {
-                        if (data != null) {
-                            minInt = Math.min(minInt, (Integer)data);
-                        }
-                    }
-                    return minInt == Integer.MAX_VALUE
-                        ? null
-                        : minInt;
-                case Numeric:
-                    double minDouble = Double.MAX_VALUE;
-                    for (Object data : rawData) {
-                        if (data != null) {
-                            minDouble =
-                                Math.min(
-                                    minDouble,
-                                    ((Number)data).doubleValue());
-                        }
-                    }
-                    return minDouble == Double.MAX_VALUE
-                        ? null
-                        : minDouble;
-                default:
-                    throw new MondrianException(
-                        "Aggregator " + this.name
-                        + " does not support datatype" + datatype.name());
-                }
-            }
         };
 
     public static final RolapAggregator Max =
@@ -162,49 +73,6 @@ public abstract class RolapAggregator
                 Evaluator evaluator, TupleList members, Calc exp)
             {
                 return FunUtil.max(evaluator, members, exp);
-            }
-
-            public boolean supportsFastAggregates(Dialect.Datatype dataType) {
-                switch (dataType) {
-                case Integer:
-                case Numeric:
-                    return true;
-                default:
-                    return false;
-                }
-            };
-            public Object aggregate(List<Object> rawData, Datatype datatype) {
-                assert rawData.size() > 0;
-                switch (datatype) {
-                case Integer:
-                    int maxInt = Integer.MIN_VALUE;
-                    for (Object data : rawData) {
-                        if (data != null) {
-                            maxInt = Math.max(maxInt, (Integer)data);
-                        }
-                    }
-                    return maxInt == Integer.MIN_VALUE
-                        ? null
-                        : maxInt;
-                case Numeric:
-                    double maxDouble = Double.NEGATIVE_INFINITY;
-                    for (Object data : rawData) {
-                        if (data != null) {
-                            maxDouble =
-                                Math.max(
-                                    maxDouble,
-                                    ((Number)data).doubleValue());
-                        }
-                    }
-
-                    return maxDouble == Double.NEGATIVE_INFINITY
-                        ? null
-                        : maxDouble;
-                default:
-                    throw new MondrianException(
-                        "Aggregator " + this.name
-                        + " does not support datatype" + datatype.name());
-                }
             }
         };
 
@@ -248,14 +116,6 @@ public abstract class RolapAggregator
 
             public String getExpression(String operand) {
                 return "count(distinct " + operand + ")";
-            }
-
-            public boolean supportsFastAggregates(
-                mondrian.spi.Dialect.Datatype dataType)
-            {
-                // We can't rollup using the raw data, because this is
-                // a distinct-count operation.
-                return false;
             }
 
             public Dialect.Datatype deriveDatatype(
@@ -506,12 +366,12 @@ public abstract class RolapAggregator
 
     /**
      * Whether this aggregator is <em>rollupable</em> — i.e. a coarser-grain
-     * result can be derived by combining finer-grain (cached or
-     * aggregate-table) sub-aggregates. True for the additive aggregators
+     * result can be derived by combining the finer-grain sub-aggregates of an
+     * aggregate table. True for the additive aggregators
      * (sum/count/min/max/avg). False for non-additive leaf aggregators such
      * as median / percentile (#104): there is no median-of-medians, so they
      * are correct only at the exact grain queried and must be excluded from
-     * aggregate-table substitution and segment rollup-from-cache.
+     * aggregate-table substitution.
      *
      * <p>Distinct-count is additive-enough to roll up via {@code Sum} in the
      * cases Mondrian allows, so it stays rollupable here; its own narrower
@@ -519,18 +379,6 @@ public abstract class RolapAggregator
      */
     public boolean isRollupable() {
         return true;
-    }
-
-    /**
-     * By default, fast rollup is not supported for all classes.
-     */
-    public boolean supportsFastAggregates(Dialect.Datatype dataType) {
-        return false;
-    }
-
-    public Object aggregate(List<Object> rawData, Dialect.Datatype datatype)
-    {
-        throw new UnsupportedOperationException();
     }
 
     /**

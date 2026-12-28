@@ -31,9 +31,8 @@ import java.util.BitSet;
  *
  * <h3>Status: SPIKE</h3>
  *
- * <p>This class is the foundation for #37 Phase 2+ work (SIMD bulk
- * rollups via Arrow Compute, memory-mapped persistence, cross-process
- * Arrow Flight sharing). It is NOT yet wired into Mondrian's segment
+ * <p>This class is the foundation for #37 Phase 2+ work (memory-mapped
+ * persistence, cross-process Arrow Flight sharing). It is NOT yet wired into Mondrian's segment
  * loader as a production code path. Construct it directly from tests
  * or from a future config-flag-gated path.
  *

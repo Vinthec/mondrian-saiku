@@ -267,14 +267,12 @@ public class AggregationManager extends RolapAggregationManager {
 
             // #104/#107 (defence-in-depth): aggregate-table substitution is
             // currently dead (none are registered, so findAgg never matches),
-            // but if it is ever re-enabled it would have the SAME correctness
-            // bypass as the in-memory rollup path: a precomputed aggregate
-            // cannot serve a NON-ROLLUPABLE leaf aggregator (median/percentile
+            // but if it is ever re-enabled: a precomputed aggregate cannot
+            // serve a NON-ROLLUPABLE leaf aggregator (median/percentile
             // — there is no median-of-medians, #104) nor a FULL-COUNT bridge
             // measure (whose fact rows fan out and must be de-duplicated, not
             // re-summed from a coarser pre-aggregate, #107). Refuse the agg
-            // star in those cases and fall through to the fact-table SQL,
-            // mirroring the FastBatchingCellReader guards.
+            // star in those cases and fall through to the fact-table SQL.
             if (aggStar != null
                 && aggStarBypassesCorrectnessGuard(star, measureBitKey))
             {

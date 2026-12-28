@@ -551,7 +551,6 @@ public class CacheControlImpl implements CacheControl {
                             list.add(
                                 new SegmentColumn(
                                     entry.getKey(),
-                                    -1,
                                     null));
                         } else {
                             Arrays.sort(
@@ -561,7 +560,6 @@ public class CacheControlImpl implements CacheControl {
                             list.add(
                                 new SegmentColumn(
                                     entry.getKey(),
-                                    -1,
                                     new ArraySortedSet(keys)));
                         }
                     }
@@ -594,7 +592,6 @@ public class CacheControlImpl implements CacheControl {
                         new SegmentColumn(
                             region.level.getAttribute().getKeyList().get(0)
                                 .toSql(),
-                            -1,
                             null));
                 }
             };

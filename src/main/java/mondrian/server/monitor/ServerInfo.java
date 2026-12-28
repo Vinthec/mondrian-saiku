@@ -56,7 +56,6 @@ public class ServerInfo extends Info {
     /**
      * The number of segments that have been created since the server started.
      * (Should equal the sum {@link #segmentCreateViaExternalCount}
-     * + {@link #segmentCreateViaRollupCount}
      * + {@link #segmentCreateViaSqlCount}.)
      */
     public final int segmentCreateCount;
@@ -72,12 +71,6 @@ public class ServerInfo extends Info {
      * server started.
      */
     public final int segmentDeleteViaExternalCount;
-
-    /**
-     * The number of segments that have been created via rollup since the server
-     * started.
-     */
-    public final int segmentCreateViaRollupCount;
 
     /**
      * The number of segments that have been created via SQL since the server
@@ -127,7 +120,6 @@ public class ServerInfo extends Info {
         int segmentCreateCount,
         int segmentCreateViaExternalCount,
         int segmentDeleteViaExternalCount,
-        int segmentCreateViaRollupCount,
         int segmentCreateViaSqlCount,
         int cellCount,
         int cellCoordinateCount)
@@ -156,7 +148,6 @@ public class ServerInfo extends Info {
         this.segmentCreateCount = segmentCreateCount;
         this.segmentCreateViaExternalCount = segmentCreateViaExternalCount;
         this.segmentDeleteViaExternalCount = segmentDeleteViaExternalCount;
-        this.segmentCreateViaRollupCount = segmentCreateViaRollupCount;
         this.segmentCreateViaSqlCount = segmentCreateViaSqlCount;
         this.cellCount = cellCount;
         this.cellCoordinateCount = cellCoordinateCount;
@@ -279,10 +270,6 @@ public class ServerInfo extends Info {
 
     public int getSegmentDeleteViaExternalCount() {
         return segmentDeleteViaExternalCount;
-    }
-
-    public int getSegmentCreateViaRollupCount() {
-        return segmentCreateViaRollupCount;
     }
 
     public int getSegmentCreateViaSqlCount() {

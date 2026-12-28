@@ -60,7 +60,6 @@ public class SegmentCacheIndexImplTest {
         final SegmentColumn[] region = {
             new SegmentColumn(
                 GENDER,
-                2,
                 new ArraySortedSet<Comparable>(new Comparable[] {"F"}))
         };
         assertTrue(header.canConstrain(region));
@@ -77,7 +76,7 @@ public class SegmentCacheIndexImplTest {
             "Sales",
             "Unit Sales",
             Collections.singletonList(
-                new SegmentColumn(GENDER, 2, null)),
+                new SegmentColumn(GENDER, null)),
             Collections.<String>emptyList(),
             "sales_fact_1997",
             bitKey,
@@ -201,26 +200,6 @@ public class SegmentCacheIndexImplTest {
         assertTrue(index.loadSucceeded(header2, body()));
     }
 
-    /**
-     * While a load is in flight, the cache may hold a body that is not the
-     * right one, so the segment cannot be rolled up.
-     */
-    @Test
-    public void segmentIsNotRolledUpWhileALoadIsInFlight() {
-        index.add(header, null, true);
-        assertTrue(rollupCandidates().isEmpty());
-        index.remove(header);
-        final SegmentHeader header2 = newHeader();
-        index.add(header2, null, true);
-        index.loadSucceeded(header2, body());
-        assertTrue(rollupCandidates().isEmpty());
-
-        index.loadSucceeded(header, body());
-        assertEquals(
-            Collections.singletonList(Collections.singletonList(header2)),
-            rollupCandidates());
-    }
-
     private List<SegmentHeader> locate() {
         return index.locate(
             header.schemaName,
@@ -230,18 +209,6 @@ public class SegmentCacheIndexImplTest {
             header.rolapStarFactTableName,
             header.getConstrainedColumnsBitKey(),
             Collections.<String, Comparable>singletonMap(GENDER, "M"),
-            header.compoundPredicates);
-    }
-
-    private List<List<SegmentHeader>> rollupCandidates() {
-        return index.findRollupCandidates(
-            header.schemaName,
-            header.schemaChecksum,
-            header.cubeName,
-            header.measureName,
-            header.rolapStarFactTableName,
-            BitKey.Factory.makeBitKey(1),
-            Collections.<String, Comparable>emptyMap(),
             header.compoundPredicates);
     }
 

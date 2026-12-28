@@ -25,28 +25,9 @@ import static mondrian.spi.DataServicesLocator.*;
  * A <code>Aggregation</code> is a pre-computed aggregation over a set of
  * columns.
  *
- * <p>Rollup operations:<ul>
- * <li>drop an unrestricted column (e.g. state=*)</li>
- * <li>tighten any restriction (e.g. year={1997,1998} becomes
- * year={1997})</li>
- * <li>restrict an unrestricted column (e.g. year=* becomes
- * year={1997})</li>
- * </ul>
- *
  * <p>Representation of aggregations. Sparse and dense representations are
  * necessary for different data sets. Should adapt automatically. Use an
  * interface to hold the data set, so the segment doesn't care.</p>
- *
- * Suppose we have a segment {year=1997, quarter={1,2,3},
- * state={CA,WA}}. We want to roll up to a segment for {year=1997,
- * state={CA,WA}}.  We need to know that we have all quarters.  We don't.
- * Because year and quarter are independent, we know that we have all of
- * the ...</p>
- *
- * <p>Suppose we have a segment specified by {region=West, state=*,
- * year=*}, which materializes to ({West}, {CA,WA,OR}, {1997,1998}).
- * Because state=*, we can rollup to {region=West, year=*} or {region=West,
- * year=1997}.</p>
  *
  * <p>The space required for a segment depends upon the dimensionality (d),
  * cell count (c) and the value count (v). We don't count the space

@@ -176,11 +176,10 @@ public class BridgeMultiLevelTest extends AbstractDualFormSchemaTest {
 
     /**
      * #107 (CRITICAL double-count): within ONE connection, warm the cache with
-     * the per-customer LEAF query, THEN roll up to the Segment level. A naive
-     * in-memory rollup of the cached leaf cells would give Premium 2800
-     * (Alice 1300 + Bob 1500, both Premium) instead of the de-duplicated 1800.
-     * The full-count bridge segment must be excluded as a rollup source so the
-     * Segment level loads fresh from the fact via the symmetric aggregate.
+     * the per-customer LEAF query, THEN ask for the Segment level. The sum of
+     * the cached leaf cells is 2800 for Premium (Alice 1300 + Bob 1500, both
+     * Premium) instead of the de-duplicated 1800, which loads fresh from the
+     * fact via the symmetric aggregate.
      */
     @ParameterizedTest
     @MethodSource("forms")
@@ -192,7 +191,7 @@ public class BridgeMultiLevelTest extends AbstractDualFormSchemaTest {
             + "FROM [AccountsFull]");
         assertEquals(1300.0, leaf.get("Alice"), 0.001);
         assertEquals(1500.0, leaf.get("Bob"), 0.001);
-        // 2) Now the Segment level — must be 1800, NOT the 2800 rolled-up sum.
+        // 2) Now the Segment level — must be 1800, NOT the 2800 sum of leaves.
         Map<String, Double> m = rowMap(form,
             "SELECT {[Measures].[Balance]} ON COLUMNS,\n"
             + " NON EMPTY [Customer].[By Segment].[Segment].Members ON ROWS\n"

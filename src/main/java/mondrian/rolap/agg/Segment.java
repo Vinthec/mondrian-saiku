@@ -162,10 +162,7 @@ public class Segment {
                 constrainedColumnsBitKey,
                 star,
                 compoundPredicateBitKeys);
-        this.segmentHeader =
-            SegmentBuilder.toHeader(
-                star.getFactTable().getRelation().getSchema().statistic,
-                this);
+        this.segmentHeader = SegmentBuilder.toHeader(this);
     }
 
     public Segment(

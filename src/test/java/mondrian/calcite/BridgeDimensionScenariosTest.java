@@ -232,12 +232,10 @@ public class BridgeDimensionScenariosTest extends AbstractDualFormSchemaTest {
     /**
      * #107 (CRITICAL double-count): within ONE connection, warm the cache with
      * the per-customer LEAF query (Alice 1300, Bob 1500, Carol 300 cached as
-     * leaf segments), THEN ask for the All level. A naive in-memory rollup
-     * would SUM the cached leaf cells (1300+1500+300 = 3100), double-counting
-     * accounts shared by several owners. The correct answer is the
-     * fact-grain de-duplicated total (1800). A full-count bridge segment must
-     * therefore be ineligible as a rollup source across the bridge dimension,
-     * forcing a fresh fact-grain SQL load (emitSymmetricAggregate).
+     * leaf segments), THEN ask for the All level. The sum of the cached leaf
+     * cells (1300+1500+300 = 3100) double-counts accounts shared by several
+     * owners. The correct answer is the fact-grain de-duplicated total (1800),
+     * from a fresh fact-grain SQL load (emitSymmetricAggregate).
      *
      * <p>This also makes {@link #fullCountAllDedupesToFactTotals} deterministic
      * for the right reason: that test only flaked by run-order luck of cache
@@ -245,12 +243,8 @@ public class BridgeDimensionScenariosTest extends AbstractDualFormSchemaTest {
      */
     @ParameterizedTest
     @MethodSource("forms")
-    public void bridgeAllLevelRollupFromCachedLeafStillDedupes(String form) {
-        // 1) Warm the cache with per-customer leaf cells. Use the full member
-        //    set WITHOUT NON EMPTY so the bridge (customer) column is cached
-        //    as a complete, wildcard-coverable leaf segment — exactly the
-        //    shape the rollup planner treats as a viable source for a coarser
-        //    (All-level) request.
+    public void bridgeAllLevelAfterCachedLeafStillDedupes(String form) {
+        // 1) Warm the cache with the leaf cells of all customers.
         Map<String, Double> leaf = rowMap(form,
             "SELECT {[Measures].[Balance]} ON COLUMNS,\n"
             + " [Customer].[Customer].Members ON ROWS\n"
@@ -258,7 +252,7 @@ public class BridgeDimensionScenariosTest extends AbstractDualFormSchemaTest {
         assertEquals(1300.0, leaf.get("Alice"), 0.001);
         assertEquals(1500.0, leaf.get("Bob"), 0.001);
         assertEquals(300.0, leaf.get("Carol"), 0.001);
-        // 2) Now the All level — must NOT be 3100 (rolled-up sum of leaves).
+        // 2) Now the All level — must NOT be 3100 (sum of leaves).
         assertEquals(1800.0, scalar(form,
             "SELECT {[Measures].[Balance]} ON COLUMNS FROM [AccountsFull]"),
             0.001);

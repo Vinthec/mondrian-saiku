@@ -291,16 +291,6 @@ The default value is null, to cope with DBMSs that don't need this.
         <Type>String</Type>
     </PropertyDefinition>
     <PropertyDefinition>
-        <Name>EnableInMemoryRollup</Name>
-        <Path>mondrian.rolap.EnableInMemoryRollup</Path>
-        <Description>
-Property which turns on or off the in-memory rollup
-of segment data. Defaults to <code>true</code>.
-        </Description>
-        <Type>boolean</Type>
-        <Default>true</Default>
-    </PropertyDefinition>
-    <PropertyDefinition>
         <Name>SegmentCache</Name>
         <Path>mondrian.rolap.SegmentCache</Path>
         <Description>

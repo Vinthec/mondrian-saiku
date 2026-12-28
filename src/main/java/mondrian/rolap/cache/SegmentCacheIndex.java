@@ -53,32 +53,6 @@ public interface SegmentCacheIndex {
         List<String> compoundPredicates);
 
     /**
-     * Returns a list of segments that can be rolled up to satisfy a given
-     * cell request.
-     *
-     * @param schemaName Schema name
-     * @param schemaChecksum Schema checksum
-     * @param cubeName Cube name
-     * @param measureName Measure name
-     * @param rolapStarFactTableName Fact table table
-     * @param constrainedColsBitKey Bit key
-     * @param coordinates Coordinates
-     * @param compoundPredicates Compound predicates
-     *
-     * @return List of candidates; each element is a list of headers that, when
-     * combined using union, are sufficient to answer the given cell request
-     */
-    List<List<SegmentHeader>> findRollupCandidates(
-        String schemaName,
-        ByteString schemaChecksum,
-        String cubeName,
-        String measureName,
-        String rolapStarFactTableName,
-        BitKey constrainedColsBitKey,
-        Map<String, Comparable> coordinates,
-        List<String> compoundPredicates);
-
-    /**
      * Finds a list of headers that intersect a given region.
      *
      * <p>This method is used to find out which headers need to be trimmed
@@ -178,12 +152,6 @@ public interface SegmentCacheIndex {
      * @param header Segment header
      */
     void remove(SegmentHeader header);
-
-    /**
-     * Returns a number that changes whenever a segment is removed from this
-     * index or updated.
-     */
-    int getRevision();
 
     /**
      * Prints the state of the cache to the given writer.

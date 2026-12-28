@@ -65,12 +65,6 @@ public abstract class CellCacheEvent extends ExecutionEvent {
         SQL,
 
         /**
-         * a segment that has been loaded in response to a user query,
-         * and populated by rolling up existing cache segments.
-         */
-        ROLLUP,
-
-        /**
          * a segment that has been deleted by a call through
          * the {@link CacheControl} API.
          */

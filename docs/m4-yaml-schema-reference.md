@@ -550,7 +550,7 @@ Each entry in `measures` is either a **measure definition** (has `name`) or a **
 | `visible` | no | `visible=` | `false` to hide from clients (default `true`) |
 | `properties` | no | `<CalculatedMemberProperty>` | List of `{name, value}` maps (e.g. `MEMBER_ORDINAL`) |
 
-> **Non-additive aggregators** (`median`, `percentile`) compute at the exact queried grain via `PERCENTILE_CONT(...) WITHIN GROUP (ORDER BY column)`. They are **not rolled up** (no median-of-medians) and are excluded from aggregate-table substitution and segment rollup-from-cache. They require the Calcite backend on a database that supports `PERCENTILE_CONT` (PostgreSQL, Oracle, SQL Server, Snowflake, BigQuery, H2, DuckDB, …); other backends are refused with a clear error.
+> **Non-additive aggregators** (`median`, `percentile`) compute at the exact queried grain via `PERCENTILE_CONT(...) WITHIN GROUP (ORDER BY column)`. They are **not rolled up** (no median-of-medians) and are excluded from aggregate-table substitution. They require the Calcite backend on a database that supports `PERCENTILE_CONT` (PostgreSQL, Oracle, SQL Server, Snowflake, BigQuery, H2, DuckDB, …); other backends are refused with a clear error.
 
 ```yaml
 # Median order value (= percentile 50)

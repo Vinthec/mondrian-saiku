@@ -228,7 +228,6 @@ class MonitorImpl
                 aggExec.cellCacheSegmentCreateCount,
                 aggExec.cellCacheSegmentCreateViaExternalCount,
                 aggExec.cellCacheSegmentDeleteViaExternalCount,
-                aggExec.cellCacheSegmentCreateViaRollupCount,
                 aggExec.cellCacheSegmentCreateViaSqlCount,
                 aggExec.cellCacheSegmentCellCount,
                 aggExec.cellCacheSegmentCoordinateSum);
@@ -339,7 +338,6 @@ class MonitorImpl
         private int cellCacheMissCountDelta;
         private int cellCachePendingCountDelta;
         private int cellCacheSegmentCreateCount;
-        private int cellCacheSegmentCreateViaRollupCount;
         private int cellCacheSegmentCreateViaSqlCount;
         private int cellCacheSegmentCreateViaExternalCount;
         private int cellCacheSegmentDeleteViaExternalCount;
@@ -795,9 +793,6 @@ class MonitorImpl
             exec.cellCacheSegmentCoordinateSum += event.coordinateCount;
             exec.cellCacheSegmentCellCount += event.actualCellCount;
             switch (event.source) {
-            case ROLLUP:
-                ++exec.cellCacheSegmentCreateViaRollupCount;
-                break;
             case EXTERNAL:
                 ++exec.cellCacheSegmentCreateViaExternalCount;
                 break;

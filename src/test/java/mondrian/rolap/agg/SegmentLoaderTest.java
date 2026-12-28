@@ -14,11 +14,9 @@ import mondrian.olap.*;
 import mondrian.rolap.*;
 import mondrian.server.*;
 import mondrian.server.Statement;
-import mondrian.spi.Dialect;
 import mondrian.test.*;
 import mondrian.util.DelegatingInvocationHandler;
 
-import java.io.PrintWriter;
 import java.lang.reflect.Proxy;
 import java.sql.*;
 import java.util.*;
@@ -70,38 +68,6 @@ public class SegmentLoaderTest extends BatchTestCase {
         execution = null;
         locus = null;
         cacheMgr = null;
-    }
-
-    public void testRollup() throws Exception {
-        for (boolean rollup : new Boolean[] {true, false}) {
-            PrintWriter pw = new PrintWriter(System.out);
-            getConnection().getCacheControl(pw).flushSchemaCache();
-            pw.flush();
-            propSaver.set(propSaver.props.DisableCaching, true);
-            propSaver.set(propSaver.props.EnableInMemoryRollup, rollup);
-            final String queryOracle =
-                "select \"time_by_day\".\"the_year\" as \"c0\", sum(\"sales_fact_1997\".\"unit_sales\") as \"m0\" from \"time_by_day\" \"time_by_day\", \"sales_fact_1997\" \"sales_fact_1997\" where \"sales_fact_1997\".\"time_id\" = \"time_by_day\".\"time_id\" group by \"time_by_day\".\"the_year\"";
-            final String queryMySQL =
-                "select `time_by_day`.`the_year` as `c0`, sum(`sales_fact_1997`.`unit_sales`) as `m0` from `time_by_day` as `time_by_day`, `sales_fact_1997` as `sales_fact_1997` where `sales_fact_1997`.`time_id` = `time_by_day`.`time_id` group by `time_by_day`.`the_year`";
-            executeQuery(
-                "select {[Store].[Store Country].Members} on rows, {[Time].[Time].[Year].Members} on columns from [Sales]");
-            assertQuerySqlOrNot(
-                getTestContext(),
-                "select {[Time].[Time].[Year].Members} on columns from [Sales]",
-                new SqlPattern[] {
-                    new SqlPattern(
-                        Dialect.DatabaseProduct.ORACLE,
-                        queryOracle,
-                        queryOracle.length()),
-                    new SqlPattern(
-                        Dialect.DatabaseProduct.MYSQL,
-                        queryMySQL,
-                        queryMySQL.length())
-                },
-                rollup,
-                false,
-                false);
-        }
     }
 
     /**

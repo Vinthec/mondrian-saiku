@@ -490,8 +490,7 @@ public class SegmentCacheManager {
      * running on a populated cache. Without this feature, every query would
      * require at least two iterations.</p>
      *
-     * <p>Request does not issue SQL to populate the segment. Nor does it
-     * try to find existing segments for rollup. Those operations can wait until
+     * <p>Request does not issue SQL to populate the segment. That can wait until
      * next phase.</p>
      *
      * <p>Client is responsible for adding the segment to its private cache.</p>

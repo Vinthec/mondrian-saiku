@@ -64,27 +64,11 @@ public class NonAdditiveAggregatorTest {
             RolapAggregator.enumeration.getValue("median", true));
     }
 
-    @Test
-    public void medianIsExcludedFromInMemoryRollup() {
-        // The in-memory segment rollup proposal (FastBatchingCellReader)
-        // requires BOTH isRollupable() and supportsFastAggregates(). Both
-        // are false here, so median/percentile are never rolled up from a
-        // cached finer-grain segment — they reload at the exact grain.
-        assertFalse(RolapAggregator.Median.isRollupable());
-        assertFalse(
-            RolapAggregator.Median.supportsFastAggregates(
-                mondrian.spi.Dialect.Datatype.Numeric));
-        assertFalse(
-            RolapAggregator.Percentile.supportsFastAggregates(
-                mondrian.spi.Dialect.Datatype.Numeric));
-    }
-
     /**
      * #104 edge: a median/percentile measure must also be excluded from
      * agg-table substitution. Agg-table substitution is currently dead (no agg
      * stars are registered), but the {@code AggregationManager} guard keys off
-     * the SAME {@link RolapAggregator#isRollupable()} signal as the in-memory
-     * rollup guard — a precomputed aggregate cannot serve a non-rollupable
+     * the {@link RolapAggregator#isRollupable()} signal — a precomputed aggregate cannot serve a non-rollupable
      * leaf aggregator (no percentile-of-percentiles). This pins the signal the
      * agg-table guard relies on, so a future re-enable cannot silently bypass
      * #104.

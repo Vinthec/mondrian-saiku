@@ -216,8 +216,6 @@ public class FastBatchingCellReader implements CellReader {
      *     statement (probably due to a request from another client)</li>
      *     <li>Segment is in an external cache (that is, header is in the cache,
      *        body is not yet)</li>
-     *     <li>Segment can be created by rolling up one or more cache segments.
-     *        (And of course each of these segments might be "paged out".)</li>
      *     <li>By executing a SQL {@code GROUP BY} statement</li>
      * </ul>
      *
@@ -256,11 +254,6 @@ public class FastBatchingCellReader implements CellReader {
 
             int failureCount = 0;
 
-            // Segments that have been retrieved from cache this cycle. Allows
-            // us to reduce calls to the external cache.
-            Map<SegmentHeader, SegmentBody> headerBodies =
-                new HashMap<SegmentHeader, SegmentBody>();
-
             // Load each suggested segment from cache, and place it in
             // thread-local cache. Note that this step can't be done by the
             // cacheMgr -- it's our cache.
@@ -279,121 +272,9 @@ public class FastBatchingCellReader implements CellReader {
                     ++failureCount;
                     continue;
                 }
-                headerBodies.put(header, body);
                 final SegmentWithData segmentWithData =
                     response.convert(header, body);
                 segmentWithData.getStar().register(segmentWithData);
-            }
-
-            // Perform each suggested rollup.
-            //
-            // TODO this could be improved.
-            // See http://jira.pentaho.com/browse/MONDRIAN-1195
-
-            // Rollups that succeeded. Will tell cache mgr to put the headers
-            // into the index and the header/bodies in cache.
-            final Map<SegmentHeader, SegmentBody> succeededRollups =
-                new HashMap<SegmentHeader, SegmentBody>();
-
-            for (final BatchLoader.RollupInfo rollup : response.rollups) {
-                // #104: never roll up a non-additive leaf aggregator
-                // (median/percentile) — a coarser grain cannot be derived
-                // from finer-grain sub-aggregates. Fall through to a
-                // fact-grain SQL load instead.
-                if (!rollup.measure.getAggregator().isRollupable()) {
-                    continue;
-                }
-                // Gather the required segments.
-                Map<SegmentHeader, SegmentBody> map =
-                    findResidentRollupCandidate(headerBodies, rollup);
-                if (map == null) {
-                    // None of the candidate segment-sets for this rollup was
-                    // all present in the cache.
-                    continue;
-                }
-                // #107 (CRITICAL double-count, defence-in-depth): the proposal
-                // side already drops full-count-bridge sources that collapse
-                // the bridge dimension; re-check here — symmetric to the #104
-                // guard above — so a fanned-out source can never be summed
-                // into a coarser grain even if a proposal slips through. Fall
-                // through to a fresh fact-grain SQL load (emitSymmetricAggregate).
-                if (RolapMeasureGroup.isFullCountBridgeMeasure(
-                        rollup.measure, rollup.measure.getStar())
-                    && BatchLoader.collapsesBridgeFanout(
-                        new ArrayList<SegmentHeader>(map.keySet()),
-                        rollup.constrainedColumnsBitKey,
-                        rollup.measure.getStar()))
-                {
-                    continue;
-                }
-
-                final Set<String> keepColumns = new HashSet<String>();
-                for (RolapStar.Column column : rollup.constrainedColumns) {
-                    keepColumns.add(
-                        column.getExpression().toSql());
-                }
-                Pair<SegmentHeader, SegmentBody> rollupHeaderBody =
-                    SegmentBuilder.rollup(
-                        map,
-                        keepColumns,
-                        rollup.constrainedColumnsBitKey,
-                        rollup.measure.getAggregator().getRollup(),
-                        rollup.measure.getDatatype());
-
-                final SegmentHeader header = rollupHeaderBody.left;
-                final SegmentBody body = rollupHeaderBody.right;
-
-                if (headerBodies.containsKey(header)) {
-                    // We had already created this segment, somehow.
-                    continue;
-                }
-
-                headerBodies.put(header, body);
-                succeededRollups.put(header, body);
-
-                final SegmentWithData segmentWithData =
-                    response.convert(header, body);
-
-                // Register this segment with the local star.
-                segmentWithData.getStar().register(segmentWithData);
-
-                // Make sure that the cache manager knows about this new
-                // segment. First thing we do is to add it to the index.
-                // Then we insert the segment body into the SlotFuture.
-                // This has to be done on the SegmentCacheManager's
-                // Actor thread to ensure thread safety.
-                if (!MondrianProperties.instance().DisableCaching.get()) {
-                    final Locus locus = Locus.peek();
-                    cacheMgr.execute(
-                        new SegmentCacheManager.Command<Void>() {
-                            public Void call() throws Exception {
-                                SegmentCacheIndex index =
-                                    cacheMgr.getIndexRegistry()
-                                        .getIndex(segmentWithData.getStar());
-                                if (index.getRevision()
-                                    != rollup.indexRevision)
-                                {
-                                    // There may have been a flush since the
-                                    // source segments were chosen. This query
-                                    // can use the rollup, later ones cannot.
-                                    return null;
-                                }
-                                index.add(
-                                    segmentWithData.getHeader(),
-                                    response.converterMap.get(
-                                        SegmentCacheIndexImpl
-                                        .makeConverterKey(
-                                            segmentWithData.getHeader())),
-                                    true);
-                                index.loadSucceeded(
-                                    segmentWithData.getHeader(), body);
-                                return null;
-                            }
-                            public Locus getLocus() {
-                                return locus;
-                            }
-                        });
-                }
             }
 
             // Wait for SQL statements to end -- but only if there are no
@@ -434,8 +315,6 @@ public class FastBatchingCellReader implements CellReader {
                     {
                         segmentWithData.getStar().register(segmentWithData);
                     }
-                    // TODO: also pass back SegmentHeader and SegmentBody,
-                    // and add these to headerBodies. Might help?
                 }
             }
 
@@ -468,7 +347,6 @@ public class FastBatchingCellReader implements CellReader {
                     + "Iteration #" + iteration
                     + "; request count " + cellRequests1.size()
                     + "; requested headers: " + response.cacheSegments.size()
-                    + "; requested rollups: " + response.rollups.size()
                     + "; requested SQL: "
                     + response.sqlSegmentMapFutures.size());
             }
@@ -480,63 +358,6 @@ public class FastBatchingCellReader implements CellReader {
         dirty = false;
         cellRequests.clear();
         return true;
-    }
-
-    /**
-     * Finds a segment-list among a list of candidate segment-lists
-     * for which the bodies of all segments are in cache. Returns a map
-     * from segment-to-body if found, or null if not found.
-     *
-     * @param headerBodies Cache of bodies previously retrieved from external
-     *                     cache
-     *
-     * @param rollup       Specifies what segments to roll up, and the
-     *                     target dimensionality
-     *
-     * @return Collection of segment headers and bodies suitable for rollup,
-     * or null
-     */
-    private Map<SegmentHeader, SegmentBody> findResidentRollupCandidate(
-        Map<SegmentHeader, SegmentBody> headerBodies,
-        BatchLoader.RollupInfo rollup)
-    {
-        candidateLoop:
-        for (List<SegmentHeader> headers : rollup.candidateLists) {
-            final Map<SegmentHeader, SegmentBody> map =
-                new HashMap<SegmentHeader, SegmentBody>();
-            for (SegmentHeader header : headers) {
-                SegmentBody body = loadSegmentFromCache(headerBodies, header);
-                if (body == null) {
-                    // To proceed with a candidate, require all headers to
-                    // be in cache.
-                    continue candidateLoop;
-                }
-                map.put(header, body);
-            }
-            return map;
-        }
-        return null;
-    }
-
-    private SegmentBody loadSegmentFromCache(
-        Map<SegmentHeader, SegmentBody> headerBodies,
-        SegmentHeader header)
-    {
-        SegmentBody body = headerBodies.get(header);
-        if (body != null) {
-            return body;
-        }
-        body = cacheMgr.compositeCache.get(header);
-        if (body == null) {
-            RolapStar star = cube.getSchema()
-                .getStar(header.rolapStarFactTableName);
-            if (star != null) {
-                cacheMgr.remove(star, header);
-            }
-            return null;
-        }
-        headerBodies.put(header, body);
-        return body;
     }
 
     /**
@@ -580,10 +401,6 @@ class BatchLoader {
     private final Map<SegmentHeader, Future<SegmentBody>> futures =
         new HashMap<SegmentHeader, Future<SegmentBody>>();
 
-    private final List<RollupInfo> rollups = new ArrayList<RollupInfo>();
-
-    private final Set<BitKey> rollupBitmaps = new HashSet<BitKey>();
-
     private final Map<List, SegmentBuilder.SegmentConverter> converterMap =
         new HashMap<List, SegmentBuilder.SegmentConverter>();
 
@@ -614,10 +431,6 @@ class BatchLoader {
 
         boolean success =
             loadFromCaches(request, key, converter);
-        // Skip the batch if we already have a rollup for it.
-        if (rollupBitmaps.contains(request.getConstrainedColumnsBitKey())) {
-            return;
-        }
 
         // As a last resort, we load from SQL.
         if (!success) {
@@ -715,235 +528,8 @@ class BatchLoader {
             }
             return true;
         }
-
-        // Try to roll up if the measure's rollup aggregator supports
-        // "fast" aggregation from raw objects.
-        //
-        // Do not try to roll up if this request has already chosen a rollup
-        // with the same target dimensionality. It is quite likely that the
-        // other rollup will satisfy this request, and it's complicated to be
-        // 100% sure. If we're wrong, we'll be back.
-
-        // Also make sure that we don't try to rollup a measure which
-        // doesn't support rollup from raw data, like a distinct count
-        // for example. Both the measure's aggregator and its rollup
-        // aggregator must support raw data aggregation. We call
-        // Aggregator.supportsFastAggregates() to verify.
-        if (MondrianProperties.instance()
-                .EnableInMemoryRollup.get()
-            // #104: non-additive leaf aggregators (median/percentile) are
-            // not rollupable — there is no median-of-medians. (They already
-            // fail supportsFastAggregates() below, but the explicit check
-            // states the intent and guards any future fast-aggregating yet
-            // non-rollupable aggregator.)
-            && measure.getAggregator().isRollupable()
-            && measure.getAggregator().supportsFastAggregates(
-                measure.getDatatype())
-            && measure.getAggregator().getRollup().supportsFastAggregates(
-                measure.getDatatype())
-            && !isRequestCoveredByRollups(request))
-        {
-            // Don't even bother doing a segment lookup if we can't
-            // rollup that measure.
-            final List<List<SegmentHeader>> rollup =
-                index.findRollupCandidates(
-                    schema.getName(),
-                    schema.getChecksum(),
-                    measure.getCubeName(),
-                    measure.getName(),
-                    star.getFactTable().getAlias(),
-                    request.getConstrainedColumnsBitKey(),
-                    mappedCellValues,
-                    // #106: key rollup-candidate lookup to the requesting
-                    // user's bound value too, so a rollup never reuses another
-                    // user's (or an unsecured) cached segment.
-                    mondrian.rolap.agg.SegmentCacheManager
-                        .withPredicateSecurityKey(
-                            AggregationKey.getCompoundPredicateStringList(
-                                star,
-                                key.getCompoundPredicateList()),
-                            measure, star));
-            // #107 (CRITICAL double-count): when the measure's measure group is
-            // secured by a FULL-COUNT <BridgeLink>, a fact row fans out over
-            // the bridge join, so a leaf segment grouped by the bridge
-            // dimension already holds one cell per (fact, owner) pairing.
-            // Rolling such a segment up across the bridge dimension SUMS those
-            // fan-out cells and double-counts shared fact rows (e.g. Alice
-            // 1300 + Bob 1500 + Carol 300 = 3100 instead of the deduped 1800).
-            // Drop any candidate whose source segments collapse a fan-out
-            // column the target no longer constrains; the request then falls
-            // through to a fresh fact-grain SQL load, which de-duplicates via
-            // emitSymmetricAggregate. WEIGHTED bridges roll up additively and
-            // stay eligible (hasFullCountBridge() is false for them).
-            // Mirrors the #104 non-rollupable guard above.
-            final List<List<SegmentHeader>> safeRollup =
-                excludeFullCountBridgeRollups(rollup, request, measure, star);
-            if (!safeRollup.isEmpty()) {
-                rollups.add(
-                    new RollupInfo(
-                        request,
-                        safeRollup,
-                        index.getRevision()));
-                rollupBitmaps.add(request.getConstrainedColumnsBitKey());
-                converterMap.put(
-                    SegmentCacheIndexImpl.makeConverterKey(request, key),
-                    new SegmentBuilder.StarSegmentConverter(
-                        measure,
-                        key.getCompoundPredicateList()));
-                return true;
-            }
-        }
         return false;
     }
-
-    /**
-     * #107: filters out in-memory rollup candidates that would double-count a
-     * full-count {@code <BridgeLink>}. Returns {@code rollup} unchanged for
-     * any measure group without a full-count bridge (the common case — no
-     * overhead, no behaviour change), and for weighted bridges (which roll up
-     * additively). Otherwise drops every candidate source-segment set in which
-     * a source segment is constrained on a bridge fan-out column that the
-     * target request no longer constrains — i.e. the rollup collapses or
-     * coarsens the bridge dimension, which a naive SUM cannot do correctly.
-     *
-     * @param rollup  candidate source-segment sets from the rollup planner
-     * @param request the (coarser) target cell request
-     * @param measure the measure being rolled up
-     * @param star    the star owning the segments
-     * @return the safe subset of {@code rollup} (possibly empty)
-     */
-    static List<List<SegmentHeader>> excludeFullCountBridgeRollups(
-        final List<List<SegmentHeader>> rollup,
-        final CellRequest request,
-        final RolapStar.Measure measure,
-        final RolapStar star)
-    {
-        if (!RolapMeasureGroup.isFullCountBridgeMeasure(measure, star)) {
-            return rollup;
-        }
-        final BitKey targetCols = request.getConstrainedColumnsBitKey();
-        final List<List<SegmentHeader>> safe =
-            new ArrayList<List<SegmentHeader>>();
-        for (List<SegmentHeader> candidateSet : rollup) {
-            if (!collapsesBridgeFanout(candidateSet, targetCols, star)) {
-                safe.add(candidateSet);
-            }
-        }
-        return safe;
-    }
-
-    /**
-     * #107: whether any source segment in {@code candidateSet} is constrained
-     * on a bridge fan-out column ({@link RolapStar.Column#isBridgeFanoutReached})
-     * that the target rollup ({@code targetCols}) no longer constrains — i.e.
-     * the rollup would aggregate fan-out cells away and double-count.
-     */
-    static boolean collapsesBridgeFanout(
-        final List<SegmentHeader> candidateSet,
-        final BitKey targetCols,
-        final RolapStar star)
-    {
-        for (SegmentHeader source : candidateSet) {
-            final BitKey sourceCols = source.getConstrainedColumnsBitKey();
-            for (int bit : sourceCols) {
-                if (targetCols.get(bit)) {
-                    // The target still constrains this column at the same
-                    // grain — the bridge dimension is preserved, not collapsed.
-                    continue;
-                }
-                if (bit < 0 || bit >= star.getColumnCount()) {
-                    // Out-of-range bit (e.g. a measure position) — not a
-                    // constrained dimension column; cannot be a fan-out grain.
-                    continue;
-                }
-                final RolapStar.Column col = star.getColumn(bit);
-                if (col != null && col.isBridgeFanoutReached()) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-      /**
-       * Checks if the request can be satisfied by a rollup already in place
-       * and moves that rollup to the top of the list if not there.
-       */
-      private boolean isRequestCoveredByRollups(CellRequest request) {
-          BitKey bitKey = request.getConstrainedColumnsBitKey();
-          if (!rollupBitmaps.contains(bitKey)) {
-              return false;
-          }
-          List<SegmentHeader> firstOkList = null;
-          for (RollupInfo rollupInfo : rollups) {
-              if (!rollupInfo.constrainedColumnsBitKey.equals(bitKey)) {
-                  continue;
-              }
-              int candidateListsIdx = 0;
-              // bitkey is the same, are the constrained values compatible?
-              candidatesLoop:
-                  for (List<SegmentHeader> candList
-                      : rollupInfo.candidateLists)
-                  {
-                      for (SegmentHeader header : candList) {
-                          if (headerCoversRequest(header, request)) {
-                              firstOkList = candList;
-                              break candidatesLoop;
-                          }
-                      }
-                      candidateListsIdx++;
-                  }
-              if (firstOkList != null) {
-                  if (candidateListsIdx > 0) {
-                      // move good candidate list to first position
-                      rollupInfo.candidateLists.remove(candidateListsIdx);
-                      rollupInfo.candidateLists.set(0, firstOkList);
-                  }
-                  return true;
-              }
-          }
-          return false;
-      }
-
-      /**
-       * Check constraint compatibility
-       */
-      private boolean headerCoversRequest(
-          SegmentHeader header,
-          CellRequest request)
-      {
-          BitKey bitKey = request.getConstrainedColumnsBitKey();
-          assert header.getConstrainedColumnsBitKey().cardinality()
-                >= bitKey.cardinality();
-          BitKey headerBitKey = header.getConstrainedColumnsBitKey();
-          // get all constrained values for relevant bitKey positions
-          List<SortedSet<Comparable>> headerValues =
-              new ArrayList<SortedSet<Comparable>>(bitKey.cardinality());
-          Map<Integer, Integer> valueIndexes = new HashMap<Integer, Integer>();
-          int relevantCCIdx = 0, keyValuesIdx = 0;
-          for (int bitPos : headerBitKey) {
-              if (bitKey.get(bitPos)) {
-                  headerValues.add(
-                      header.getConstrainedColumns().get(relevantCCIdx).values);
-                  valueIndexes.put(bitPos, keyValuesIdx++);
-              }
-              relevantCCIdx++;
-          }
-          assert request.getConstrainedColumns().length
-              == request.getSingleValues().length;
-          // match header constraints against request values
-          for (int i = 0; i < request.getConstrainedColumns().length; i++) {
-              RolapStar.Column col = request.getConstrainedColumns()[i];
-              Integer valueIdx = valueIndexes.get(col.getBitPosition());
-              if (headerValues.get(valueIdx) != null
-                  && !headerValues.get(valueIdx).contains(
-                      request.getSingleValues()[i]))
-              {
-                return false;
-              }
-          }
-          return true;
-      }
 
     private void loadFromSql(
         final CellRequest request,
@@ -1041,7 +627,6 @@ class BatchLoader {
         return new LoadBatchResponse(
             cellRequests,
             new ArrayList<SegmentHeader>(cacheHeaders),
-            rollups,
             converterMap,
             segmentMapFutures,
             futures);
@@ -1219,31 +804,9 @@ class BatchLoader {
 
     private static final Logger BATCH_LOGGER = LoggerFactory.getLogger(Batch.class);
 
-    public static class RollupInfo {
-        final RolapStar.Column[] constrainedColumns;
-        final BitKey constrainedColumnsBitKey;
-        final RolapStar.Measure measure;
-        final List<List<SegmentHeader>> candidateLists;
-        /** Revision of the segment index when the candidates were chosen. */
-        final int indexRevision;
-
-        RollupInfo(
-            CellRequest request,
-            List<List<SegmentHeader>> candidateLists,
-            int indexRevision)
-        {
-            this.candidateLists = candidateLists;
-            this.indexRevision = indexRevision;
-            constrainedColumns = request.getConstrainedColumns();
-            constrainedColumnsBitKey = request.getConstrainedColumnsBitKey();
-            measure = request.getMeasure();
-        }
-    }
-
     /**
      * Request sent from cache manager to a worker to load segments into
-     * the cache, create segments by rolling up, and to wait for segments
-     * being loaded via SQL.
+     * the cache, and to wait for segments being loaded via SQL.
      */
     static class LoadBatchResponse {
         /**
@@ -1263,18 +826,9 @@ class BatchLoader {
 
         /**
          * List of cell requests that will be satisfied by segments we are
-         * trying to load from the cache (or create by rolling up).
+         * trying to load from the cache.
          */
         final List<CellRequest> cellRequests;
-
-        /**
-         * List of segments to be created from segments in the cache, provided
-         * that the cache segments come through.
-         *
-         * <p>If they do not, we will need to tell the cache manager to remove
-         * the pending segments.</p>
-         */
-        final List<RollupInfo> rollups;
 
         final Map<List, SegmentBuilder.SegmentConverter> converterMap;
 
@@ -1283,7 +837,6 @@ class BatchLoader {
         LoadBatchResponse(
             List<CellRequest> cellRequests,
             List<SegmentHeader> cacheSegments,
-            List<RollupInfo> rollups,
             Map<List, SegmentBuilder.SegmentConverter> converterMap,
             List<Future<Map<Segment, SegmentWithData>>> sqlSegmentMapFutures,
             Map<SegmentHeader, Future<SegmentBody>> futures)
@@ -1291,7 +844,6 @@ class BatchLoader {
             this.cellRequests = cellRequests;
             this.sqlSegmentMapFutures = sqlSegmentMapFutures;
             this.cacheSegments = cacheSegments;
-            this.rollups = rollups;
             this.converterMap = converterMap;
             this.futures = futures;
         }

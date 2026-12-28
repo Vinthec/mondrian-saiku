@@ -13,16 +13,12 @@ import mondrian.olap.*;
 import mondrian.olap.CacheControl.CellRegion;
 import mondrian.rolap.agg.SegmentCacheWorker;
 import mondrian.spi.Dialect;
-import mondrian.spi.SegmentBody;
 import mondrian.spi.SegmentCache;
 import mondrian.spi.SegmentHeader;
 import mondrian.test.*;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -1522,87 +1518,6 @@ public class CacheControlTest extends FoodMartTestCase {
             } finally {
                 RolapUtil.setHook(null);
             }
-        }
-    }
-
-    /**
-     * Tests that a segment rolled up from segments that are flushed in the
-     * meantime is not kept.
-     *
-     * <p>The flush is issued when the query reads the source segment from the
-     * cache.</p>
-     */
-    public void testFlushWhileRollingUp() throws Exception {
-        if (propSaver.props.DisableCaching.get()
-            || !propSaver.props.EnableInMemoryRollup.get())
-        {
-            return;
-        }
-        final TestContext testContext = getTestContext();
-        flushCache(testContext);
-        final CacheControl cacheControl =
-            testContext.getConnection().getCacheControl(null);
-        final CellRegion region =
-            cacheControl.createMeasuresRegion(salesCube(testContext));
-        testContext.executeQuery(
-            "select {[Measures].[Unit Sales]} on columns,\n"
-            + " {[Gender].[F], [Gender].[M]}\n"
-            + " * {[Marital Status].[M], [Marital Status].[S]} on rows\n"
-            + "from [Sales]");
-
-        final AtomicInteger flushCount = new AtomicInteger();
-        final SegmentCache flushingCache =
-            (SegmentCache) Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] {SegmentCache.class},
-                new InvocationHandler() {
-                    public Object invoke(
-                        Object proxy, Method method, Object[] args)
-                    {
-                        if (method.getName().equals("get")
-                            && flushCount.compareAndSet(0, 1))
-                        {
-                            // The body has been read when the flush happens.
-                            final SegmentBody body = memoryCache(testContext)
-                                .get((SegmentHeader) args[0]);
-                            cacheControl.flush(region);
-                            return body;
-                        }
-                        if (method.getName().equals("getSegmentHeaders")) {
-                            return Collections.emptyList();
-                        }
-                        return method.getReturnType() == boolean.class
-                            ? false
-                            : null;
-                    }
-                });
-        final SegmentCacheWorker worker =
-            new SegmentCacheWorker(flushingCache, null);
-        final List<SegmentCacheWorker> workers =
-            MondrianServer.forConnection(testContext.getConnection())
-                .getAggregationManager().cacheMgr.segmentCacheWorkers;
-        final AtomicInteger loadCount = new AtomicInteger();
-        RolapUtil.setHook(
-            new RolapUtil.ExecuteQueryHook() {
-                public void onExecuteQuery(String sql) {
-                    if (sql.toLowerCase().contains("sum(")) {
-                        loadCount.incrementAndGet();
-                    }
-                }
-            });
-        workers.add(0, worker);
-        try {
-            genderQuery(testContext).call();
-        } finally {
-            workers.remove(worker);
-        }
-        try {
-            assertEquals("query did not roll up", 1, flushCount.get());
-            assertEquals("query did not roll up", 0, loadCount.get());
-            genderQuery(testContext).call();
-            assertEquals("flushed data was used", 1, loadCount.get());
-        } finally {
-            RolapUtil.setHook(null);
         }
     }
 
