@@ -172,7 +172,11 @@ public class RolapNativeSql {
                 AggStar.Table.Column aggColumn = aggStar.lookupColumn(bitPos);
                 exprInner = aggColumn.generateExprString(sqlQuery);
             } else {
-                exprInner = measure.getExpr().toSql();
+                // A count without an expression counts rows.
+                exprInner =
+                    measure.getExpr() == null
+                        ? "*"
+                        : measure.getExpr().toSql();
             }
 
             String expr = measure.getAggregator().getExpression(exprInner);

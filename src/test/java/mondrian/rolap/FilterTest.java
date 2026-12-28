@@ -10,6 +10,7 @@
 package mondrian.rolap;
 
 import mondrian.olap.MondrianProperties;
+import mondrian.olap.Util;
 import mondrian.rolap.sql.MemberListCrossJoinArg;
 import mondrian.spi.Dialect;
 import mondrian.test.SqlPattern;
@@ -660,6 +661,33 @@ public class FilterTest extends BatchTestCase {
             + "where ([Time].[1997])",
             null,
             requestFreshConnection);
+    }
+
+    /** A count without a column counts rows, in SQL too. */
+    public void testNativeFilterByCountOfRows() {
+        propSaver.set(propSaver.props.EnableNativeFilter, true);
+        getTestContext().withSubstitution(
+            new Util.Function1<String, String>() {
+                public String apply(String schema) {
+                    return schema.replaceFirst(
+                        "<Measure name='Unit Sales' column='unit_sales'",
+                        "<Measure name='Rows' aggregator='count'/>\n"
+                        + "<Measure name='Unit Sales' column='unit_sales'");
+                }
+            }).assertQueryReturns(
+            "select {[Measures].[Rows]} on 0,\n"
+            + " Filter([Product].[Product Family].Members,"
+            + " [Measures].[Rows] > 10000) on 1\n"
+            + "from [Sales]",
+            "Axis #0:\n"
+            + "{}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Rows]}\n"
+            + "Axis #2:\n"
+            + "{[Product].[Products].[Food]}\n"
+            + "{[Product].[Products].[Non-Consumable]}\n"
+            + "Row #0: 62,445\n"
+            + "Row #1: 16,414\n");
     }
 
     /**
