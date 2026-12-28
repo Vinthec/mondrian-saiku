@@ -2121,6 +2121,17 @@ public class UndefinedCellTest extends FoodMartTestCase {
         }
     }
 
+    /**
+     * If the first condition is unknown, the second one is read, for all days
+     * at once. The query would otherwise fail, because it takes too many passes.
+     */
+    public void testLoadingAfterUnknownCondition() {
+        getTestContext().flushSchemaCache();
+        assertUnknown(
+            "Max(" + MONTH + ".Children, Iif([Measures].[Target] > 5 AND "
+            + SALES + " > 5, 1, 0))");
+    }
+
     /** Number of SQL queries that load cells, if there are none in cache. */
     private int countSql(String mdx) {
         final TestContext context = getTestContext();

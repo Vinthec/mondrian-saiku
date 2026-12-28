@@ -409,6 +409,11 @@ public class RolapEvaluator implements Evaluator {
     /**
      * Evaluates an expression without any effect on the current one.
      *
+     * <p>If the expression has all its cells, it may be undefined even though
+     * others have cells to load. A function that then reads more, such as the
+     * second operand of AND, does so at once for every element of a set.
+     * Otherwise it would take one more pass over the query for each of them.
+     *
      * @param expression Expression
      * @return Value and side effects
      */
@@ -417,6 +422,7 @@ public class RolapEvaluator implements Evaluator {
         final boolean emptyCounted = root.emptyCounted;
         root.undefined = null;
         root.emptyCounted = false;
+        final int missCount = cellReader.getMissCount();
         final int savepoint = savepoint();
         try {
             Object value = expression.get();
@@ -425,7 +431,10 @@ public class RolapEvaluator implements Evaluator {
             {
                 value = null;
             }
-            return new Evaluation(value, undefinedSoFar(), root.emptyCounted);
+            return new Evaluation(
+                value,
+                cellReader.getMissCount() == missCount ? root.undefined : null,
+                root.emptyCounted);
         } catch (RuntimeException | AssertionError e) {
             if (!isDueToUndefined(e)) {
                 throw e;
