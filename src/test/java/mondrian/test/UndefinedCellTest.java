@@ -1713,6 +1713,25 @@ public class UndefinedCellTest extends FoodMartTestCase {
         }
     }
 
+    /** An aggregate over the slicer does not depend on what was read before. */
+    public void testReasonInSlicer() {
+        final Result result = getTestContext().executeQuery(
+            "with member [Measures].[Before] as\n"
+            + "  [Measures].[Least Units] - " + TARGET + "\n"
+            + "member [Measures].[After] as\n"
+            + "  " + TARGET + " - [Measures].[Least Units]\n"
+            + "select {" + TARGET + ", [Measures].[Before], [Measures].[After]} on 0\n"
+            + "from [Sales and Targets] where " + EMPTY_MONTH + ".Children");
+        assertEquals(
+            Undefined.UNKNOWN,
+            result.getCell(new int[] {0}).getUndefined());
+        for (int i = 1; i < 3; i++) {
+            assertEquals(
+                Undefined.NO_VALUE,
+                result.getCell(new int[] {i}).getUndefined());
+        }
+    }
+
     /** Contains June for certain, and may contain the days. */
     private static final String UNCERTAIN_SLICER =
         "Filter({" + BAKING_DAY + ", " + OTHER_DAY + ", " + MONTH + "}, "

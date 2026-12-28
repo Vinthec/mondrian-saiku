@@ -1082,10 +1082,14 @@ public class RolapEvaluator implements Evaluator {
         final int savepoint = savepoint();
         maxSolveMember.setContextIn(this);
         final Calc calc = maxSolveMember.getCompiledExpression(root);
+        // What the enclosing expression has read so far does not matter to the
+        // expression of the member.
+        final Undefined outer = beginOperation();
         final Object o;
         try {
             o = calc.evaluate(this);
         } finally {
+            endOperation(outer);
             restore(savepoint);
         }
         if (o == Util.nullValue) {
