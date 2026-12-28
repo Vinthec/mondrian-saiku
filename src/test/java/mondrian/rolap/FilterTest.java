@@ -1156,6 +1156,52 @@ public class FilterTest extends BatchTestCase {
                 new SqlPattern(Dialect.DatabaseProduct.MYSQL, sql, null)
             });
     }
+
+    /**
+     * A condition or a sort key is computed on the fact table of its measures,
+     * even if the query has measures of another one.
+     */
+    public void testNativeOnTwoFactTables() {
+        final TestContext context = getTestContext();
+        final String set =
+            "Crossjoin([Product].[Product Family].Members, [Time].[Quarter].Members)";
+        final String columns =
+            "Axis #0:\n"
+            + "{}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Store Sales]}\n"
+            + "{[Measures].[Warehouse Sales]}\n"
+            + "Axis #2:\n";
+        for (boolean isNative : new boolean[] {true, false}) {
+            propSaver.set(propSaver.props.EnableNativeFilter, isNative);
+            propSaver.set(propSaver.props.EnableNativeTopCount, isNative);
+            context.assertQueryReturns(
+                "select {[Measures].[Store Sales], [Measures].[Warehouse Sales]} on 0,\n"
+                + "  Filter(" + set + ", [Measures].[Store Sales] > 100000) on 1\n"
+                + "from [Warehouse and Sales]",
+                columns
+                + "{[Product].[Products].[Food], [Time].[Time].[1997].[Q1]}\n"
+                + "{[Product].[Products].[Food], [Time].[Time].[1997].[Q3]}\n"
+                + "{[Product].[Products].[Food], [Time].[Time].[1997].[Q4]}\n"
+                + "Row #0: 101,261.32\n"
+                + "Row #0: 35,511.054\n"
+                + "Row #1: 101,807.60\n"
+                + "Row #1: 40,684.968\n"
+                + "Row #2: 110,530.67\n"
+                + "Row #2: 31,752.582\n");
+            context.assertQueryReturns(
+                "select {[Measures].[Store Sales], [Measures].[Warehouse Sales]} on 0,\n"
+                + "  TopCount(" + set + ", 2, [Measures].[Warehouse Sales]) on 1\n"
+                + "from [Warehouse and Sales]",
+                columns
+                + "{[Product].[Products].[Food], [Time].[Time].[1997].[Q3]}\n"
+                + "{[Product].[Products].[Food], [Time].[Time].[1997].[Q1]}\n"
+                + "Row #0: 101,807.60\n"
+                + "Row #0: 40,684.968\n"
+                + "Row #1: 101,261.32\n"
+                + "Row #1: 35,511.054\n");
+        }
+    }
 }
 
 // End FilterTest.java

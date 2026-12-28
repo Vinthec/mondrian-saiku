@@ -19,6 +19,7 @@ import mondrian.rolap.sql.SqlQuery;
 import mondrian.spi.Dialect;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -44,24 +45,19 @@ public class RolapNativeSql {
     /**
      * We remember one of the measures so we can generate
      * the constraints from RolapAggregationManager. Also
-     * make sure all measures live in the same star.
+     * make sure all measures live in the same measure group, because the
+     * expression is evaluated on the fact table of that group.
      *
      * @see RolapAggregationManager#makeRequest(RolapEvaluator)
      */
     private boolean saveStoredMeasure(RolapStoredMeasure m) {
-        if (storedMeasure != null) {
-            RolapStar star1 = getStar(storedMeasure);
-            RolapStar star2 = getStar(m);
-            if (star1 != star2) {
-                return false;
-            }
+        if (storedMeasure != null
+            && storedMeasure.getMeasureGroup() != m.getMeasureGroup())
+        {
+            return false;
         }
         this.storedMeasure = m;
         return true;
-    }
-
-    private RolapStar getStar(RolapStoredMeasure m) {
-        return m.getStarMeasure().getStar();
     }
 
     /**
@@ -704,6 +700,23 @@ public class RolapNativeSql {
 
     public RolapStoredMeasure getStoredMeasure() {
         return storedMeasure;
+    }
+
+    /**
+     * Returns the measure groups whose facts a set has to be joined to, if it
+     * is filtered or sorted by the expression: only the one that the expression
+     * reads, whatever other measures the query has.
+     *
+     * @param queryMeasureGroupList Measure groups that the query uses
+     * @return Measure group of the measures of the expression; those of the
+     *   query if it has no measure
+     */
+    List<RolapMeasureGroup> getMeasureGroupList(
+        List<RolapMeasureGroup> queryMeasureGroupList)
+    {
+        return storedMeasure == null
+            ? queryMeasureGroupList
+            : Collections.singletonList(storedMeasure.getMeasureGroup());
     }
 
 }

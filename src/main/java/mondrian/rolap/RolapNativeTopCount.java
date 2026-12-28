@@ -333,7 +333,8 @@ public class RolapNativeTopCount extends RolapNativeSet {
             TupleConstraint constraint =
                 new TopCountConstraint(
                     count, combinedArgs, evaluator,
-                    measureGroupList, orderByExpr, ascending, emptyCounts);
+                    sql.getMeasureGroupList(measureGroupList),
+                    orderByExpr, ascending, emptyCounts);
             SetEvaluator sev =
                 emptyCounts
                     ? new TopPositiveEvaluator(

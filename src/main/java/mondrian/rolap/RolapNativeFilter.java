@@ -259,7 +259,10 @@ public class RolapNativeFilter extends RolapNativeSet {
 
             TupleConstraint constraint =
                 new FilterConstraint(
-                    combinedArgs, evaluator, measureGroupList, filterExpr);
+                    combinedArgs,
+                    evaluator,
+                    sql.getMeasureGroupList(measureGroupList),
+                    filterExpr);
             return new SetEvaluator(
                 cjArgs, evaluator.getSchemaReader(), constraint);
         } finally {
