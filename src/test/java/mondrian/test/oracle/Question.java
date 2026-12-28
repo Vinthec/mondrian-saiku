@@ -1,0 +1,280 @@
+/*
+// This software is subject to the terms of the Eclipse Public License v1.0
+// Agreement, available at the following URL:
+// http://www.eclipse.org/legal/epl-v10.html.
+// You must accept the terms of that agreement to use this software.
+//
+// All Rights Reserved.
+*/
+package mondrian.test.oracle;
+
+import mondrian.test.oracle.Calculator.*;
+import mondrian.test.oracle.Formula.*;
+import mondrian.test.oracle.SmallCube.*;
+
+import java.util.*;
+
+/**
+ * Question about a {@link SmallCube}, drawn at random. It can be asked in MDX,
+ * and answered by {@link Calculator}.
+ */
+final class Question {
+    private static final String FORMULA = "[Measures].[Formula]";
+    private static final String KEY = "[Measures].[Key]";
+
+    /** One level, or a level of each dimension. */
+    private final List<Level> levels = new ArrayList<Level>();
+    private final List<Member> slicer = new ArrayList<Member>();
+    private final List<Measure> measures = new ArrayList<Measure>();
+    private Formula formula;
+    private Condition filter;
+    private Formula key;
+    private boolean top;
+    private int limit;
+    private boolean nonEmpty;
+
+    private final SmallCube cube;
+    private final Random random;
+
+    private Question(SmallCube cube, Random random) {
+        this.cube = cube;
+        this.random = random;
+    }
+
+    static Question draw(SmallCube cube, Random random) {
+        final Question question = new Question(cube, random);
+        question.draw();
+        return question;
+    }
+
+    private void draw() {
+        final Level time = pick(Level.QUARTER, Level.MONTH, Level.DAY);
+        final Level product = pick(Level.CATEGORY, Level.PRODUCT);
+        switch (random.nextInt(3)) {
+        case 0:
+            levels.add(time);
+            drawSlicer(product);
+            break;
+        case 1:
+            levels.add(product);
+            drawSlicer(time);
+            break;
+        default:
+            levels.add(time);
+            levels.add(product);
+        }
+        // A formula that somebody wrote may keep a row that has no facts, so
+        // NON EMPTY is drawn with stored measures only.
+        nonEmpty = random.nextInt(4) == 0;
+        if (nonEmpty) {
+            measures.add(pick(Measure.values()));
+        } else {
+            measures.addAll(Arrays.asList(Measure.values()));
+            formula = drawFormula(3);
+        }
+        if (random.nextInt(3) == 0) {
+            filter = drawCondition(2);
+        }
+        if (random.nextInt(2) == 0) {
+            key = drawFormula(2);
+            top = random.nextBoolean();
+            limit = 1 + random.nextInt(8);
+        }
+    }
+
+    private <T> T pick(T... values) {
+        return values[random.nextInt(values.length)];
+    }
+
+    /** Nothing, one member, or several. */
+    private void drawSlicer(Level level) {
+        final List<Member> members =
+            new ArrayList<Member>(cube.members(level));
+        Collections.shuffle(members, random);
+        slicer.addAll(
+            members.subList(0, Math.min(random.nextInt(4), members.size())));
+    }
+
+    private Formula drawFormula(int depth) {
+        if (depth == 0 || random.nextInt(4) == 0) {
+            return random.nextInt(4) == 0
+                ? Formula.constant(pick(-3, 0, 1, 2, 5))
+                : Formula.measure(pick(Measure.values()));
+        }
+        switch (random.nextInt(8)) {
+        case 0:
+            return Formula.iif(
+                drawCondition(depth - 1),
+                drawFormula(depth - 1),
+                drawFormula(depth - 1));
+        case 1:
+            // Of the dimension that is on the axis: a set function changes the
+            // current member, not the slicer.
+            return Formula.ofSet(
+                pick(SetFunction.values()),
+                levels.get(0).isTime() ? Level.MONTH : Level.CATEGORY,
+                drawFormula(depth - 1));
+        default:
+            final char operator = pick('+', '-', '*', '/');
+            return Formula.operation(
+                operator,
+                drawFormula(depth - 1),
+                // Without divisions by zero, no value of a dense cube is
+                // undefined.
+                operator == '/' && cube.isDense()
+                    ? Formula.measure(pick(Measure.values()))
+                    : drawFormula(depth - 1));
+        }
+    }
+
+    private Condition drawCondition(int depth) {
+        if (depth == 0 || random.nextInt(2) == 0) {
+            return random.nextInt(5) == 0
+                ? Condition.isEmpty(pick(Measure.values()))
+                : Condition.compare(
+                    pick("=", "<>", "<", "<=", ">", ">="),
+                    drawFormula(1),
+                    drawFormula(random.nextInt(2)));
+        }
+        return random.nextInt(4) == 0
+            ? Condition.not(drawCondition(depth - 1))
+            : Condition.junction(
+                random.nextBoolean(),
+                drawCondition(depth - 1),
+                drawCondition(depth - 1));
+    }
+
+    String toMdx() {
+        final StringBuilder with = new StringBuilder();
+        final List<String> columns = new ArrayList<String>();
+        for (Measure measure : measures) {
+            columns.add(measure.toMdx());
+        }
+        if (formula != null) {
+            columns.add(FORMULA);
+            with.append("  MEMBER ").append(FORMULA).append(" AS ")
+                .append(formula.toMdx()).append("\n");
+        }
+        final List<String> sets = new ArrayList<String>();
+        for (Level level : levels) {
+            sets.add(level.toMdx() + ".Members");
+        }
+        String set = sets.size() == 1
+            ? sets.get(0)
+            : "Crossjoin(" + sets.get(0) + ", " + sets.get(1) + ")";
+        if (filter != null) {
+            set = "Filter(" + set + ", " + filter.toMdx() + ")";
+        }
+        if (key != null) {
+            with.append("  MEMBER ").append(KEY).append(" AS ")
+                .append(key.toMdx()).append("\n");
+            set = (top ? "TopCount(" : "BottomCount(") + set + ", " + limit
+                + ", " + KEY + ")";
+        }
+        final List<String> where = new ArrayList<String>();
+        for (Member member : slicer) {
+            where.add(member.uniqueName);
+        }
+        return (with.length() == 0 ? "" : "WITH\n" + with)
+            + "SELECT " + braces(columns) + " ON COLUMNS,\n  "
+            + (nonEmpty ? "NON EMPTY " : "") + set + " ON ROWS\nFROM ["
+            + SmallCube.NAME + "]"
+            + (where.isEmpty() ? "" : "\nWHERE " + braces(where));
+    }
+
+    private static String braces(List<String> list) {
+        final String s = list.toString();
+        return "{" + s.substring(1, s.length() - 1) + "}";
+    }
+
+    Answer answer(final Calculator calculator) {
+        final Context context =
+            calculator.makes(Mistake.SLICER_IGNORED)
+            ? Context.ALL
+            : Context.ALL.with(slicer);
+        List<Row> rows = new ArrayList<Row>();
+        for (Member member : cube.members(levels.get(0))) {
+            final Row row = new Row(context).with(member);
+            if (levels.size() == 1) {
+                rows.add(row);
+            } else {
+                for (Member member1 : cube.members(levels.get(1))) {
+                    rows.add(row.with(member1));
+                }
+            }
+        }
+        for (Iterator<Row> it = rows.iterator(); it.hasNext();) {
+            final Row row = it.next();
+            if (filter != null
+                && !Boolean.TRUE.equals(
+                    filter.evaluate(calculator, row.context))
+                || calculator.makes(Mistake.MEMBERS_WITHOUT_FACTS_LEFT_OUT)
+                && !calculator.hasFacts(row.context))
+            {
+                it.remove();
+            }
+        }
+        if (key != null) {
+            // The sort is stable: elements of the same key keep their order.
+            Collections.sort(
+                rows,
+                new Comparator<Row>() {
+                    public int compare(Row row0, Row row1) {
+                        return compareKeys(
+                            key.evaluate(calculator, row0.context),
+                            key.evaluate(calculator, row1.context));
+                    }
+                });
+            rows = rows.subList(0, Math.min(limit, rows.size()));
+        }
+        final Answer answer = new Answer();
+        for (Row row : rows) {
+            final List<Value> values = new ArrayList<Value>();
+            boolean empty = true;
+            for (Measure measure : measures) {
+                final Value value = calculator.read(measure, row.context);
+                empty &= value.isEmpty();
+                values.add(value);
+            }
+            if (formula != null) {
+                values.add(formula.evaluate(calculator, row.context));
+            }
+            if (!(nonEmpty && empty)) {
+                answer.add(row.names, values);
+            }
+        }
+        return answer;
+    }
+
+    private int compareKeys(Value value0, Value value1) {
+        if (!value0.isDefined() || !value1.isDefined()) {
+            return Boolean.compare(!value0.isDefined(), !value1.isDefined());
+        }
+        final int c = Double.compare(value0.number + 0d, value1.number + 0d);
+        return top ? -c : c;
+    }
+
+    /** Position of the axis, and what its cells are about. */
+    private static final class Row {
+        private final List<String> names;
+        private final Context context;
+
+        Row(Context context) {
+            this(Collections.<String>emptyList(), context);
+        }
+
+        private Row(List<String> names, Context context) {
+            this.names = names;
+            this.context = context;
+        }
+
+        Row with(Member member) {
+            final List<String> list = new ArrayList<String>(names);
+            list.add(member.uniqueName);
+            return new Row(
+                list, context.with(Collections.singletonList(member)));
+        }
+    }
+}
+
+// End Question.java
