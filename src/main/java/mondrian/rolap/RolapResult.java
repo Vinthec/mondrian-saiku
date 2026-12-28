@@ -141,16 +141,10 @@ public class RolapResult extends ResultBase {
             // query, then the default Member is used which is like putting
             // the Member in the Slicer.
             //
-            // Special Dimensions:
-            // There are 2 special dimensions.
-            // The first is the Time dimension. If in a schema there is
-            // no ALL Member, then Whatever happens to be the default
-            // Member is used if Time Members are not explicitly set
-            // in the query.
-            // The second is the Measures dimension. This dimension
-            // NEVER has an ALL Member. A cube's default Measure is set
-            // by convention - its simply the first Measure defined in the
-            // cube.
+            // Special Dimension:
+            // The Measures dimension NEVER has an ALL Member. A cube's default
+            // Measure is set by convention - its simply the first Measure
+            // defined in the cube.
             //
             // First a RolapEvaluator is created. During its creation,
             // it gets a Member from each Hierarchy. Each Member is the
@@ -162,82 +156,31 @@ public class RolapResult extends ResultBase {
             // use can cause evaluation issues (seemingly strange evaluation
             // results).
             //
-            // Next, load all root Members for Hierarchies that have no ALL
-            // Member and load ALL Members that are not the default Member.
+            // An axis is evaluated once, in that context. A function that leaves
+            // out what has no facts, since the query might not show it, has to
+            // look further by itself, because another axis might show another
+            // Member of that Hierarchy. See CrossJoinFunDef.nonEmptyList() and
+            // SqlConstraintUtils.addContextConstraint().
             //
-            // Determine the Members of the Slicer axis (Step 1 above).  Any
-            // Members found are added to the AxisMember object. If one of these
+            // Determine the Members of the Slicer axis. If one of these
             // Members happens to be a Measure, then the Slicer is explicitly
             // specifying the query's Measure and this should be put into the
             // evaluator's context (replacing the default Measure which just
             // happens to be the first Measure defined in the cube).  Other
-            // Members found in the AxisMember object are also placed into the
-            // evaluator's context since these also are explicitly specified.
-            // Also, any other Members in the AxisMember object which have the
-            // same Hierarchy as Members in the list of root Members for
-            // Hierarchies that have no ALL Member, replace those Members - they
-            // Slicer has explicitly determined which ones to use. The
-            // AxisMember object is now cleared.
+            // Members are also placed into the evaluator's context since these
+            // also are explicitly specified.
             // The Slicer does not depend upon the other Axes, but the other
             // Axes depend upon both the Slicer and each other.
             //
-            // The AxisMember object also checks if the number of Members
-            // exceeds the ResultLimit property throwing a
-            // TotalMembersLimitExceeded Exception if it does.
-            //
-            // For all non-Slicer axes, the Members are determined (Step 1
-            // above). If a Measure is found in the AxisMember, then an
-            // Axis is explicitly specifying a Measure.
-            // If any Members in the AxisMember object have the same Hierarchy
-            // as a Member in the set of root Members for Hierarchies that have
-            // no ALL Member, then replace those root Members with the Member
-            // from the AxisMember object. In this case, again, a Member
-            // was explicitly specified in an Axis. If this replacement
-            // occurs, then one must redo this step with the new Members.
-            //
-            // Now Step 3 above is done. First to the Slicer Axis and then
-            // to the other Axes. Here the Axes are actually generated.
-            // If a Member of an Axis is an Calculated Member (and the
-            // Calculated Member is not a Member of the Measure Hierarchy),
-            // then find the Dimension associated with the Calculated
-            // Member and remove Members with the same Dimension in the set of
-            // root Members for Hierarchies that have no ALL Member.
-            // This is done because via the Calculated Member the Member
-            // was implicitly specified in the query. If this removal occurs,
-            // then the Axes must be re-evaluated repeating Step 3.
+            // Then all axes are evaluated until the cells that they depend upon
+            // are loaded. Finally, first the Slicer Axis and then the other
+            // Axes are actually generated.
             //
             /////////////////////////////////////////////////////////////////
 
 
-            // The AxisMember object is used to hold Members that are found
-            // during Step 1 when the Axes are determined.
-            final AxisMemberList axisMembers = new AxisMemberList();
-
-
-            // list of ALL Members that are not default Members
-            final List<Member> nonDefaultAllMembers = new ArrayList<Member>();
-
-            // List of Members of Hierarchies that do not have an ALL Member
-            List<List<Member>> nonAllMembers = new ArrayList<List<Member>>();
-
-            // List of Measures
-            final List<Member> measureMembers = new ArrayList<Member>();
-
-            // load all root Members for Hierarchies that have no ALL
-            // Member and load ALL Members that are not the default Member.
-            // Also, all Measures are are gathered.
-            loadSpecialMembers(
-                nonDefaultAllMembers, nonAllMembers, measureMembers);
-
             // clear evaluation cache
             query.clearEvalCache();
-
-            // Save, may be needed by some Expression Calc's
-            query.putEvalCache("ALL_MEMBER_LIST", nonDefaultAllMembers);
-
-
-            final List<List<Member>> emptyNonAllMembers =
-                Collections.emptyList();
 
             // Initial evaluator, to execute slicer.
             slicerEvaluator = evaluator.push();
@@ -245,34 +188,19 @@ public class RolapResult extends ResultBase {
             /////////////////////////////////////////////////////////////////
             // Determine Slicer
             //
-            axisMembers.setSlicer(true);
-            loadMembers(
-                emptyNonAllMembers,
-                evaluator,
-                query.getSlicerAxis(),
-                query.slicerCalc,
-                axisMembers);
-            axisMembers.setSlicer(false);
+            final Set<Member> slicerMembers = new LinkedHashSet<Member>();
+            for (List<Member> tuple
+                : loadAxis(evaluator, query.getSlicerAxis(), query.slicerCalc))
+            {
+                slicerMembers.addAll(tuple);
+            }
 
             // Save unadulterated context for the next time we need to evaluate
             // the slicer.
             final RolapEvaluator savedEvaluator = evaluator.push();
 
-            if (!axisMembers.isEmpty()) {
-                for (Member m : axisMembers) {
-                    if (m == null) {
-                        break;
-                    }
-                    evaluator.setSlicerContext(m);
-                    if (m.isMeasure()) {
-                        // A Measure was explicitly declared in the
-                        // Slicer, don't need to worry about Measures
-                        // for this query.
-                        measureMembers.clear();
-                    }
-                }
-                replaceNonAllMembers(nonAllMembers, axisMembers);
-                axisMembers.clearMembers();
+            for (Member member : slicerMembers) {
+                evaluator.setSlicerContext(member);
             }
 
             // Save evaluator that has slicer as its context.
@@ -281,55 +209,10 @@ public class RolapResult extends ResultBase {
             /////////////////////////////////////////////////////////////////
             // Determine Axes
             //
-            boolean changed = false;
-
-            // reset to total member count
-            axisMembers.clearTotalCellCount();
-
             for (int i = 0; i < axes.length; i++) {
-                final QueryAxis axis = query.axes[i];
-                final Calc calc = query.axisCalcs[i];
-                loadMembers(
-                    emptyNonAllMembers, evaluator, axis, calc, axisMembers);
+                loadAxis(evaluator, query.axes[i], query.axisCalcs[i]);
             }
 
-            if (!axisMembers.isEmpty()) {
-                for (Member m : axisMembers) {
-                    if (m.isMeasure()) {
-                        // A Measure was explicitly declared on an
-                        // axis, don't need to worry about Measures
-                        // for this query.
-                        measureMembers.clear();
-                    }
-                }
-                changed = replaceNonAllMembers(nonAllMembers, axisMembers);
-                axisMembers.clearMembers();
-            }
-
-            if (changed) {
-                // only count number of members, do not collect any
-                axisMembers.countOnly(true);
-                // reset to total member count
-                axisMembers.clearTotalCellCount();
-
-                final int savepoint = evaluator.savepoint();
-                try {
-                    for (int i = 0; i < axes.length; i++) {
-                        final QueryAxis axis = query.axes[i];
-                        final Calc calc = query.axisCalcs[i];
-                        loadMembers(
-                            nonAllMembers,
-                            evaluator,
-                            axis, calc, axisMembers);
-                        evaluator.restore(savepoint);
-                    }
-                } finally {
-                    evaluator.restore(savepoint);
-                }
-            }
-
-            // throws exception if number of members exceeds limit
-            axisMembers.checkLimit();
             Axis savedSlicerAxis;
             /////////////////////////////////////////////////////////////////
             // Execute Slicer
@@ -341,7 +224,6 @@ public class RolapResult extends ResultBase {
                 // axes are generally small.
                 this.slicerAxis =
                     evalExecute(
-                        nonAllMembers,
                         savedEvaluator,
                         query.getSlicerAxis(),
                         query.slicerCalc);
@@ -433,62 +315,31 @@ public class RolapResult extends ResultBase {
             final int savepoint = evaluator.savepoint();
             do {
                 try {
-                    boolean redo;
-                    do {
-                        evaluator.restore(savepoint);
-                        redo = false;
-                        for (int i = 0; i < axes.length; i++) {
-                            QueryAxis axis = query.axes[i];
-                            final Calc calc = query.axisCalcs[i];
-                            // saiku#809: materialize EAGERLY. With
-                            // lazy materialization, the
-                            // axis kept a MaterializingTupleList wrapper
-                            // around the still-unconsumed TupleIterable that
-                            // evalExecute returned. Cell evaluation later
-                            // re-iterated that wrapper, which re-walked the
-                            // source iterable — and for calcs whose output
-                            // depends on cell values being evaluated mid-
-                            // iteration (TopCount, BottomCount, anything
-                            // that calls partiallySortMembers), the second
-                            // walk landed inside the segment loader's
-                            // cold-cache window and produced a different
-                            // sort order than the first walk. The visible
-                            // symptom was TopCount on a high-cardinality
-                            // numeric-keyed level (HR/Employee/Salary)
-                            // returning the right TOP-N members but with
-                            // ranks 3 and 4 swapped. Eager materialization
-                            // locks the order in at axis-build time so cell
-                            // evaluation can't shuffle it.
-                            final RolapAxis rolapAxis =
-                                evalExecute(
-                                    nonAllMembers, evaluator, axis, calc);
-                            this.axes[i] = rolapAxis;
-
-                            if (!nonAllMembers.isEmpty()) {
-                                final TupleIterator tupleIterator =
-                                    rolapAxis.getTupleList().tupleIterator();
-                                if (tupleIterator.hasNext()) {
-                                    List<Member> tuple0 = tupleIterator.next();
-                                    // Only need to process the first tuple on
-                                    // the axis.
-                                    for (Member m : tuple0) {
-                                        if (m.isCalculated()) {
-                                            CalculatedMeasureVisitor visitor =
-                                                new CalculatedMeasureVisitor();
-                                            m.getExpression().accept(visitor);
-                                            Dimension dimension =
-                                                visitor.dimension;
-                                            if (removeDimension(
-                                                    dimension, nonAllMembers))
-                                            {
-                                                redo = true;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } while (redo);
+                    evaluator.restore(savepoint);
+                    for (int i = 0; i < axes.length; i++) {
+                        QueryAxis axis = query.axes[i];
+                        final Calc calc = query.axisCalcs[i];
+                        // saiku#809: materialize EAGERLY. With
+                        // lazy materialization, the
+                        // axis kept a MaterializingTupleList wrapper
+                        // around the still-unconsumed TupleIterable that
+                        // evalExecute returned. Cell evaluation later
+                        // re-iterated that wrapper, which re-walked the
+                        // source iterable — and for calcs whose output
+                        // depends on cell values being evaluated mid-
+                        // iteration (TopCount, BottomCount, anything
+                        // that calls partiallySortMembers), the second
+                        // walk landed inside the segment loader's
+                        // cold-cache window and produced a different
+                        // sort order than the first walk. The visible
+                        // symptom was TopCount on a high-cardinality
+                        // numeric-keyed level (HR/Employee/Salary)
+                        // returning the right TOP-N members but with
+                        // ranks 3 and 4 swapped. Eager materialization
+                        // locks the order in at axis-build time so cell
+                        // evaluation can't shuffle it.
+                        this.axes[i] = evalExecute(evaluator, axis, calc);
+                    }
                 } catch (CellRequestQuantumExceededException e) {
                     // Safe to ignore. Need to call 'phase' and loop again.
                 }
@@ -642,95 +493,30 @@ public class RolapResult extends ResultBase {
         super.close();
     }
 
-    protected boolean removeDimension(
-        Dimension dimension,
-        List<List<Member>> memberLists)
-    {
-        for (int i = 0; i < memberLists.size(); i++) {
-            List<Member> memberList = memberLists.get(i);
-            if (memberList.get(0).getDimension().equals(dimension)) {
-                memberLists.remove(i);
-                return true;
-            }
-        }
-        return false;
-    }
-
     public final Execution getExecution() {
         return execution;
     }
 
-    private static class CalculatedMeasureVisitor
-        extends MdxVisitorImpl
-    {
-        Dimension dimension;
-
-        CalculatedMeasureVisitor() {
-        }
-
-        public Object visit(DimensionExpr dimensionExpr) {
-            dimension = dimensionExpr.getDimension();
-            return null;
-        }
-
-        public Object visit(HierarchyExpr hierarchyExpr) {
-            Hierarchy hierarchy = hierarchyExpr.getHierarchy();
-            dimension = hierarchy.getDimension();
-            return null;
-        }
-
-        public Object visit(MemberExpr memberExpr)  {
-            Member member = memberExpr.getMember();
-            dimension = member.getHierarchy().getDimension();
-            return null;
-        }
-    }
-
-    protected boolean replaceNonAllMembers(
-        List<List<Member>> nonAllMembers,
-        AxisMemberList axisMembers)
-    {
-        boolean changed = false;
-        List<Member> mList = new ArrayList<Member>();
-        for (ListIterator<List<Member>> it = nonAllMembers.listIterator();
-                it.hasNext();)
-        {
-            List<Member> ms = it.next();
-            Hierarchy h = ms.get(0).getHierarchy();
-            mList.clear();
-            for (Member m : axisMembers) {
-                if (m.getHierarchy().equals(h)) {
-                    mList.add(m);
-                }
-            }
-            if (! mList.isEmpty()) {
-                changed = true;
-                it.set(new ArrayList<Member>(mList));
-            }
-        }
-        return changed;
-    }
-
-    protected void loadMembers(
-        List<List<Member>> nonAllMembers,
+    /**
+     * Evaluates an axis until the cells that it depends upon are loaded.
+     *
+     * @param evaluator Evaluator
+     * @param axis Axis of the query
+     * @param calc Compiled expression of the axis
+     * @return Tuples of the axis
+     */
+    private TupleList loadAxis(
         RolapEvaluator evaluator,
         QueryAxis axis,
-        Calc calc,
-        AxisMemberList axisMembers)
+        Calc calc)
     {
         int attempt = 0;
         evaluator.setCellReader(batchingReader);
         while (true) {
-            axisMembers.clearAxisCount();
+            TupleList list = null;
             final int savepoint = evaluator.savepoint();
             try {
-                evalLoad(
-                    nonAllMembers,
-                    nonAllMembers.size() - 1,
-                    evaluator,
-                    axis,
-                    calc,
-                    axisMembers);
+                list = executeAxis(evaluator, axis, calc);
             } catch (CellRequestQuantumExceededException e) {
                 // Safe to ignore. Need to call 'phase' and loop again.
                 // Decrement count because it wasn't a recursive formula that
@@ -741,12 +527,11 @@ public class RolapResult extends ResultBase {
             }
 
             if (!phase()) {
-                break;
-            } else {
-                // Clear invalid expression result so that the next evaluation
-                // will pick up the newly loaded aggregates.
-                evaluator.clearExpResultCache(false);
+                return list;
             }
+            // Clear invalid expression result so that the next evaluation
+            // will pick up the newly loaded aggregates.
+            evaluator.clearExpResultCache(false);
 
             if (attempt++ > maxEvalDepth) {
                 throw Util.newInternal(
@@ -757,151 +542,24 @@ public class RolapResult extends ResultBase {
         }
     }
 
-    void evalLoad(
-        List<List<Member>> nonAllMembers,
-        int cnt,
-        Evaluator evaluator,
-        QueryAxis axis,
-        Calc calc,
-        AxisMemberList axisMembers)
-    {
-        final int savepoint = evaluator.savepoint();
-        try {
-            if (cnt < 0) {
-                executeAxis(evaluator, axis, calc, false, axisMembers);
-            } else {
-                for (Member m : nonAllMembers.get(cnt)) {
-                    evaluator.setContext(m);
-                    evalLoad(
-                        nonAllMembers, cnt - 1, evaluator,
-                        axis, calc, axisMembers);
-                }
-            }
-        } finally {
-            evaluator.restore(savepoint);
-        }
-    }
-
     /**
      * Evaluates an axis.
      *
-     * @param nonAllMembers List of root members for hierarchies that have no
-     *   ALL member
      * @param evaluator Evaluator
      * @param queryAxis Axis of the query
      * @param calc Compiled expression of the axis
      * @return Axis, whose list is materialized
      */
     private RolapAxis evalExecute(
-        List<List<Member>> nonAllMembers,
         RolapEvaluator evaluator,
         QueryAxis queryAxis,
         Calc calc)
     {
         final RolapEvaluator.Evaluation evaluation =
             evaluator.evaluate(
-                () -> TupleCollections.materialize(
-                    evalExecute(
-                        nonAllMembers,
-                        nonAllMembers.size() - 1,
-                        evaluator,
-                        queryAxis,
-                        calc),
-                    true));
+                () -> executeAxis(evaluator, queryAxis, calc));
         return new RolapAxis(
             (TupleList) evaluation.value, evaluation.undefined != null);
-    }
-
-    private TupleIterable evalExecute(
-        List<List<Member>> nonAllMembers,
-        int cnt,
-        RolapEvaluator evaluator,
-        QueryAxis queryAxis,
-        Calc calc)
-    {
-        final int savepoint = evaluator.savepoint();
-        final int arity = calc == null ? 0 : calc.getType().getArity();
-        if (cnt < 0) {
-            try {
-                final TupleIterable axis =
-                    executeAxis(evaluator, queryAxis, calc, true, null);
-                return axis;
-            } finally {
-                evaluator.restore(savepoint);
-            }
-            // No need to clear expression cache here as no new aggregates are
-            // loaded(aggregatingReader reads from cache).
-        } else {
-            try {
-                TupleList axisResult = TupleCollections.emptyList(arity);
-                for (Member m : nonAllMembers.get(cnt)) {
-                    evaluator.setContext(m);
-                    TupleIterable axis =
-                        evalExecute(
-                            nonAllMembers, cnt - 1,
-                            evaluator, queryAxis, calc);
-                    boolean ordered = false;
-                    if (queryAxis != null) {
-                        ordered = queryAxis.isOrdered();
-                    }
-                    axisResult = mergeAxes(axisResult, axis, ordered);
-                }
-                return axisResult;
-            } finally {
-                evaluator.restore(savepoint);
-            }
-        }
-    }
-
-    /**
-     * Finds all root Members 1) whose Hierarchy does not have an ALL
-     * Member, 2) whose default Member is not the ALL Member and 3)
-     * all Measures.
-     *
-     * @param nonDefaultAllMembers  List of all root Members for Hierarchies
-     * whose default Member is not the ALL Member.
-     * @param nonAllMembers List of root Members for Hierarchies that have no
-     * ALL Member.
-     * @param measureMembers  List all Measures
-     */
-    protected void loadSpecialMembers(
-        List<Member> nonDefaultAllMembers,
-        List<List<Member>> nonAllMembers,
-        List<Member> measureMembers)
-    {
-        SchemaReader schemaReader = evaluator.getSchemaReader();
-        Member[] evalMembers = evaluator.getMembers();
-        for (Member em : evalMembers) {
-            if (em.isCalculated()) {
-                continue;
-            }
-            Hierarchy h = em.getHierarchy();
-            Dimension d = h.getDimension();
-            if (d.getDimensionType() == org.olap4j.metadata.Dimension.Type.TIME)
-            {
-                continue;
-            }
-            if (!em.isAll()) {
-                List<Member> rootMembers =
-                    schemaReader.getHierarchyRootMembers(h);
-                if (em.isMeasure()) {
-                    for (Member mm : rootMembers) {
-                        measureMembers.add(mm);
-                    }
-                } else {
-                    if (h.hasAll()) {
-                        for (Member m : rootMembers) {
-                            if (m.isAll()) {
-                                nonDefaultAllMembers.add(m);
-                                break;
-                            }
-                        }
-                    } else {
-                        nonAllMembers.add(rootMembers);
-                    }
-                }
-            }
-        }
     }
 
     protected Logger getLogger() {
@@ -943,12 +601,10 @@ public class RolapResult extends ResultBase {
         return new RolapCell(this, pos.clone(), ci);
     }
 
-    private TupleIterable executeAxis(
+    private TupleList executeAxis(
         Evaluator evaluator,
         QueryAxis queryAxis,
-        Calc axisCalc,
-        boolean construct,
-        AxisMemberList axisMembers)
+        Calc axisCalc)
     {
         if (queryAxis == null) {
             // Create an axis containing one position with no members (not
@@ -961,28 +617,8 @@ public class RolapResult extends ResultBase {
         try {
             evaluator.setNonEmpty(queryAxis.isNonEmpty());
             evaluator.setEvalAxes(true);
-            final TupleIterable iterable =
-                ((IterCalc) axisCalc).evaluateIterable(evaluator);
-            if (OperationCalc.getOperation(axisCalc).getClass().getName()
-                .indexOf("OrderFunDef") != -1)
-            {
-                queryAxis.setOrdered(true);
-            }
-            if (iterable instanceof TupleList) {
-                TupleList list = (TupleList) iterable;
-                if (construct) {
-                } else if (axisMembers != null) {
-                    axisMembers.mergeTupleList(list);
-                }
-            } else {
-                // Iterable
-                TupleCursor cursor = iterable.tupleCursor();
-                if (construct) {
-                } else if (axisMembers != null) {
-                    axisMembers.mergeTupleIter(cursor);
-                }
-            }
-            return iterable;
+            return TupleCollections.materialize(
+                ((IterCalc) axisCalc).evaluateIterable(evaluator), true);
         } finally {
             evaluator.restore(savepoint);
         }
@@ -1420,137 +1056,6 @@ public class RolapResult extends ResultBase {
             }
             Position position = axis.getPositions().get(index);
             evaluator.setContext(position);
-        }
-    }
-
-    /**
-     * Collection of members found on an axis.
-     *
-     * <p>The behavior depends on the mode (i.e. the kind of axis).
-     * If it collects, it generally eliminates duplicates. It also has a mode
-     * where it only counts members, does not collect them.</p>
-     *
-     * <p>This class does two things. First it collects all Members
-     * found during the Member-Determination phase.
-     * Second, it counts how many Members are on each axis and
-     * forms the product, the totalCellCount which is checked against
-     * the ResultLimit property value.</p>
-     */
-    private static class AxisMemberList implements Iterable<Member> {
-        private final List<Member> members;
-        private final int limit;
-        private boolean isSlicer;
-        private int totalCellCount;
-        private int axisCount;
-        private boolean countOnly;
-
-        AxisMemberList() {
-            this.countOnly = false;
-            this.members = new ConcatenableList<Member>();
-            this.totalCellCount = 1;
-            this.axisCount = 0;
-            // Now that the axes are evaluated, make sure that the number of
-            // cells does not exceed the result limit.
-            this.limit = MondrianProperties.instance().ResultLimit.get();
-        }
-
-        public Iterator<Member> iterator() {
-            return members.iterator();
-        }
-
-        void setSlicer(final boolean isSlicer) {
-            this.isSlicer = isSlicer;
-        }
-
-        boolean isEmpty() {
-            return this.members.isEmpty();
-        }
-
-        void countOnly(boolean countOnly) {
-            this.countOnly = countOnly;
-        }
-
-        void checkLimit() {
-            if (this.limit > 0) {
-                this.totalCellCount *= this.axisCount;
-                if (this.totalCellCount > this.limit) {
-                    throw MondrianResource.instance().TotalMembersLimitExceeded
-                        .ex(
-                            this.totalCellCount,
-                            this.limit);
-                }
-                this.axisCount = 0;
-            }
-        }
-
-        void clearAxisCount() {
-            this.axisCount = 0;
-        }
-
-        void clearTotalCellCount() {
-            this.totalCellCount = 1;
-        }
-
-        void clearMembers() {
-            this.members.clear();
-            this.axisCount = 0;
-            this.totalCellCount = 1;
-        }
-
-        List<Member> members() {
-            return this.members;
-        }
-
-        void mergeTupleList(TupleList list) {
-            mergeTupleIter(list.tupleCursor());
-        }
-
-        private void mergeTupleIter(TupleCursor cursor) {
-            while (cursor.forward()) {
-                mergeTuple(cursor);
-            }
-        }
-
-        private Member getTopParent(Member m) {
-            while (true) {
-                Member parent = m.getParentMember();
-                if (parent == null) {
-                    return m;
-                }
-                m = parent;
-            }
-        }
-
-        private void mergeTuple(final TupleCursor cursor) {
-            final int arity = cursor.getArity();
-            for (int i = 0; i < arity; i++) {
-                mergeMember(cursor.member(i));
-            }
-        }
-
-        private void mergeMember(final Member member) {
-            this.axisCount++;
-            if (! countOnly) {
-                if (isSlicer) {
-                    if (! members.contains(member)) {
-                        members.add(member);
-                    }
-                } else {
-                    if (member.isNull()) {
-                        return;
-                    } else if (member.isMeasure()) {
-                        return;
-                    } else if (member.isCalculated()) {
-                        return;
-                    } else if (member.isAll()) {
-                        return;
-                    }
-                    Member topParent = getTopParent(member);
-                    if (! this.members.contains(topParent)) {
-                        this.members.add(topParent);
-                    }
-                }
-            }
         }
     }
 
@@ -2142,37 +1647,6 @@ public class RolapResult extends ResultBase {
             long key = this.cellKeyMaker.generate(pos);
             return this.cellInfoPool.add(new CellInfo(key));
         }
-    }
-
-    static TupleList mergeAxes(
-        TupleList axis1,
-        TupleIterable axis2,
-        boolean ordered)
-    {
-        if (axis1.isEmpty() && axis2 instanceof TupleList) {
-            return (TupleList) axis2;
-        }
-        Set<List<Member>> set = new HashSet<List<Member>>();
-        TupleList list = TupleCollections.createList(axis2.getArity());
-        for (List<Member> tuple : axis1) {
-            if (set.add(tuple)) {
-                list.add(tuple);
-            }
-        }
-        int halfWay = list.size();
-        for (List<Member> tuple : axis2) {
-            if (set.add(tuple)) {
-                list.add(tuple);
-            }
-        }
-
-        // if there are unique members on both axes and no order function,
-        // sort the list to ensure default order
-        if (halfWay > 0 && halfWay < list.size() && !ordered) {
-            list = FunUtil.hierarchizeTupleList(list, false);
-        }
-
-        return list;
     }
 
     /**

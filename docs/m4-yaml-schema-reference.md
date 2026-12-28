@@ -356,6 +356,8 @@ A list of hierarchy definitions inside a dimension. Each hierarchy maps to a `<H
 | `has_all` | no | `hasAll=` | `false` suppresses the All level (default is `true` when omitted) |
 | `levels` | yes | `<Level>` children | Ordered list of levels (see below) |
 
+If a query does not mention a hierarchy that has no All level, it is answered for the default member of that hierarchy only: its cells, and also what `Filter`, `TopCount` and the like compare. The default member is `default_member`, or the first member. `NON EMPTY` looks at the cells that the query shows: a row stays if it has facts for any member of that hierarchy on the other axis.
+
 #### levels inside a hierarchy
 
 Each entry in the `levels` list is either a bare string (when the level name equals the attribute name) or a `{name, attribute}` map (when the level has a display name different from the referenced attribute):

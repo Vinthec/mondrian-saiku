@@ -332,6 +332,97 @@ Axis #2:
             + "Row #2: \n"
             + "Row #2: \n");
     }
+
+    /**
+     * An axis is evaluated in the context of the query. If a hierarchy has no
+     * All member and is not in the query, that is its default member only.
+     */
+    public void testAxisInContextOfDefaultMember() {
+        propSaver.set(propSaver.props.EnableNativeTopCount, false);
+        // More women than men bought in Seattle, unlike in the other cities.
+        getTestContext()
+            .insertCube(cubeWithCities("defaultMember='[Shop].[City].[Seattle]'"))
+            .assertQueryReturns(
+                "select {[Measures].[Sold]} ON COLUMNS,\n"
+                + " TopCount([Gender].[Gender].[Gender].Members, 1,\n"
+                + "  [Measures].[Sold]) ON ROWS\n"
+                + "from [Trade]",
+                "Axis #0:\n"
+                + "{}\n"
+                + "Axis #1:\n"
+                + "{[Measures].[Sold]}\n"
+                + "Axis #2:\n"
+                + "{[Gender].[Gender].[F]}\n"
+                + "Row #0: 13,513\n");
+    }
+
+    /**
+     * A member that has facts for a member of another axis is not empty, even
+     * if it has none for the default member of that hierarchy.
+     */
+    public void testDefaultMemberHasNoFacts() {
+        final TestContext testContext =
+            getTestContext().insertCube(cubeWithCities(""));
+        for (boolean isNative : new boolean[] {true, false}) {
+            propSaver.set(propSaver.props.EnableNativeNonEmpty, isNative);
+            propSaver.set(propSaver.props.EnableNativeCrossJoin, isNative);
+            // Look for what is not empty even if there are few tuples.
+            propSaver.set(propSaver.props.CrossJoinOptimizerSize, 0);
+            for (String[] axes : new String[][] {
+                {
+                    "{[Measures].[Sold]}",
+                    "Crossjoin([Shop].[City].[City].Members,\n"
+                    + " [Gender].[Gender].[Gender].Members)", "26"
+                },
+                {
+                    "Crossjoin([Shop].[City].[City].Members,\n"
+                    + " {[Measures].[Sold]})",
+                    "[Gender].[Gender].[Gender].Members", "2"
+                }})
+            {
+                final Result result = testContext.executeQuery(
+                    "select " + axes[0] + " ON COLUMNS,\n"
+                    + " NON EMPTY " + axes[1] + " ON ROWS\n"
+                    + "from [Trade]");
+                assertEquals(
+                    axes[2],
+                    String.valueOf(result.getAxes()[1].getPositions().size()));
+            }
+        }
+    }
+
+    /** Returns a cube with a hierarchy of cities, which has no All member. */
+    private static String cubeWithCities(String attributes) {
+        return "<Cube name='Trade' defaultMeasure='Sold'>\n"
+            + "<Dimensions>\n"
+            + "  <Dimension name='Gender' table='customer' key='Id'>\n"
+            + "    <Attributes>\n"
+            + "      <Attribute name='Gender' keyColumn='gender'/>\n"
+            + "      <Attribute name='Id' keyColumn='customer_id' hasHierarchy='false'/>\n"
+            + "    </Attributes>\n"
+            + "  </Dimension>\n"
+            + "  <Dimension name='Shop' table='store' key='Id'>\n"
+            + "    <Attributes>\n"
+            + "      <Attribute name='City' keyColumn='store_city' hasHierarchy='false'/>\n"
+            + "      <Attribute name='Id' keyColumn='store_id' hasHierarchy='false'/>\n"
+            + "    </Attributes>\n"
+            + "    <Hierarchies>\n"
+            + "      <Hierarchy name='City' hasAll='false' " + attributes + ">\n"
+            + "        <Level attribute='City'/>\n"
+            + "      </Hierarchy>\n"
+            + "    </Hierarchies>\n"
+            + "  </Dimension>\n"
+            + "</Dimensions>\n"
+            + "<MeasureGroups><MeasureGroup name='Sales' table='sales_fact_1997'>\n"
+            + "  <Measures>\n"
+            + "    <Measure name='Sold' column='unit_sales' aggregator='sum' formatString='#,###'/>\n"
+            + "  </Measures>\n"
+            + "  <DimensionLinks>\n"
+            + "    <ForeignKeyLink dimension='Gender' foreignKeyColumn='customer_id'/>\n"
+            + "    <ForeignKeyLink dimension='Shop' foreignKeyColumn='store_id'/>\n"
+            + "  </DimensionLinks>\n"
+            + "</MeasureGroup></MeasureGroups></Cube>";
+    }
 }
 
 // End RolapResultTest.java

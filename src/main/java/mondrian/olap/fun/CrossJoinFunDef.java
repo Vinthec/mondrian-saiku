@@ -781,11 +781,19 @@ public class CrossJoinFunDef extends FunDefBase {
             query.putEvalCache(measureSetKey, measureSet);
         }
 
-        final String allMemberListKey = "ALL_MEMBER_LIST-" + ctag;
+        // The members to look at are not the same for both operands: those of
+        // one belong to the scope of the other.
+        final List<Hierarchy> listHierarchies = new ArrayList<Hierarchy>();
+        for (Member member : list.get(0)) {
+            listHierarchies.add(member.getHierarchy());
+        }
+        final String scopeKey = ctag + "-" + listHierarchies;
+
+        final String allMemberListKey = "ALL_MEMBER_LIST-" + scopeKey;
         List<Member> allMemberList =
             Util.cast((List) query.getEvalCache(allMemberListKey));
 
-        final String nonAllMembersKey = "NON_ALL_MEMBERS-" + ctag;
+        final String nonAllMembersKey = "NON_ALL_MEMBERS-" + scopeKey;
         Member[][] nonAllMembers =
             (Member[][]) query.getEvalCache(nonAllMembersKey);
         if (nonAllMembers == null) {
