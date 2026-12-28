@@ -13,6 +13,7 @@ import mondrian.calc.*;
 import mondrian.calc.impl.*;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
+import mondrian.rolap.RolapNativeRanking;
 import mondrian.server.Locus;
 
 import java.util.List;
@@ -153,6 +154,7 @@ class FilterFunDef extends FunDefBase {
                 BooleanCalc bcalc = (BooleanCalc) calcs[1];
 
                 TupleList list = lcalc.evaluateList(evaluator);
+                RolapNativeRanking.inMemory(evaluator, exp, list.size());
 
                 // make list mutable; guess selectivity .5
                 TupleList result =
@@ -186,6 +188,7 @@ class FilterFunDef extends FunDefBase {
             ListCalc lcalc = (ListCalc) calcs[0];
             BooleanCalc bcalc = (BooleanCalc) calcs[1];
             TupleList members = lcalc.evaluateList(evaluator);
+            RolapNativeRanking.inMemory(evaluator, exp, members.size());
 
             // Not mutable, must create new list
             TupleList result = members.cloneList(members.size() / 2);
@@ -224,16 +227,20 @@ class FilterFunDef extends FunDefBase {
             // as needed filtering
             final TupleIterable iterable =
                 icalc.evaluateIterable(evaluator);
+            RolapNativeRanking.inMemory(evaluator, exp, 0);
             final Evaluator evaluator2 = evaluator.push();
             evaluator2.setNonEmpty(false);
             return new AbstractTupleIterable(iterable.getArity()) {
                 public TupleCursor tupleCursor() {
                     return new AbstractTupleCursor(iterable.getArity()) {
                         final TupleCursor cursor = iterable.tupleCursor();
+                        int size;
 
                         public boolean forward() {
                             while (cursor.forward()) {
                                 Locus.peek().execution.checkCancelOrTimeout();
+                                RolapNativeRanking.checkLimit(
+                                    evaluator2, exp, ++size);
                                 cursor.setContext(evaluator2);
                                 if (holds(bcalc, evaluator2)) {
                                     return true;
@@ -318,6 +325,7 @@ class FilterFunDef extends FunDefBase {
             ListCalc lcalc = (ListCalc) calcs[0];
             BooleanCalc bcalc = (BooleanCalc) calcs[1];
             TupleList members0 = lcalc.evaluateList(evaluator);
+            RolapNativeRanking.inMemory(evaluator, exp, members0.size());
 
             // make list mutable;
             // for capacity planning, guess selectivity = .5
@@ -354,6 +362,7 @@ class FilterFunDef extends FunDefBase {
                 ListCalc lcalc = (ListCalc) calcs[0];
                 BooleanCalc bcalc = (BooleanCalc) calcs[1];
                 TupleList members0 = lcalc.evaluateList(evaluator);
+                RolapNativeRanking.inMemory(evaluator, exp, members0.size());
 
                 // Not mutable, must create new list;
                 // for capacity planning, guess selectivity = .5

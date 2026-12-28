@@ -2182,7 +2182,7 @@ public class RolapResult extends ResultBase {
      * the context of the slicer members.
      * See MONDRIAN-1226.
      */
-    private class CompoundSlicerRolapMember extends DelegatingRolapMember
+    class CompoundSlicerRolapMember extends DelegatingRolapMember
     implements RolapMeasure
     {
         private final Calc calc;
@@ -2197,6 +2197,10 @@ public class RolapResult extends ResultBase {
             this.calc = calc;
             valueFormatter = formatter;
             this.tupleList = tupleList;
+        }
+
+        TupleList getTupleList() {
+            return tupleList;
         }
 
         public boolean equals(Object o) {

@@ -155,10 +155,6 @@ public class RolapNativeFilter extends RolapNativeSet {
         }
     }
 
-    boolean dependsOnValues() {
-        return true;
-    }
-
     protected boolean restrictMemberTypes() {
         return true;
     }
@@ -222,11 +218,6 @@ public class RolapNativeFilter extends RolapNativeSet {
         final Exp filterExpr = args[1];
         String filterExprStr = sql.generateFilterCondition(filterExpr);
         if (filterExprStr == null) {
-            return null;
-        }
-        if (evaluator.root.distinguishUndefined
-            && !EmptyInSql.canFilter(filterExpr))
-        {
             return null;
         }
 

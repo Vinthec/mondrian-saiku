@@ -19,14 +19,6 @@ import mondrian.calc.ResultStyle;
  */
 
 public interface NativeEvaluator {
-    /**
-     * Evaluates the expression.
-     *
-     * @param resultStyle Desired result style
-     * @return Result, or null if it turns out that the native result might
-     *   differ from that of an evaluation in memory. Only a function whose
-     *   evaluator says so needs to deal with null.
-     */
     Object execute(ResultStyle resultStyle);
 }
 

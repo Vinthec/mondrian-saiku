@@ -226,6 +226,37 @@ public class SegmentLoader {
         // Task M (TupleFilter) exposed this by making a previously
         // UnsupportedTranslation shape translatable, so two segment-load
         // calls now race where before only one completed.
+        final String precomputedCalciteSql =
+            generateCalciteSql(groupingSets, compoundPredicateList, null);
+        try {
+            segmentFutures.add(
+                cacheMgr.sqlExecutor.submit(
+                    new SegmentLoadCommand(
+                        Locus.peek(),
+                        this,
+                        cellRequestCount,
+                        groupingSets,
+                        compoundPredicateList,
+                        precomputedCalciteSql)));
+        } catch (Exception e) {
+            throw new MondrianException(e);
+        }
+    }
+
+    /**
+     * Translates a segment load by means of Calcite.
+     *
+     * @param groupingSets List of grouping sets
+     * @param compoundPredicateList Compound predicates
+     * @param columnNames Names of the columns, if the query is to be used as a
+     *   subquery (see {@link CalciteSqlPlanner#planSubquery}); otherwise null
+     * @return SQL, or null if the legacy generator is to be used
+     */
+    public static String generateCalciteSql(
+        List<GroupingSet> groupingSets,
+        List<StarPredicate> compoundPredicateList,
+        List<String> columnNames)
+    {
         String precomputedCalciteSql = null;
         if (MondrianBackend.current().isCalcite()
             && !groupingSets.isEmpty())
@@ -269,7 +300,9 @@ public class SegmentLoader {
                             CalcitePlannerAdapters.fromSegmentLoad(
                                 new GroupingSetsList(groupingSets),
                                 compoundPredicateList);
-                        precomputedCalciteSql = planner.plan(req);
+                        precomputedCalciteSql = columnNames == null
+                            ? planner.plan(req)
+                            : planner.planSubquery(req, columnNames);
                     } catch (RuntimeException | AssertionError ex) {
                         // #106/#107 fail-closed: never fall back for a secured
                         // load. The legacy generator would emit SQL without the
@@ -343,19 +376,7 @@ public class SegmentLoader {
                 // to the legacy SQL string below.
             }
         }
-        try {
-            segmentFutures.add(
-                cacheMgr.sqlExecutor.submit(
-                    new SegmentLoadCommand(
-                        Locus.peek(),
-                        this,
-                        cellRequestCount,
-                        groupingSets,
-                        compoundPredicateList,
-                        precomputedCalciteSql)));
-        } catch (Exception e) {
-            throw new MondrianException(e);
-        }
+        return precomputedCalciteSql;
     }
 
     private static class SegmentLoadCommand

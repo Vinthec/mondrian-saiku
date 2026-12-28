@@ -1242,17 +1242,6 @@ public final class CalcitePlannerAdapters {
                 constraint.isAscending()
                     ? PlannerRequest.Order.ASC
                     : PlannerRequest.Order.DESC));
-        if (constraint.isPositiveOnly()) {
-            b.addHaving(
-                new PlannerRequest.Having(
-                    new PlannerRequest.Measure(
-                        fn,
-                        new PlannerRequest.Column(tableAlias, colName),
-                        "h0",
-                        distinct),
-                    PlannerRequest.Comparison.GT,
-                    0));
-        }
     }
 
     /**

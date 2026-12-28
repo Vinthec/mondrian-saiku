@@ -14,6 +14,7 @@ import mondrian.calc.*;
 import mondrian.calc.impl.*;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
+import mondrian.rolap.RolapNativeRanking;
 
 import java.util.AbstractList;
 import java.util.List;
@@ -87,11 +88,8 @@ class TopBottomCountFunDef extends FunDefBase {
                     schemaReader.getNativeSetEvaluator(
                         call.getFunDef(), call.getArgs(), evaluator, this);
                 if (nativeEvaluator != null) {
-                    final TupleList nativeList =
+                    return
                         (TupleList) nativeEvaluator.execute(ResultStyle.LIST);
-                    if (nativeList != null) {
-                        return nativeList;
-                    }
                 }
 
                 final int n = integerCalc.evaluateInteger(evaluator);
@@ -108,6 +106,7 @@ class TopBottomCountFunDef extends FunDefBase {
                 if (list.isEmpty()) {
                     return list;
                 }
+                RolapNativeRanking.inMemory(evaluator, call, list.size());
 
                 if (orderCalc == null) {
                     // REVIEW: Why require "instanceof AbstractList"?

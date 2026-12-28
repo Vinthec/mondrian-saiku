@@ -57,6 +57,9 @@ class RolapEvaluatorRoot {
 
     final Set<Exp> activeNativeExpansions = new HashSet<Exp>();
 
+    /** Sets that {@link RolapNativeRanking} told the log about. */
+    final Set<Exp> evaluatedInMemory = new HashSet<Exp>();
+
     /**
      * Whether to distinguish undefined cells from empty cells.
      */

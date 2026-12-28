@@ -124,7 +124,7 @@ public class SqlTupleReader implements TupleReader {
     /**
      * Describes a level to be added to the SQL query and the constraints on it.
      */
-    private class Target {
+    class Target {
         final List<RolapMember> srcMembers;
         final RolapCubeLevel level;
         private RolapMember currMember;
@@ -519,7 +519,7 @@ public class SqlTupleReader implements TupleReader {
 
     /** True if {@code level}'s dimension is reached through a bridge
      *  ({@code <BridgeLink>}, #107) in any of the cube's measure groups. */
-    private static boolean isBridgedLevel(RolapCubeLevel level) {
+    static boolean isBridgedLevel(RolapCubeLevel level) {
         final RolapCubeDimension dim = level.cubeDimension;
         for (RolapMeasureGroup mg : level.getCube().getMeasureGroups()) {
             if (mg.getBridgeInfo(dim) != null) {
@@ -733,7 +733,9 @@ public class SqlTupleReader implements TupleReader {
                 // string, because once worktree #4 deletes those classes
                 // there is no fallback. Translator coverage gaps surface as
                 // hard failures: that is the worktree-#2 shopping list.
-                if (MondrianBackend.current().isCalcite()) {
+                if (MondrianBackend.current().isCalcite()
+                    && isTranslatable())
+                {
                     List<RolapCubeLevel> readLevels =
                         new ArrayList<RolapCubeLevel>(partialTargets.size());
                     for (Target t : partialTargets) {
@@ -994,6 +996,14 @@ public class SqlTupleReader implements TupleReader {
         assert targets.size() > 0;
         return RolapUtil.executionFor(
             targets.get(0).getLevel().getHierarchy().getRolapSchema());
+    }
+
+    /**
+     * Returns whether to let Calcite generate the query from the constraint.
+     * If not, that of {@link #makeLevelMembersSql} is used as is.
+     */
+    protected boolean isTranslatable() {
+        return true;
     }
 
     public TupleList readMembers(

@@ -30,6 +30,9 @@ public class RolapNativeRegistry extends RolapNative {
     private Map<String, RolapNative> nativeEvaluatorMap =
         new HashMap<String, RolapNative>();
 
+    /** Key of the evaluator that knows undefined cells. */
+    private static final String RANKING = "ranking";
+
     public RolapNativeRegistry() {
         super.setEnabled(true);
 
@@ -40,6 +43,7 @@ public class RolapNativeRegistry extends RolapNative {
         register("CrossJoin".toUpperCase(), new RolapNativeCrossJoin());
         register("TopCount".toUpperCase(), new RolapNativeTopCount());
         register("Filter".toUpperCase(), new RolapNativeFilter());
+        register(RANKING, new RolapNativeRanking());
     }
 
     /**
@@ -53,29 +57,31 @@ public class RolapNativeRegistry extends RolapNative {
             return null;
         }
 
-        RolapNative rn = nativeEvaluatorMap.get(fun.getName().toUpperCase());
+        final String name = fun.getName().toUpperCase();
+        final boolean ranking =
+            evaluator.root.distinguishUndefined
+            && RolapNativeRanking.FUNCTIONS.contains(name);
+        RolapNative rn = nativeEvaluatorMap.get(ranking ? RANKING : name);
 
         if (rn == null) {
             return null;
         }
 
-        // SQL has no notion of an undefined cell. If the function may encounter
-        // one, evaluate it in memory.
-        if (evaluator.root.distinguishUndefined
-            && rn.dependsOnValues()
-            && mightBeUndefinedOperation(args))
-        {
-            return null;
-        }
-
         NativeEvaluator ne = rn.createEvaluator(evaluator, fun, args);
 
+        // SQL has no notion of an unknown cell. If the function may encounter
+        // one, evaluate it in memory.
         if (ne != null
             && evaluator.root.distinguishUndefined
+            && !ranking
             && mightReadUndefinedCell(
                 evaluator, args,
                 ((RolapNativeSet.SetEvaluator) ne).getLevels()))
         {
+            RolapNativeRanking.crossjoinInMemory(
+                evaluator, fun, args,
+                "a measure that the query uses might be unknown at the level "
+                + "of a member");
             return null;
         }
 
@@ -132,20 +138,6 @@ public class RolapNativeRegistry extends RolapNative {
     }
 
     /**
-     * Returns whether an operation in the arguments of a function might have no
-     * mathematical result, or give zero where SQL gives NULL: a division, or an
-     * aggregate that needs at least one value. SQL generation supports no other
-     * such operation.
-     */
-    private static boolean mightBeUndefinedOperation(Exp[] args) {
-        final MeasureAndLevelFinder finder = new MeasureAndLevelFinder();
-        for (Exp arg : args) {
-            finder.add(arg);
-        }
-        return finder.undefinedOperation;
-    }
-
-    /**
      * Finds the measure groups and the levels that an expression uses,
      * including through calculated members and named sets.
      */
@@ -153,7 +145,6 @@ public class RolapNativeRegistry extends RolapNative {
         final Set<RolapMeasureGroup> measureGroups =
             new LinkedHashSet<RolapMeasureGroup>();
         final Set<RolapCubeLevel> levels = new LinkedHashSet<RolapCubeLevel>();
-        boolean undefinedOperation;
         private boolean inFormula;
         private final Set<OlapElement> expanded = new HashSet<OlapElement>();
 
@@ -165,8 +156,6 @@ public class RolapNativeRegistry extends RolapNative {
             if (member instanceof RolapStoredMeasure) {
                 final RolapStoredMeasure measure = (RolapStoredMeasure) member;
                 measureGroups.add(measure.getMeasureGroup());
-                undefinedOperation |=
-                    measure.getAggregator().isUndefinedIfNoValue();
             } else if (member.isCalculated()) {
                 if (expanded.add(member) && member.getExpression() != null) {
                     final boolean outer = inFormula;
@@ -212,7 +201,6 @@ public class RolapNativeRegistry extends RolapNative {
             if (inFormula) {
                 addType(call.getType());
             }
-            undefinedOperation |= call.getFunName().equals("/");
             return null;
         }
 

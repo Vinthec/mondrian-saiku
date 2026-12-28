@@ -563,6 +563,11 @@ public class SqlQuery {
         }
     }
 
+    /** Removes the ORDER BY clause, which a subquery must not have. */
+    public void clearOrderBy() {
+        orderBy.clear();
+    }
+
     public String toString() {
         // Don't use buf. There are problems with reentrancy, especially while
         // debugging.

@@ -577,7 +577,7 @@ public class RolapEvaluator implements Evaluator {
      * Returns whether the current measure, which is stored, is not known in the
      * current context.
      */
-    private boolean isStoredMeasureUnknown() {
+    boolean isStoredMeasureUnknown() {
         final RolapMeasureGroup measureGroup = getMeasureGroup();
         if (measureGroup == null || !measureGroup.hasUndefinedLevel()) {
             return false;

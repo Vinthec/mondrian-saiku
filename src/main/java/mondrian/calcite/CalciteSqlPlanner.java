@@ -300,9 +300,29 @@ public final class CalciteSqlPlanner {
         if (req == null) {
             throw new IllegalArgumentException("request is null");
         }
+        return plan(req, null);
+    }
+
+    /**
+     * Renders the request as a SQL string that may be used as a subquery: it is
+     * not ordered, and its columns have the given names.
+     *
+     * @param req Request
+     * @param columnNames Names of the columns
+     * @return SQL
+     */
+    public String planSubquery(
+        PlannerRequest req, java.util.List<String> columnNames)
+    {
+        return plan(req, columnNames);
+    }
+
+    private String plan(
+        PlannerRequest req, java.util.List<String> columnNames)
+    {
         refuseUnsupportedPercentile(req);
         try {
-            return planInternal(req);
+            return planInternal(req, columnNames);
         } catch (IllegalArgumentException iae) {
             // Issue #46 / #8: RelBuilder.field throws IllegalArgumentException
             // when scan() returns an empty input row-type or the requested
@@ -351,7 +371,9 @@ public final class CalciteSqlPlanner {
         return false;
     }
 
-    private String planInternal(PlannerRequest req) {
+    private String planInternal(
+        PlannerRequest req, java.util.List<String> columnNames)
+    {
         long tPlanStart = PROFILE ? System.nanoTime() : 0L;
         // Hand-rolled MV matcher (Option D —
         // docs/reports/perf-investigation-volcano-mv-win.md).
@@ -409,6 +431,9 @@ public final class CalciteSqlPlanner {
             sink.add(normalisePlan(RelOptUtil.toString(optimized)));
         }
         long tUnparseStart = PROFILE ? System.nanoTime() : 0L;
+        if (columnNames != null) {
+            optimized = toSubquery(optimized, columnNames);
+        }
         SqlNode sqlNode =
             new RelToSqlConverter(dialect).visitRoot(optimized).asStatement();
         String out = sqlNode.toSqlString(dialect).getSql();
@@ -420,6 +445,20 @@ public final class CalciteSqlPlanner {
                 "CalciteSqlPlanner.plan.total", now - tPlanStart);
         }
         return out;
+    }
+
+    private static RelNode toSubquery(
+        RelNode rel, java.util.List<String> columnNames)
+    {
+        if (rel instanceof org.apache.calcite.rel.core.Sort) {
+            rel = rel.getInput(0);
+        }
+        final org.apache.calcite.rex.RexBuilder rexBuilder =
+            rel.getCluster().getRexBuilder();
+        return org.apache.calcite.rel.logical.LogicalProject.create(
+            rel, java.util.Collections.emptyList(),
+            rexBuilder.identityProjects(rel.getRowType()), columnNames,
+            java.util.Collections.emptySet());
     }
 
     /**

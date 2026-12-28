@@ -187,7 +187,7 @@ public class UndefinedCellTest extends FoodMartTestCase {
     }
 
     /** Sales by month. */
-    private static final String AGGREGATE =
+    static final String AGGREGATE =
         "    <MeasureGroup table='agg_c_14_sales_fact_1997' type='aggregate'>\n"
         + "      <Measures>\n"
         + "        <MeasureRef name='Fact Count' aggColumn='fact_count'/>\n"
@@ -242,7 +242,7 @@ public class UndefinedCellTest extends FoodMartTestCase {
         return getTestContext(targetGroup, timeLink, "");
     }
 
-    private TestContext getTestContext(
+    TestContext getTestContext(
         String targetGroup, String timeLink, String aggregate)
     {
         return super.getTestContext()
@@ -375,7 +375,7 @@ public class UndefinedCellTest extends FoodMartTestCase {
         return names(getTestContext().executeAxis(set));
     }
 
-    private static List<String> names(Axis axis) {
+    static List<String> names(Axis axis) {
         final List<String> names = new ArrayList<String>();
         for (Position position : axis.getPositions()) {
             final StringBuilder buf = new StringBuilder();

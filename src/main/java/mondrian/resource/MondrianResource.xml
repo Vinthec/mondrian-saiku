@@ -535,6 +535,10 @@
     <text>Number of iterations exceeded limit of {0,number} </text>
 </exception>
 
+<exception id="600060" name="RankingLimitExceeded" className="mondrian.olap.ResourceLimitExceededException">
+    <text>Cannot evaluate {0} in memory: {1} has at least {2,number} elements, and the limit is {3,number} ({4}). It is not evaluated in SQL, because {5}.</text>
+</exception>
+
 <!-- empty ,invalid Dimension -->
 
 <exception id="601010" name="InvalidHierarchyCondition" className="mondrian.olap.InvalidHierarchyException">

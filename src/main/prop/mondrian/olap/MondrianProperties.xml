@@ -1278,6 +1278,26 @@ unknown instead of failing.</p>
         <Default>false</Default>
     </PropertyDefinition>
     <PropertyDefinition>
+        <Name>RankingMemoryLimit</Name>
+        <Path>mondrian.rolap.RankingMemoryLimit</Path>
+        <Description>
+<p>If {@link #DistinguishUndefinedCells} is set, the maximum number of elements
+of a set that <code>TopCount</code>, <code>BottomCount</code> and
+<code>Filter</code> evaluate in memory. Zero means no limit.</p>
+
+<p>Members without facts take part, so all members of the set have to be
+considered. The database does that if it can: the members of a level, or the
+children or descendants of a member; and a sort key or condition made of stored
+measures, numbers, arithmetic, comparisons, logical operators and
+<code>Iif</code>. Otherwise, such as for a crossjoin, the set and the measures
+of all its elements are loaded into memory. If the set exceeds the limit, the
+query fails instead, with a message that tells the size of the set and why the
+database cannot do it.</p>
+        </Description>
+        <Type>int</Type>
+        <Default>100000</Default>
+    </PropertyDefinition>
+    <PropertyDefinition>
         <Name>IgnoreMeasureForNonJoiningDimension</Name>
         <Path>mondrian.olap.agg.IgnoreMeasureForNonJoiningDimension</Path>
         <Description>
