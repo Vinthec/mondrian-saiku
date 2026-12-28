@@ -140,6 +140,28 @@ no aggregable rows.
 
 **Disable:** `mondrian.native.nonempty.enable=false`
 
+### Which context members end up in WHERE
+
+The members that a query does not ask for (the slicer, the default members)
+restrict the SQL too. One method decides which ones:
+`SqlConstraintUtils.getRestrictingMembers`.
+
+- **Never** the current member of a hierarchy that the SQL looks for. In
+  `NON EMPTY [Time].[1998].Children`, the year is not context. It is what the
+  query asks for, so `the_year = 1998` is always written, even if 1998 is the
+  default member.
+- If the SQL may return too much, because Java filters it afterwards
+  (`NON EMPTY`, crossjoin): not the default members, nor calculated members, nor
+  a hierarchy with several members in the slicer.
+- If the SQL must return the exact answer (`Filter`, `TopCount`): all of them,
+  default members included. Calculated members and several members in the slicer
+  turn native off.
+
+`NON EMPTY` tests the measures of the query, not the default measure of the
+cube. If they come from several fact tables, a level is read with one SELECT per
+fact table, and the children of a member are read without testing the facts in
+SQL.
+
 ---
 
 ## What turns native off (every native)

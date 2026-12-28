@@ -63,7 +63,8 @@ public class RolapNativeFilter extends RolapNativeSet {
             List<RolapMeasureGroup> measureGroupList,
             Exp filterExpr)
         {
-            super(args, evaluator, measureGroupList, true);
+            super(
+                args, evaluator, measureGroupList, getLevels(args), true);
             this.filterExpr = filterExpr;
         }
 

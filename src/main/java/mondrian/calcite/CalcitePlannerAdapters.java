@@ -10,18 +10,15 @@
 package mondrian.calcite;
 
 import mondrian.olap.Evaluator;
-import mondrian.olap.Hierarchy;
 import mondrian.olap.Member;
 import mondrian.rolap.DefaultTupleConstraint;
 import mondrian.rolap.DescendantsConstraint;
-import mondrian.rolap.SqlConstraintUtils;
 import mondrian.rolap.SqlContextConstraint;
 import mondrian.rolap.RolapAggregator;
 import mondrian.rolap.RolapAttribute;
 import mondrian.rolap.RolapCube;
 import mondrian.rolap.RolapCubeDimension;
 import mondrian.rolap.RolapCubeLevel;
-import mondrian.rolap.RolapEvaluator;
 import mondrian.rolap.RolapMeasureGroup;
 import mondrian.rolap.RolapMember;
 import mondrian.rolap.RolapNativeSet;
@@ -183,8 +180,8 @@ public final class CalcitePlannerAdapters {
                 levels, (DescendantsConstraint) constraint);
         }
         if (!(constraint instanceof DefaultTupleConstraint)) {
-            // SqlContextConstraint with no meaningful slicer (every
-            // member is all/default/calculated/measure) collapses to a
+            // SqlContextConstraint with no meaningful slicer (no member
+            // restricts the read) collapses to a
             // plain dim enumeration — equivalent to DefaultTupleConstraint.
             // The full slicer-aware translation (fact-join + per-member
             // filters) is the slicer-aware path below.
@@ -201,7 +198,9 @@ public final class CalcitePlannerAdapters {
                 // mis-keys members and yields wrong/empty results. Only an
                 // empty slicer on a NON-NON-EMPTY read is a true plain
                 // enumeration.
-                if (isEffectivelyEmptySlicer(sc) && !isNonEmptyRead(sc)) {
+                if (sc.getRestrictingMembers().isEmpty()
+                    && !isNonEmptyRead(sc))
+                {
                     // fall through to the DefaultTupleConstraint path below
                 } else {
                     return translateSqlContextConstraintTupleRead(
@@ -299,13 +298,6 @@ public final class CalcitePlannerAdapters {
     private static PlannerRequest translateSqlContextConstraintTupleRead(
         List<RolapCubeLevel> levels, SqlContextConstraint constraint)
     {
-        Evaluator evalObj = constraint.getEvaluator();
-        if (!(evalObj instanceof RolapEvaluator)) {
-            throw new UnsupportedTranslation(
-                "fromTupleRead: SqlContextConstraint evaluator is not a "
-                + "RolapEvaluator");
-        }
-        RolapEvaluator evaluator = (RolapEvaluator) evalObj;
         List<RolapMeasureGroup> mgs = constraint.getMeasureGroupList();
         if (mgs == null || mgs.isEmpty()) {
             throw new UnsupportedTranslation(
@@ -368,14 +360,8 @@ public final class CalcitePlannerAdapters {
             emitNecjTargetProjections(b, projectedKeys, shapes[i]);
         }
 
-        // Slicer pinning: every non-default non-measure context member
-        // becomes an equality filter on its level's leaf key column.
-        // Pass an empty CrossJoinArg[] so addSlicerFilters doesn't
-        // skip any hierarchies (the levels[] entries here aren't
-        // CrossJoinArgs).
         addSlicerFilters(
-            b, evaluator, factTable, joinedAliases,
-            new CrossJoinArg[0]);
+            b, constraint.getRestrictingMembers(), factTable, joinedAliases);
         attachParamContext(b);
         return b.build();
     }
@@ -391,45 +377,6 @@ public final class CalcitePlannerAdapters {
     private static boolean isNonEmptyRead(SqlContextConstraint c) {
         Evaluator ev = c.getEvaluator();
         return ev != null && ev.isNonEmpty();
-    }
-
-    /**
-     * Returns true if the {@link SqlContextConstraint}'s evaluator
-     * context carries no meaningful slicer members — every member is
-     * a measure, all-member, calculated, or the hierarchy's default
-     * (which legacy {@code addContextConstraint} drops silently).
-     * In that case the constraint reduces to enumerating the target
-     * dimension's members and is equivalent to
-     * {@link DefaultTupleConstraint}. Used to opt into the Calcite
-     * path for the common "plain WHERE / default slicer" tuple-read
-     * shape without taking on the full slicer-aware translation yet.
-     */
-    private static boolean isEffectivelyEmptySlicer(
-        SqlContextConstraint c)
-    {
-        Evaluator ev = c.getEvaluator();
-        if (ev == null) {
-            return false;
-        }
-        Member[] members = ev.getMembers();
-        if (members == null) {
-            return true;
-        }
-        for (Member m : members) {
-            if (m == null
-                || m.isMeasure()
-                || m.isAll()
-                || m.isCalculated())
-            {
-                continue;
-            }
-            Member def = m.getHierarchy().getDefaultMember();
-            if (def != null && def.equals(m)) {
-                continue;
-            }
-            return false;
-        }
-        return true;
     }
 
     /**
@@ -677,7 +624,7 @@ public final class CalcitePlannerAdapters {
      * {@link UnsupportedTranslation} with the concrete class name so the
      * shopping-list report surfaces the gap.
      *
-     * <p>Slicer contribution: the evaluator's non-all, non-measure members
+     * <p>Slicer contribution: the context members that restrict the read
      * are each translated into an EQ filter on the member's leaf key
      * column. Members with composite keys are rejected (would need
      * TupleFilter semantics that the corpus doesn't exercise yet).
@@ -707,18 +654,9 @@ public final class CalcitePlannerAdapters {
                 + " < target level count " + levels.size());
         }
 
-        // Evaluator + measure group — the fact table anchors the whole
+        // Measure group — the fact table anchors the whole
         // request. SetConstraint always carries at least one measure group
         // (checkValidContext asserts this); we take the first.
-        Object evalObj = constraint.getEvaluator();
-        if (!(evalObj instanceof RolapEvaluator)) {
-            throw new UnsupportedTranslation(
-                "fromTupleRead: SetConstraint evaluator is not a "
-                + "RolapEvaluator (got "
-                + (evalObj == null ? "null" : evalObj.getClass().getName())
-                + ")");
-        }
-        RolapEvaluator evaluator = (RolapEvaluator) evalObj;
         List<RolapMeasureGroup> mgs = constraint.getMeasureGroupList();
         if (mgs == null || mgs.isEmpty()) {
             throw new UnsupportedTranslation(
@@ -752,8 +690,7 @@ public final class CalcitePlannerAdapters {
         // fact. Mirrors legacy generateSelectForLevels' DimensionJoiner.
         if (mgs.size() == 1) {
             return buildSetConstraintArm(
-                levels, constraint, args, evaluator, shapes,
-                mgs.get(0), true);
+                levels, constraint, args, shapes, mgs.get(0), true);
         }
         // More than one measure group (a conformed dimension measured across
         // groups): UNION one fact-rooted member query per fully-joining
@@ -772,8 +709,7 @@ public final class CalcitePlannerAdapters {
         }
         if (joining.size() == 1) {
             return buildSetConstraintArm(
-                levels, constraint, args, evaluator, shapes,
-                joining.get(0), true);
+                levels, constraint, args, shapes, joining.get(0), true);
         }
         // Multiple fully-joining groups → UNION. TopCount/Filter carry
         // group-specific sort-measure / HAVING / limit semantics that do
@@ -793,7 +729,7 @@ public final class CalcitePlannerAdapters {
         for (RolapMeasureGroup mg : joining) {
             arms.add(
                 buildSetConstraintArm(
-                    levels, constraint, args, evaluator, shapes, mg, false));
+                    levels, constraint, args, shapes, mg, false));
         }
         // ORDER BY over the union: per-level orderBy + key columns ASC,
         // matching the single-arm ordering (and legacy's union ORDER BY).
@@ -818,7 +754,6 @@ public final class CalcitePlannerAdapters {
         List<RolapCubeLevel> levels,
         RolapNativeSet.SetConstraint constraint,
         CrossJoinArg[] args,
-        RolapEvaluator evaluator,
         TargetShape[] shapes,
         RolapMeasureGroup measureGroup,
         boolean includeOrderBy)
@@ -892,7 +827,7 @@ public final class CalcitePlannerAdapters {
             // A meaningful slicer or filter-only arg can't be honoured
             // without a fact, so decline those (fall back to legacy).
             if (args.length > levels.size()
-                || hasMeaningfulSlicer(evaluator))
+                || !constraint.getRestrictingMembers().isEmpty())
             {
                 throw new UnsupportedTranslation(
                     "fromTupleRead: unrelated-dimension read with a slicer "
@@ -1037,12 +972,13 @@ public final class CalcitePlannerAdapters {
             }
         }
 
-        // Slicer contribution: any non-all, non-measure member in the
-        // evaluator context that isn't already pinned by a CrossJoinArg.
+        // Slicer contribution: context members that restrict the read.
         // Only meaningful when fact-rooted; the dim-only (all-unrelated)
         // branch already declined when a meaningful slicer is present.
         if (anyReachable) {
-            addSlicerFilters(b, evaluator, factTable, joinedAliases, args);
+            addSlicerFilters(
+                b, constraint.getRestrictingMembers(), factTable,
+                joinedAliases);
         }
 
         return b.build();
@@ -1066,29 +1002,6 @@ public final class CalcitePlannerAdapters {
                 b.addJoin(edge);
             }
         }
-    }
-
-    /**
-     * True if the evaluator carries a meaningful slicer member — a
-     * non-measure, non-all, non-calculated, non-default member. Mirrors
-     * {@link #isEffectivelyEmptySlicer} for the SetConstraint path.
-     */
-    private static boolean hasMeaningfulSlicer(RolapEvaluator evaluator) {
-        Member[] members = evaluator.getMembers();
-        if (members == null) {
-            return false;
-        }
-        for (Member m : members) {
-            if (m == null || m.isMeasure() || m.isAll() || m.isCalculated()) {
-                continue;
-            }
-            Member def = m.getHierarchy().getDefaultMember();
-            if (def != null && def.equals(m)) {
-                continue;
-            }
-            return true;
-        }
-        return false;
     }
 
     /**
@@ -1946,14 +1859,6 @@ public final class CalcitePlannerAdapters {
             // Switch reference to realMembers for the downstream filter
             // emission so the all-member is excluded.
             members = realMembers;
-            // Ancestor level = (All) → "descendants of All" is every row
-            // at the target level. No filter needed. Check isAll() AND
-            // depth == 0 — synthetic (All) levels in some schemas have
-            // attribute levelType != ALL even though they're functionally
-            // the root.
-            if (ancLevel.isAll() || ancLevel.getDepth() == 0) {
-                return;
-            }
             List<RolapSchema.PhysColumn> ancKeyList =
                 ancLevel.getAttribute().getKeyList();
             if (ancKeyList.isEmpty()) {
@@ -2216,60 +2121,18 @@ public final class CalcitePlannerAdapters {
     }
 
     /**
-     * Slicer-driven WHERE: for every evaluator non-all, non-measure member
-     * not already pinned by a CrossJoinArg, emit an EQ filter on the
-     * member's leaf key column. Joins the member's dim chain into the
-     * request first if not already present.
+     * Slicer-driven WHERE: for every context member that restricts the read
+     * (see {@link SqlContextConstraint#getRestrictingMembers}), emit an EQ
+     * filter on the member's leaf key column. Joins the member's dim chain
+     * into the request first if not already present.
      */
     private static void addSlicerFilters(
         PlannerRequest.Builder b,
-        RolapEvaluator evaluator,
+        List<RolapMember> members,
         RolapStar.Table factTable,
-        Set<String> joinedAliases,
-        CrossJoinArg[] args)
+        Set<String> joinedAliases)
     {
-        // Hierarchies already pinned by CJ args — don't re-emit a filter
-        // for a member the arg already constrained.
-        Set<Object> argHierarchies = new LinkedHashSet<>();
-        for (CrossJoinArg a : args) {
-            if (a.getLevel() != null) {
-                argHierarchies.add(a.getLevel().getHierarchy());
-            }
-        }
-        // saiku#1665: hierarchies carrying a compound (multi-position)
-        // slicer contribute NO filter, exactly as legacy
-        // SqlConstraintUtils.removeMultiPositionSlicerMembers does. The
-        // evaluator context holds only the last member of the slicer set
-        // ([Time].[1998] for WHERE {[Time].[1997],[Time].[1998]}), so
-        // pinning it would restrict the read to one position of the
-        // slicer — and where that position has no fact rows, a NON EMPTY
-        // axis came back empty. The fact join still filters the read; the
-        // rolled-up cells then drive NON EMPTY pruning. Note the read's
-        // cache key (SqlContextConstraint's ctor) is likewise built with
-        // these members removed, so emitting a narrower filter here would
-        // also bleed across slicer sets that share a key.
-        Set<Hierarchy> multiPositionSlicer =
-            SqlConstraintUtils.multiPositionSlicerHierarchies(evaluator);
-        RolapMember[] members = evaluator.getNonAllMembers();
         for (RolapMember m : members) {
-            if (m.isMeasure() || m.isAll() || m.isCalculated()) {
-                continue;
-            }
-            if (argHierarchies.contains(m.getHierarchy())
-                || multiPositionSlicer.contains(m.getHierarchy()))
-            {
-                continue;
-            }
-            // Mirror legacy removeCalculatedAndDefaultMembers: a member
-            // that is the hierarchy's default (outside the measures
-            // hierarchy) does not contribute a filter. Example: the Sales
-            // cube's Time dimension defaults to [Time].[1997] for the
-            // first loaded year; legacy's addContextConstraint drops it
-            // silently and the NECJ SQL has no WHERE on "the_year".
-            Member defaultMember = m.getHierarchy().getDefaultMember();
-            if (defaultMember != null && defaultMember.equals(m)) {
-                continue;
-            }
             RolapCubeLevel memLevel;
             if (!(m.getLevel() instanceof RolapCubeLevel)) {
                 throw new UnsupportedTranslation(

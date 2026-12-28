@@ -22,8 +22,10 @@ final class Question {
     private static final String FORMULA = "[Measures].[Formula]";
     private static final String KEY = "[Measures].[Key]";
 
-    /** One level, or a level of each dimension. */
-    private final List<Level> levels = new ArrayList<Level>();
+    /** One set of members, or sets of two dimensions, whose tuples are rows. */
+    private final List<MemberSet> sets = new ArrayList<MemberSet>();
+    /** Set of members that the measures are shown for; null if there is none. */
+    private MemberSet columns;
     private final List<Member> slicer = new ArrayList<Member>();
     private final List<Measure> measures = new ArrayList<Measure>();
     private Formula formula;
@@ -48,21 +50,16 @@ final class Question {
     }
 
     private void draw() {
-        final Level time = pick(Level.QUARTER, Level.MONTH, Level.DAY);
-        final Level product = pick(Level.CATEGORY, Level.PRODUCT);
-        switch (random.nextInt(3)) {
-        case 0:
-            levels.add(time);
-            drawSlicer(product);
-            break;
-        case 1:
-            levels.add(product);
-            drawSlicer(time);
-            break;
-        default:
-            levels.add(time);
-            levels.add(product);
+        final List<Dimension> dimensions = Arrays.asList(Dimension.values());
+        Collections.shuffle(dimensions, random);
+        final int axisSize = random.nextInt(2) == 0 ? 2 : 1;
+        for (Dimension dimension : dimensions.subList(0, axisSize)) {
+            sets.add(drawSet(drawLevel(dimension)));
         }
+        if (axisSize == 2 && random.nextInt(2) == 0) {
+            columns = sets.remove(1);
+        }
+        drawSlicer(drawLevel(dimensions.get(axisSize)));
         // A formula that somebody wrote may keep a row that has no facts, so
         // NON EMPTY is drawn with stored measures only.
         nonEmpty = random.nextInt(4) == 0;
@@ -84,6 +81,33 @@ final class Question {
 
     private <T> T pick(T... values) {
         return values[random.nextInt(values.length)];
+    }
+
+    private Level drawLevel(Dimension dimension) {
+        return pick(dimension.levels().toArray(new Level[0]));
+    }
+
+    /** All members of a level, or those below a member. */
+    private MemberSet drawSet(Level level) {
+        final List<Level> above = level.above();
+        if (above.isEmpty() || random.nextBoolean()) {
+            return new MemberSet(
+                level.toMdx() + ".Members", cube.members(level));
+        }
+        final int distance = random.nextInt(above.size());
+        final Member ancestor =
+            pick(cube.members(above.get(distance)).toArray(new Member[0]));
+        final List<Member> members = new ArrayList<Member>();
+        for (Member member : cube.members(level)) {
+            if (ancestor.leaves.containsAll(member.leaves)) {
+                members.add(member);
+            }
+        }
+        return new MemberSet(
+            distance == 0
+            ? ancestor.uniqueName + ".Children"
+            : "Descendants(" + ancestor.uniqueName + ", " + level.toMdx() + ")",
+            members);
     }
 
     /** Nothing, one member, or several. */
@@ -112,7 +136,7 @@ final class Question {
             // current member, not the slicer.
             return Formula.ofSet(
                 pick(SetFunction.values()),
-                levels.get(0).isTime() ? Level.MONTH : Level.CATEGORY,
+                drawLevel(sets.get(0).members.get(0).level.dimension),
                 drawFormula(depth - 1));
         default:
             final char operator = pick('+', '-', '*', '/');
@@ -146,22 +170,18 @@ final class Question {
 
     String toMdx() {
         final StringBuilder with = new StringBuilder();
-        final List<String> columns = new ArrayList<String>();
+        final List<String> values = new ArrayList<String>();
         for (Measure measure : measures) {
-            columns.add(measure.toMdx());
+            values.add(measure.toMdx());
         }
         if (formula != null) {
-            columns.add(FORMULA);
+            values.add(FORMULA);
             with.append("  MEMBER ").append(FORMULA).append(" AS ")
                 .append(formula.toMdx()).append("\n");
         }
-        final List<String> sets = new ArrayList<String>();
-        for (Level level : levels) {
-            sets.add(level.toMdx() + ".Members");
-        }
         String set = sets.size() == 1
-            ? sets.get(0)
-            : "Crossjoin(" + sets.get(0) + ", " + sets.get(1) + ")";
+            ? sets.get(0).mdx
+            : "Crossjoin(" + sets.get(0).mdx + ", " + sets.get(1).mdx + ")";
         if (filter != null) {
             set = "Filter(" + set + ", " + filter.toMdx() + ")";
         }
@@ -176,7 +196,11 @@ final class Question {
             where.add(member.uniqueName);
         }
         return (with.length() == 0 ? "" : "WITH\n" + with)
-            + "SELECT " + braces(columns) + " ON COLUMNS,\n  "
+            + "SELECT "
+            + (columns == null
+                ? braces(values)
+                : "Crossjoin(" + columns.mdx + ", " + braces(values) + ")")
+            + " ON COLUMNS,\n  "
             + (nonEmpty ? "NON EMPTY " : "") + set + " ON ROWS\nFROM ["
             + SmallCube.NAME + "]"
             + (where.isEmpty() ? "" : "\nWHERE " + braces(where));
@@ -190,15 +214,15 @@ final class Question {
     Answer answer(final Calculator calculator) {
         final Context context =
             calculator.makes(Mistake.SLICER_IGNORED)
-            ? Context.ALL
-            : Context.ALL.with(slicer);
+            ? cube.defaultContext()
+            : cube.defaultContext().with(slicer);
         List<Row> rows = new ArrayList<Row>();
-        for (Member member : cube.members(levels.get(0))) {
+        for (Member member : sets.get(0).members) {
             final Row row = new Row(context).with(member);
-            if (levels.size() == 1) {
+            if (sets.size() == 1) {
                 rows.add(row);
             } else {
-                for (Member member1 : cube.members(levels.get(1))) {
+                for (Member member1 : sets.get(1).members) {
                     rows.add(row.with(member1));
                 }
             }
@@ -231,19 +255,33 @@ final class Question {
         for (Row row : rows) {
             final List<Value> values = new ArrayList<Value>();
             boolean empty = true;
-            for (Measure measure : measures) {
-                final Value value = calculator.read(measure, row.context);
-                empty &= value.isEmpty();
-                values.add(value);
-            }
-            if (formula != null) {
-                values.add(formula.evaluate(calculator, row.context));
+            for (Context cellContext : columnContexts(row.context)) {
+                for (Measure measure : measures) {
+                    final Value value = calculator.read(measure, cellContext);
+                    empty &= value.isEmpty();
+                    values.add(value);
+                }
+                if (formula != null) {
+                    values.add(formula.evaluate(calculator, cellContext));
+                }
             }
             if (!(nonEmpty && empty)) {
                 answer.add(row.names, values);
             }
         }
         return answer;
+    }
+
+    /** Contexts of the columns that show measures, in a row. */
+    private List<Context> columnContexts(Context context) {
+        if (columns == null) {
+            return Collections.singletonList(context);
+        }
+        final List<Context> contexts = new ArrayList<Context>();
+        for (Member member : columns.members) {
+            contexts.add(context.with(Collections.singletonList(member)));
+        }
+        return contexts;
     }
 
     private int compareKeys(Value value0, Value value1) {
@@ -273,6 +311,17 @@ final class Question {
             list.add(member.uniqueName);
             return new Row(
                 list, context.with(Collections.singletonList(member)));
+        }
+    }
+
+    /** Members of a level. */
+    private static final class MemberSet {
+        final String mdx;
+        final List<Member> members;
+
+        MemberSet(String mdx, List<Member> members) {
+            this.mdx = mdx;
+            this.members = members;
         }
     }
 }

@@ -338,11 +338,12 @@ Axis #2:
      * All member and is not in the query, that is its default member only.
      */
     public void testAxisInContextOfDefaultMember() {
-        propSaver.set(propSaver.props.EnableNativeTopCount, false);
         // More women than men bought in Seattle, unlike in the other cities.
-        getTestContext()
-            .insertCube(cubeWithCities("defaultMember='[Shop].[City].[Seattle]'"))
-            .assertQueryReturns(
+        final TestContext testContext = getTestContext().insertCube(
+            cubeWithCities("defaultMember='[Shop].[City].[Seattle]'"));
+        for (boolean isNative : new boolean[] {true, false}) {
+            propSaver.set(propSaver.props.EnableNativeTopCount, isNative);
+            testContext.assertQueryReturns(
                 "select {[Measures].[Sold]} ON COLUMNS,\n"
                 + " TopCount([Gender].[Gender].[Gender].Members, 1,\n"
                 + "  [Measures].[Sold]) ON ROWS\n"
@@ -354,6 +355,7 @@ Axis #2:
                 + "Axis #2:\n"
                 + "{[Gender].[Gender].[F]}\n"
                 + "Row #0: 13,513\n");
+        }
     }
 
     /**

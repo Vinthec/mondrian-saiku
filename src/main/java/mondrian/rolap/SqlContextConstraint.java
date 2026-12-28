@@ -43,6 +43,7 @@ public class SqlContextConstraint
     private final RolapEvaluator evaluator;
     private final boolean strict;
     private final List<RolapMeasureGroup> measureGroupList;
+    private final Set<Hierarchy> soughtHierarchies;
 
     /**
      * Tests whether this is a valid context, and populates a list of stars.
@@ -294,6 +295,10 @@ public class SqlContextConstraint
      *
      * @param measureGroupList List of stars to join to
      *
+     * @param levels Levels whose members the query looks for. The current
+     * members of their hierarchies do not restrict it. (Nor does the current
+     * member of the hierarchy of a parent, if the query looks for children.)
+     *
      * @param strict defines the behaviour if the evaluator context
      * contains calculated members. If true, an exception is thrown,
      * otherwise calculated members are silently ignored. The methods
@@ -306,10 +311,15 @@ public class SqlContextConstraint
     SqlContextConstraint(
         RolapEvaluator evaluator,
         List<RolapMeasureGroup> measureGroupList,
+        List<RolapCubeLevel> levels,
         boolean strict)
     {
         this.evaluator = evaluator.push();
         this.strict = strict;
+        this.soughtHierarchies = new HashSet<Hierarchy>();
+        for (RolapCubeLevel level : levels) {
+            soughtHierarchies.add(level.getHierarchy());
+        }
         cacheKey = new ArrayList<Object>();
         cacheKey.add(getClass());
         cacheKey.add(strict);
@@ -345,40 +355,34 @@ public class SqlContextConstraint
     }
 
     /**
-     * Called from MemberChildren: adds <code>parent</code> to the current
-     * context and restricts the SQL result set to that new context.
+     * Called from MemberChildren: restricts the SQL result set to the children
+     * of <code>parent</code>, in the current context.
      */
     public void addMemberConstraint(
         SqlQueryBuilder queryBuilder,
         RolapStarSet starSet,
         RolapMember parent)
     {
-        if (parent.isCalculated()) {
-            throw Util.newInternal("cannot restrict SQL to calculated member");
-        }
-        final int savepoint = evaluator.savepoint();
-        try {
-            evaluator.setContext(parent);
-            SqlConstraintUtils.addContextConstraint(
-                queryBuilder, starSet, evaluator, strict);
-        } finally {
-            evaluator.restore(savepoint);
-        }
+        addMemberConstraint(
+            queryBuilder, starSet, Collections.singletonList(parent));
     }
 
     /**
      * {@inheritDoc}
      *
-     * Adds <code>parents</code> to the current
-     * context and restricts the SQL result set to that new context.
+     * Restricts the SQL result set to the children of <code>parents</code>, in
+     * the current context.
      */
     public void addMemberConstraint(
         SqlQueryBuilder queryBuilder,
         RolapStarSet starSet,
         List<RolapMember> parents)
     {
+        final Set<Hierarchy> hierarchies =
+            new HashSet<Hierarchy>(soughtHierarchies);
+        hierarchies.add(parents.get(0).getHierarchy());
         SqlConstraintUtils.addContextConstraint(
-            queryBuilder, starSet, evaluator, strict);
+            queryBuilder, starSet, evaluator, strict, hierarchies);
         boolean exclude = false;
         SqlConstraintUtils.addMemberConstraint(
             queryBuilder, starSet, parents, true, false, exclude);
@@ -395,7 +399,20 @@ public class SqlContextConstraint
         RolapStarSet starSet)
     {
         SqlConstraintUtils.addContextConstraint(
-            queryBuilder, starSet, evaluator, strict);
+            queryBuilder, starSet, evaluator, strict, soughtHierarchies);
+    }
+
+    /**
+     * Returns the members of the current context that restrict the members of
+     * levels, or the tuples, that a query looks for.
+     *
+     * @return Members, without the measure
+     *
+     * @see SqlConstraintUtils#getRestrictingMembers
+     */
+    public List<RolapMember> getRestrictingMembers() {
+        return SqlConstraintUtils.getRestrictingMembers(
+            evaluator, strict, soughtHierarchies);
     }
 
     public boolean isJoinRequired() {

@@ -5344,6 +5344,238 @@ public class NonEmptyTest extends BatchTestCase {
         //    context.withRole("Role1"), nonEmptyQuery, patternsWithFactJoin);
     }
 
+    /**
+     * What is not empty depends on the measures of the query, not on the
+     * default measure of the cube. SQL gives the same members as the evaluation
+     * in memory, with and without a role, which reads members otherwise.
+     */
+    public void testDefaultMeasureHasNoFacts() {
+        final String measureGroup =
+            "<MeasureGroup name='%s' table='%s'>\n"
+            + "  <Measures>\n"
+            + "    <Measure name='%s' column='%s' aggregator='sum'/>\n"
+            + "  </Measures>\n"
+            + "  <DimensionLinks>\n"
+            + "    <ForeignKeyLink dimension='Time' foreignKeyColumn='time_id'/>\n"
+            + "  </DimensionLinks>\n"
+            + "</MeasureGroup>\n";
+        final TestContext context = getTestContext()
+            .insertPhysTable("<Table name='sales_fact_dec_1998'/>")
+            .insertCube(
+                "<Cube name='Trade' defaultMeasure='Sold'>\n"
+                + "<Dimensions><Dimension source='Time'/></Dimensions>\n"
+                + "<MeasureGroups>\n"
+                + String.format(
+                    measureGroup,
+                    "Sales", "sales_fact_dec_1998", "Sold", "unit_sales")
+                + String.format(
+                    measureGroup,
+                    "Inventory", "inventory_fact_1997",
+                    "Ordered", "units_ordered")
+                + "</MeasureGroups></Cube>")
+            .insertRole(
+                "<Role name='All years'>\n"
+                + "  <SchemaGrant access='none'>\n"
+                + "    <CubeGrant cube='Trade' access='all'>\n"
+                + "      <HierarchyGrant hierarchy='[Time].[Time]' access='custom'>\n"
+                + "        <MemberGrant member='[Time].[Time].[1997]' access='all'/>\n"
+                + "        <MemberGrant member='[Time].[Time].[1998]' access='all'/>\n"
+                + "      </HierarchyGrant>\n"
+                + "    </CubeGrant>\n"
+                + "  </SchemaGrant>\n"
+                + "</Role>");
+        final String[] sets = {
+            "[Time].[Time].[1997].Children",
+            "{[Time].[Time].[1997].[Q2].Children}",
+            "[Time].[Time].[1998].Children",
+            "Descendants([Time].[Time].[1997], [Time].[Time].[Month])",
+            "[Time].[Time].[Month].Members"
+        };
+        for (boolean isNative : new boolean[] {true, false}) {
+            propSaver.set(propSaver.props.EnableNativeNonEmpty, isNative);
+            for (TestContext context1
+                : new TestContext[] {context, context.withRole("All years")})
+            {
+                assertSizes(
+                    context1, "Trade", "[Measures].[Ordered]", sets, 4, 3, 0, 12, 12);
+                assertSizes(
+                    context1, "Trade", "[Measures].[Sold]", sets, 0, 0, 1, 0, 1);
+                assertSizes(
+                    context1, "Trade", "[Measures].[Sold], [Measures].[Ordered]", sets,
+                    4, 3, 1, 12, 13);
+            }
+        }
+    }
+
+    /**
+     * The years have no All member; the default one is 1997. A query that looks
+     * for something below a year gets what is below that year, even if it is
+     * the default one. A query that looks for something else, and that must not
+     * return too much, is restricted to the default year.
+     */
+    public void testDefaultMemberAndSoughtMembers() {
+        final TestContext context = getTestContext()
+            .insertPhysTable(
+                "<Query alias='two_years'>\n"
+                + "  <ExpressionView>\n"
+                + "    <SQL dialect='generic'><![CDATA[\n"
+                + "select \"time_id\", \"product_id\", \"unit_sales\"\n"
+                + "from \"sales_fact_1997\" where \"time_id\" < 500\n"
+                + "union all\n"
+                + "select \"time_id\", \"product_id\", \"unit_sales\"\n"
+                + "from \"sales_fact_dec_1998\"]]></SQL>\n"
+                + "  </ExpressionView>\n"
+                + "</Query>")
+            .insertCube(
+                "<Cube name='Trade' defaultMeasure='Sold'>\n"
+                + "<Dimensions>\n"
+                + "  <Dimension source='Time'/>\n"
+                + "  <Dimension source='Product'/>\n"
+                + "</Dimensions>\n"
+                + "<MeasureGroups><MeasureGroup name='Sales' table='two_years'>\n"
+                + "  <Measures>\n"
+                + "    <Measure name='Sold' column='unit_sales' aggregator='sum'/>\n"
+                + "  </Measures>\n"
+                + "  <DimensionLinks>\n"
+                + "    <ForeignKeyLink dimension='Time' foreignKeyColumn='time_id'/>\n"
+                + "    <ForeignKeyLink dimension='Product' foreignKeyColumn='product_id'/>\n"
+                + "  </DimensionLinks>\n"
+                + "</MeasureGroup></MeasureGroups></Cube>")
+            .insertRole(
+                "<Role name='Partial'>\n"
+                + "  <SchemaGrant access='none'>\n"
+                + "    <CubeGrant cube='Trade' access='all'>\n"
+                + "      <HierarchyGrant hierarchy='[Product].[Products]'\n"
+                + "          access='custom' rollupPolicy='partial'>\n"
+                + "        <MemberGrant member='[Product].[Products].[Food]'\n"
+                + "            access='all'/>\n"
+                + "        <MemberGrant member='[Product].[Products].[Non-Consumable]'\n"
+                + "            access='all'/>\n"
+                + "      </HierarchyGrant>\n"
+                + "    </CubeGrant>\n"
+                + "  </SchemaGrant>\n"
+                + "</Role>");
+        final String quarters = "[Time].[Time].[Quarter]";
+        final String families = "[Product].[Products].[Product Family].Members";
+        final String[] sets = {
+            // children of one parent
+            "[Time].[Time].[1997].Children",
+            "[Time].[Time].[1998].Children",
+            // children of several parents
+            "Descendants([Time].[Time].[1997], [Time].[Time].[Month])",
+            "Descendants([Time].[Time].[1998], [Time].[Time].[Month])",
+            // the current member is another one of the hierarchy
+            "Generate([Time].[Time].[Year].Members,\n"
+            + " {[Time].[Time].CurrentMember.Children})",
+            "Generate([Time].[Time].[Year].Members, " + quarters + ".Members)",
+            // tuples
+            "Crossjoin([Time].[Time].[1998].Children, " + families + ")",
+            "Crossjoin([Time].[Time].[1997].Children, " + families + ")",
+            "Filter(" + quarters + ".Members, [Measures].[Sold] > 40000)",
+            "TopCount(" + quarters + ".Members, 2, [Measures].[Sold])",
+            // the default year is context
+            "Filter(" + families + ", [Measures].[Sold] > 12000)"
+        };
+        final int[] sizes = {2, 1, 5, 1, 3, 3, 3, 6, 2, 2, 2};
+        final int[] partialSizes = {2, 1, 5, 1, 3, 3, 2, 4, 2, 2, 2};
+        final String[] reversedSets = {sets[1], sets[0], sets[3], sets[2]};
+        for (boolean isNative : new boolean[] {true, false}) {
+            propSaver.set(propSaver.props.EnableNativeNonEmpty, isNative);
+            propSaver.set(propSaver.props.EnableNativeCrossJoin, isNative);
+            propSaver.set(propSaver.props.EnableNativeFilter, isNative);
+            propSaver.set(propSaver.props.EnableNativeTopCount, isNative);
+            context.flushSchemaCache();
+            assertSizes(context, "Trade", "[Measures].[Sold]", sets, sizes);
+            context.flushSchemaCache();
+            assertSizes(
+                context, "Trade", "[Measures].[Sold]", reversedSets, 1, 2, 1, 5);
+            assertSizes(
+                context.withRole("Partial"), "Trade", "[Measures].[Sold]",
+                sets,
+                partialSizes);
+        }
+    }
+
+    /**
+     * As {@link #testDefaultMemberAndSoughtMembers}, but the fact table is not
+     * a query, therefore other code writes the SQL that reads tuples.
+     */
+    public void testDefaultMemberAndSoughtMembersInTable() {
+        final TestContext context = getTestContext();
+        final String quarters = "[Time].[Time].[Quarter]";
+        final String departments =
+            "[Department].[Department].[Department Description].Members";
+        final String[] sets = {
+            "[Time].[Time].[1997].Children",
+            "[Time].[Time].[1998].Children",
+            "Descendants([Time].[Time].[1998], [Time].[Time].[Month])",
+            "Generate([Time].[Time].[Year].Members, " + quarters + ".Members)",
+            "Crossjoin([Time].[Time].[1998].Children, " + departments + ")",
+            "Crossjoin([Time].[Time].[1997].Children, " + departments + ")",
+            "Crossjoin(" + quarters + ".Members, " + departments + ")",
+            "Filter(" + quarters + ".Members, [Measures].[Org Salary] > 10000)",
+            "TopCount(" + quarters + ".Members, 6, [Measures].[Org Salary])",
+            "Filter(" + departments + ", [Measures].[Org Salary] > 7000)"
+        };
+        for (boolean isNative : new boolean[] {true, false}) {
+            propSaver.set(propSaver.props.EnableNativeNonEmpty, isNative);
+            propSaver.set(propSaver.props.EnableNativeCrossJoin, isNative);
+            propSaver.set(propSaver.props.EnableNativeFilter, isNative);
+            propSaver.set(propSaver.props.EnableNativeTopCount, isNative);
+            context.flushSchemaCache();
+            assertSizes(
+                context, "HR", "[Measures].[Org Salary]", sets,
+                4, 4, 12, 8, 48, 48, 96, 4, 6, 1);
+        }
+    }
+
+    /**
+     * The children of a member are read from an aggregate table if there is one,
+     * below their parent and for what the role lets see.
+     */
+    public void testChildrenFromAggregateTable() {
+        propSaver.set(propSaver.props.UseAggregates, true);
+        propSaver.set(propSaver.props.ReadAggregates, true);
+        final TestContext context = getTestContext().insertRole(
+            "<Role name='California'>\n"
+            + "  <SchemaGrant access='none'>\n"
+            + "    <CubeGrant cube='Sales' access='all'>\n"
+            + "      <HierarchyGrant hierarchy='[Store].[Stores]' access='custom'\n"
+            + "          rollupPolicy='partial'>\n"
+            + "        <MemberGrant member='[Store].[Stores].[USA].[CA]'\n"
+            + "            access='all'/>\n"
+            + "      </HierarchyGrant>\n"
+            + "    </CubeGrant>\n"
+            + "  </SchemaGrant>\n"
+            + "</Role>");
+        final String[] sets = {
+            "[Store].[Stores].[USA].Children",
+            "[Customer].[Customers].[USA].Children"
+        };
+        assertSizes(context, "Sales", "[Measures].[Unit Sales]", sets, 3, 3);
+        assertSizes(
+            context.withRole("California"), "Sales",
+            "[Measures].[Unit Sales]", sets, 1, 1);
+    }
+
+    /** Checks how many members of each set are not empty. */
+    private static void assertSizes(
+        TestContext context,
+        String cube,
+        String measures,
+        String[] sets,
+        int... sizes)
+    {
+        for (int i = 0; i < sets.length; i++) {
+            final Result result = context.executeQuery(
+                "select {" + measures + "} on 0,\n"
+                + " NON EMPTY " + sets[i] + " on 1\n"
+                + "from [" + cube + "]");
+            assertEquals(
+                measures + " " + sets[i],
+                sizes[i], result.getAxes()[1].getPositions().size());
+        }
+    }
 }
 
 // End NonEmptyTest.java

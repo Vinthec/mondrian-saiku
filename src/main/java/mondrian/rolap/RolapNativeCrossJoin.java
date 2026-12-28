@@ -68,15 +68,17 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
          * @param args Cross-join arguments
          * @param evaluator Evaluator
          * @param measureGroupList List of measure groups to join to
+         * @param levels Levels whose members the query looks for
          */
         NonEmptyCrossJoinConstraint(
             CrossJoinArg[] args,
             RolapEvaluator evaluator,
-            List<RolapMeasureGroup> measureGroupList)
+            List<RolapMeasureGroup> measureGroupList,
+            List<RolapCubeLevel> levels)
         {
             // Cross join ignores calculated members, including the ones from
             // the slicer.
-            super(args, evaluator, measureGroupList, false);
+            super(args, evaluator, measureGroupList, levels, false);
         }
 
         /**
@@ -216,15 +218,7 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
         }
 
         // Verify that args are valid
-        List<RolapCubeLevel> levels = new ArrayList<RolapCubeLevel>();
-        for (CrossJoinArg cjArg : cjArgs) {
-            RolapCubeLevel level = cjArg.getLevel();
-            if (level != null) {
-                // Only add non null levels. These levels have real
-                // constraints.
-                levels.add(level);
-            }
-        }
+        final List<RolapCubeLevel> levels = getLevels(cjArgs);
 
         if (cube.getMeasureGroups().size() > 1
             && !evaluator.getQuery().nativeCrossJoinVirtualCube())
@@ -263,46 +257,21 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
 
         LOGGER.debug("using native crossjoin");
 
-        // Create a new evaluation context, eliminating any outer context for
-        // the dimensions referenced by the inputs to the NECJ
-        // (otherwise, that outer context would be incorrectly intersected
-        // with the constraints from the inputs).
-        final int savepoint = evaluator.savepoint();
-        try {
-            Member[] evalMembers = evaluator.getMembers().clone();
-            for (RolapLevel level : levels) {
-                RolapHierarchy hierarchy = level.getHierarchy();
-                memberLoop:
-                for (int i = 0; i < evalMembers.length; ++i) {
-                    Dimension evalMemberDimension =
-                        evalMembers[i].getHierarchy().getDimension();
-                    if (evalMemberDimension == hierarchy.getDimension()
-                        && !evalMembers[i].isAll())
-                    {
-                        evalMembers[i] = hierarchy.getAllMember();
-                        break memberLoop;
-                    }
-                }
-            }
-            evaluator.setContext(evalMembers);
+        // Use the combined CrossJoinArg for the tuple constraint, which
+        // will be translated to the SQL WHERE clause.
+        CrossJoinArg[] cargs = combineArgs(allArgs);
 
-            // Use the combined CrossJoinArg for the tuple constraint, which
-            // will be translated to the SQL WHERE clause.
-            CrossJoinArg[] cargs = combineArgs(allArgs);
+        // Now construct the TupleConstraint that contains both the CJ
+        // dimensions and the additional filter on them. It will make a
+        // copy of the evaluator. The outer context for the hierarchies of the
+        // inputs does not restrict it.
+        TupleConstraint constraint =
+            buildConstraint(evaluator, fun, cargs, measureGroupList);
 
-            // Now construct the TupleConstraint that contains both the CJ
-            // dimensions and the additional filter on them. It will make a
-            // copy of the evaluator.
-            TupleConstraint constraint =
-                buildConstraint(evaluator, fun, cargs, measureGroupList);
-
-            // Use the just the CJ CrossJoiArg for the evaluator context, which
-            // will be translated to select list in sql.
-            return new SetEvaluator(
-                cjArgs, evaluator.getSchemaReader(), constraint);
-        } finally {
-            evaluator.restore(savepoint);
-        }
+        // Use the just the CJ CrossJoiArg for the evaluator context, which
+        // will be translated to select list in sql.
+        return new SetEvaluator(
+            cjArgs, evaluator.getSchemaReader(), constraint);
     }
 
     CrossJoinArg[] combineArgs(
@@ -332,7 +301,7 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
             myArgs = cargs;
         }
         return new NonEmptyCrossJoinConstraint(
-            myArgs, evaluator, measureGroupList);
+            myArgs, evaluator, measureGroupList, getLevels(myArgs));
     }
 
     private CrossJoinArg[] buildArgs(

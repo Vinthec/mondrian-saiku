@@ -1206,13 +1206,11 @@ public class SqlTupleReader implements TupleReader {
         // we generate one sub-select per fact table, joining against each
         // underlying fact table, unioning the sub-selects.
         final List<RolapMeasureGroup> measureGroupList;
-        if (constraint.isJoinRequired()) {
-            measureGroupList = constraint.getMeasureGroupList();
-        } else if (constraint.getEvaluator() != null
+        if (constraint.isJoinRequired()
+            || constraint.getEvaluator() != null
             && constraint.getEvaluator().isNonEmpty())
         {
-            measureGroupList = Collections.singletonList(
-                constraint.getEvaluator().getMeasureGroup());
+            measureGroupList = constraint.getMeasureGroupList();
         } else {
             measureGroupList = Collections.emptyList();
         }

@@ -891,12 +891,24 @@ public class SqlMemberSource
         // we need to do more than this!  we need the rolap star ordinal, not
         // the rolap cube
 
-        final RolapCubeLevel level = member.getLevel().getChildLevel();
-        for (RolapSchema.PhysColumn column : level.attribute.getKeyList()) {
-            RolapStar.Column starColumn =
-                measureGroup.getRolapStarColumn(
-                    level.cubeDimension, column, false);
-            levelBitKey.set(starColumn.getBitPosition());
+        // The query reads the children, below their parent, and only those that
+        // the role lets see.
+        final List<Level> levels = new ArrayList<Level>();
+        levels.add(member.getLevel().getChildLevel());
+        levels.add(member.getLevel());
+        levels.addAll(
+            SqlConstraintUtils.getRoleConstraintMembers(
+                evaluator.getSchemaReader(), evaluator.getMembers()).keySet());
+        for (Level level : levels) {
+            final RolapCubeLevel cubeLevel = (RolapCubeLevel) level;
+            for (RolapSchema.PhysColumn column
+                : cubeLevel.attribute.getKeyList())
+            {
+                RolapStar.Column starColumn =
+                    measureGroup.getRolapStarColumn(
+                        cubeLevel.cubeDimension, column, false);
+                levelBitKey.set(starColumn.getBitPosition());
+            }
         }
         int ordinal = measure.getOrdinal();
 

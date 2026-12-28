@@ -49,18 +49,43 @@ public final class SqlConstraintFactory {
         if (!enabled) {
             return DefaultMemberChildrenConstraint.instance();
         }
+        // The query looks for children. Their parent, which is not known yet,
+        // tells in which hierarchy.
+        final List<RolapCubeLevel> noLevels = Collections.emptyList();
         final List<RolapMeasureGroup> measureGroupList =
             new ArrayList<RolapMeasureGroup>();
         if (!SqlContextConstraint.checkValidContext(
                 context,
                 true,
-                Collections.<RolapCubeLevel>emptyList(),
+                noLevels,
                 false,
                 measureGroupList))
         {
             return DefaultMemberChildrenConstraint.instance();
         }
-        return new SqlContextConstraint(context, measureGroupList, false);
+        if (measureGroupList.size() > 1) {
+            // The SQL that reads children joins one fact table. It would lose
+            // those that only have facts in another one.
+            return DefaultMemberChildrenConstraint.instance();
+        }
+        final RolapMeasureGroup measureGroup = measureGroupList.get(0);
+        final RolapMeasureGroup contextMeasureGroup = context.getMeasureGroup();
+        if (contextMeasureGroup == null
+            || contextMeasureGroup == measureGroup)
+        {
+            return new SqlContextConstraint(
+                context, measureGroupList, noLevels, false);
+        }
+        // The current measure is the default one of the cube, which the query
+        // does not use. Look for facts of a measure that it does use.
+        final int savepoint = context.savepoint();
+        try {
+            context.setContext(measureGroup.measureList.get(0));
+            return new SqlContextConstraint(
+                context, measureGroupList, noLevels, false);
+        } finally {
+            context.restore(savepoint);
+        }
     }
 
     public TupleConstraint getLevelMembersConstraint(RolapEvaluator context) {
@@ -103,15 +128,20 @@ public final class SqlConstraintFactory {
                 new CrossJoinArgFactory(false).buildConstraintFromAllAxes(
                     context);
             if (joinArgs.size() > 0) {
+                final CrossJoinArg[] args =
+                    joinArgs.toArray(new CrossJoinArg[joinArgs.size()]);
+                final List<RolapCubeLevel> soughtLevels =
+                    new ArrayList<RolapCubeLevel>(levels);
+                soughtLevels.addAll(RolapNativeSet.getLevels(args));
                 return new RolapNativeCrossJoin.NonEmptyCrossJoinConstraint(
-                    joinArgs.toArray(
-                        new CrossJoinArg[joinArgs.size()]),
+                    args,
                     context,
-                    measureGroupList);
+                    measureGroupList,
+                    soughtLevels);
             }
         }
         return new SqlContextConstraint(
-            context, measureGroupList, false);
+            context, measureGroupList, levels, false);
     }
 
     public MemberChildrenConstraint getChildByNameConstraint(

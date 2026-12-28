@@ -16,8 +16,11 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Cube over a few days and products, whose facts are drawn at random. It is
- * small enough for {@link Calculator} to read all facts for every value.
+ * Cube over a few days, products and stores, whose facts are drawn at random.
+ * It is small enough for {@link Calculator} to read all facts for every value.
+ *
+ * <p>Stores have no "all" member: a question that does not mention them is
+ * about the first city.
  */
 final class SmallCube {
     static final String NAME = "Shop";
@@ -28,33 +31,65 @@ final class SmallCube {
     private static final int DAYS = 12;
     private static final int CATEGORIES = 3;
     private static final int PRODUCTS = 7;
+    private static final int CITIES = 2;
+    private static final int STORES = 4;
 
-    /** Levels of the cube, from the coarsest to the finest of a dimension. */
-    enum Level {
-        QUARTER("[Time].[Calendar]", "Quarter"),
-        MONTH("[Time].[Calendar]", "Month"),
-        DAY("[Time].[Calendar]", "Day"),
-        CATEGORY("[Product].[Catalog]", "Category"),
-        PRODUCT("[Product].[Catalog]", "Product");
+    /** Dimensions of the cube. Each of them has one hierarchy. */
+    enum Dimension {
+        TIME("[Time].[Calendar]"),
+        PRODUCT("[Product].[Catalog]"),
+        STORE("[Store].[Stores]");
 
         private final String hierarchy;
-        private final String caption;
 
-        Level(String hierarchy, String caption) {
+        Dimension(String hierarchy) {
             this.hierarchy = hierarchy;
-            this.caption = caption;
         }
 
-        boolean isTime() {
-            return compareTo(DAY) <= 0;
-        }
-
-        String toMdx() {
-            return hierarchy + ".[" + caption + "]";
+        /** Levels, from the coarsest to the finest. */
+        List<Level> levels() {
+            final List<Level> levels = new ArrayList<Level>();
+            for (Level level : Level.values()) {
+                if (level.dimension == this) {
+                    levels.add(level);
+                }
+            }
+            return levels;
         }
     }
 
-    /** Member of a level, and the days or the products that it stands for. */
+    /** Levels of the cube, from the coarsest to the finest of a dimension. */
+    enum Level {
+        QUARTER(Dimension.TIME, "Quarter"),
+        MONTH(Dimension.TIME, "Month"),
+        DAY(Dimension.TIME, "Day"),
+        CATEGORY(Dimension.PRODUCT, "Category"),
+        PRODUCT(Dimension.PRODUCT, "Product"),
+        CITY(Dimension.STORE, "City"),
+        STORE(Dimension.STORE, "Store");
+
+        final Dimension dimension;
+        private final String caption;
+
+        Level(Dimension dimension, String caption) {
+            this.dimension = dimension;
+            this.caption = caption;
+        }
+
+        /** Levels above this one, the nearest first. */
+        List<Level> above() {
+            final List<Level> above = dimension.levels();
+            above.removeAll(EnumSet.range(this, Level.STORE));
+            Collections.reverse(above);
+            return above;
+        }
+
+        String toMdx() {
+            return dimension.hierarchy + ".[" + caption + "]";
+        }
+    }
+
+    /** Member of a level, and the keys that it stands for. */
     static final class Member {
         final Level level;
         final String uniqueName;
@@ -63,7 +98,7 @@ final class SmallCube {
 
         private Member(Level level, String path, Set<Integer> leaves) {
             this.level = level;
-            this.uniqueName = level.hierarchy + path;
+            this.uniqueName = level.dimension.hierarchy + path;
             this.leaves = leaves;
         }
     }
@@ -72,13 +107,26 @@ final class SmallCube {
     static final class Fact {
         final int day;
         final int product;
+        final int store;
         /** Null if the row has no amount. */
         final Double amount;
 
-        Fact(int day, int product, Double amount) {
+        Fact(int day, int product, int store, Double amount) {
             this.day = day;
             this.product = product;
+            this.store = store;
             this.amount = amount;
+        }
+
+        int key(Dimension dimension) {
+            switch (dimension) {
+            case TIME:
+                return day;
+            case PRODUCT:
+                return product;
+            default:
+                return store;
+            }
         }
     }
 
@@ -96,7 +144,7 @@ final class SmallCube {
      *
      * @param random Where the facts come from
      * @param dense Whether each product has an amount other than zero every
-     *     day; if not, days, products and amounts are missing
+     *     day in each store; if not, days, products and amounts are missing
      */
     SmallCube(Random random, boolean dense) throws SQLException {
         this.dense = dense;
@@ -115,19 +163,32 @@ final class SmallCube {
             add(Level.CATEGORY, category, product);
             add(Level.PRODUCT, path(category, product), product);
         }
+        for (int store = 1; store <= STORES; store++) {
+            final String city = path("", cityOf(store));
+            add(Level.CITY, city, store);
+            add(Level.STORE, path(city, store), store);
+        }
         if (dense) {
             for (int day = 1; day <= DAYS; day++) {
                 for (int product = 1; product <= PRODUCTS; product++) {
-                    addFact(day, product, 1d + random.nextInt(9));
+                    for (int store = 1; store <= STORES; store++) {
+                        facts.add(
+                            new Fact(
+                                day, product, store, 1d + random.nextInt(9)));
+                    }
                 }
             }
         } else {
-            for (int i = 0; i < 16; i++) {
-                addFact(
-                    1 + random.nextInt(DAYS),
-                    // The last category has no facts.
-                    1 + random.nextInt(PRODUCTS - 1),
-                    random.nextInt(8) == 0 ? null : random.nextInt(13) - 4d);
+            for (int i = 0; i < 32; i++) {
+                facts.add(
+                    new Fact(
+                        1 + random.nextInt(DAYS),
+                        // The last category has no facts.
+                        1 + random.nextInt(PRODUCTS - 1),
+                        1 + random.nextInt(STORES),
+                        random.nextInt(8) == 0
+                            ? null
+                            : random.nextInt(13) - 4d));
             }
         }
         name = "cube" + COUNTER.incrementAndGet();
@@ -151,6 +212,10 @@ final class SmallCube {
         return Math.min(CATEGORIES, 1 + (product - 1) / 3);
     }
 
+    private static int cityOf(int store) {
+        return 1 + (store - 1) * CITIES / STORES;
+    }
+
     private static String path(String parent, int key) {
         return parent + ".[" + key + "]";
     }
@@ -158,23 +223,26 @@ final class SmallCube {
     private void add(Level level, String path, int leaf) {
         final List<Member> list = members.get(level);
         final Member last = list.isEmpty() ? null : list.get(list.size() - 1);
-        if (last != null && last.uniqueName.equals(level.hierarchy + path)) {
+        final Member member =
+            new Member(
+                level, path,
+                new TreeSet<Integer>(Collections.singleton(leaf)));
+        if (last != null && last.uniqueName.equals(member.uniqueName)) {
             last.leaves.add(leaf);
         } else {
-            list.add(
-                new Member(
-                    level, path,
-                    new TreeSet<Integer>(Collections.singleton(leaf))));
+            list.add(member);
         }
-    }
-
-    private void addFact(int day, int product, Double amount) {
-        facts.add(new Fact(day, product, amount));
     }
 
     /** Members of a level, in their natural order. */
     List<Member> members(Level level) {
         return members.get(level);
+    }
+
+    /** Context of a question that mentions no member. */
+    Calculator.Context defaultContext() {
+        return Calculator.Context.ALL.with(
+            Collections.singletonList(members(Level.CITY).get(0)));
     }
 
     /** Whether every stored measure is a positive number everywhere. */
@@ -192,8 +260,12 @@ final class SmallCube {
                 "CREATE TABLE \"product\" (\"product\" INTEGER PRIMARY KEY,"
                 + " \"category\" INTEGER)");
             statement.execute(
+                "CREATE TABLE \"store\" (\"store\" INTEGER PRIMARY KEY,"
+                + " \"city\" INTEGER)");
+            statement.execute(
                 "CREATE TABLE \"sale\" (\"day\" INTEGER,"
-                + " \"product\" INTEGER, \"amount\" DOUBLE)");
+                + " \"product\" INTEGER, \"store\" INTEGER,"
+                + " \"amount\" DOUBLE)");
             for (int day = 1; day <= DAYS; day++) {
                 statement.execute(
                     "INSERT INTO \"calendar\" VALUES (" + day + ", "
@@ -204,16 +276,23 @@ final class SmallCube {
                     "INSERT INTO \"product\" VALUES (" + product + ", "
                     + categoryOf(product) + ")");
             }
+            for (int store = 1; store <= STORES; store++) {
+                statement.execute(
+                    "INSERT INTO \"store\" VALUES (" + store + ", "
+                    + cityOf(store) + ")");
+            }
         } finally {
             statement.close();
         }
         final PreparedStatement insert =
-            connection.prepareStatement("INSERT INTO \"sale\" VALUES (?, ?, ?)");
+            connection.prepareStatement(
+                "INSERT INTO \"sale\" VALUES (?, ?, ?, ?)");
         try {
             for (Fact fact : facts) {
                 insert.setInt(1, fact.day);
                 insert.setInt(2, fact.product);
-                insert.setObject(3, fact.amount, java.sql.Types.DOUBLE);
+                insert.setInt(3, fact.store);
+                insert.setObject(4, fact.amount, java.sql.Types.DOUBLE);
                 insert.execute();
             }
         } finally {
@@ -249,6 +328,7 @@ final class SmallCube {
             + "  <PhysicalSchema>\n"
             + "    <Table name='calendar'><Key><Column name='day'/></Key></Table>\n"
             + "    <Table name='product'><Key><Column name='product'/></Key></Table>\n"
+            + "    <Table name='store'><Key><Column name='store'/></Key></Table>\n"
             + "    <Table name='sale'/>\n"
             + "  </PhysicalSchema>\n"
             + "  <Cube name='" + NAME + "'>\n"
@@ -279,6 +359,18 @@ final class SmallCube {
             + "          </Hierarchy>\n"
             + "        </Hierarchies>\n"
             + "      </Dimension>\n"
+            + "      <Dimension name='Store' table='store' key='Store'>\n"
+            + "        <Attributes>\n"
+            + "          <Attribute name='City' keyColumn='city' hasHierarchy='false'/>\n"
+            + "          <Attribute name='Store' keyColumn='store' hasHierarchy='false'/>\n"
+            + "        </Attributes>\n"
+            + "        <Hierarchies>\n"
+            + "          <Hierarchy name='Stores' hasAll='false'>\n"
+            + "            <Level attribute='City'/>\n"
+            + "            <Level attribute='Store'/>\n"
+            + "          </Hierarchy>\n"
+            + "        </Hierarchies>\n"
+            + "      </Dimension>\n"
             + "    </Dimensions>\n"
             + "    <MeasureGroups>\n"
             + "      <MeasureGroup name='Sales' table='sale'>\n"
@@ -288,6 +380,7 @@ final class SmallCube {
             + "        <DimensionLinks>\n"
             + "          <ForeignKeyLink dimension='Time' foreignKeyColumn='day'/>\n"
             + "          <ForeignKeyLink dimension='Product' foreignKeyColumn='product'/>\n"
+            + "          <ForeignKeyLink dimension='Store' foreignKeyColumn='store'/>\n"
             + "        </DimensionLinks>\n"
             + "      </MeasureGroup>\n"
             + "    </MeasureGroups>\n"

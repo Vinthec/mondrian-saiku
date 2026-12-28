@@ -54,34 +54,40 @@ final class Calculator {
         return cube.members(level);
     }
 
-    /** Days and products that an expression is about; null means all. */
+    /** What an expression is about. */
     static final class Context {
-        static final Context ALL = new Context(null, null);
+        static final Context ALL =
+            new Context(Collections.<Dimension, Set<Integer>>emptyMap());
 
-        private final Set<Integer> days;
-        private final Set<Integer> products;
+        /** Keys of each dimension; if there are none, all of them. */
+        private final Map<Dimension, Set<Integer>> leaves;
 
-        private Context(Set<Integer> days, Set<Integer> products) {
-            this.days = days;
-            this.products = products;
+        private Context(Map<Dimension, Set<Integer>> leaves) {
+            this.leaves = leaves;
         }
 
         /** Context of any of several members, which are of the same level. */
         Context with(List<Member> members) {
-            final Set<Integer> leaves = new TreeSet<Integer>();
-            for (Member member : members) {
-                leaves.addAll(member.leaves);
+            if (members.isEmpty()) {
+                return this;
             }
-            return members.isEmpty()
-                ? this
-                : members.get(0).level.isTime()
-                ? new Context(leaves, products)
-                : new Context(days, leaves);
+            final Set<Integer> union = new TreeSet<Integer>();
+            for (Member member : members) {
+                union.addAll(member.leaves);
+            }
+            final Map<Dimension, Set<Integer>> map =
+                new HashMap<Dimension, Set<Integer>>(leaves);
+            map.put(members.get(0).level.dimension, union);
+            return new Context(map);
         }
 
         private boolean contains(Fact fact) {
-            return (days == null || days.contains(fact.day))
-                && (products == null || products.contains(fact.product));
+            for (Map.Entry<Dimension, Set<Integer>> entry : leaves.entrySet()) {
+                if (!entry.getValue().contains(fact.key(entry.getKey()))) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 

@@ -110,6 +110,16 @@ final class Answer {
         }
         return null;
     }
+
+    @Override
+    public String toString() {
+        final StringBuilder buf = new StringBuilder();
+        for (int i = 0; i < rows.size(); i++) {
+            buf.append(rows.get(i)).append(": ").append(cells.get(i))
+                .append("\n");
+        }
+        return buf.toString();
+    }
 }
 
 // End Answer.java

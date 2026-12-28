@@ -13,7 +13,6 @@ package mondrian.rolap;
 
 import mondrian.olap.*;
 import mondrian.rolap.agg.*;
-import mondrian.rolap.aggmatcher.AggStar;
 import mondrian.rolap.sql.Clause;
 import mondrian.rolap.sql.SqlQuery;
 import mondrian.rolap.sql.SqlQueryBuilder;
@@ -40,48 +39,40 @@ public class SqlConstraintUtils {
     }
 
     /**
-     * For every restricting member in the current context, generates
-     * a WHERE condition and a join to the fact table.
+     * For every member of the current context that restricts what a query
+     * reads, generates a WHERE condition and a join to the fact table.
      *
      * @param queryBuilder Query builder
      * @param starSet Star set
-     * @param restrictMemberTypes defines the behavior if the current context
-     *   contains calculated members. If true, throws an exception.
      * @param evaluator Evaluator
+     * @param strict Whether the query must not return more than what the
+     *   context restricts to
+     * @param soughtHierarchies Hierarchies whose members the query looks for
+     *
+     * @see #getRestrictingMembers
      */
     public static void addContextConstraint(
         SqlQueryBuilder queryBuilder,
         RolapStarSet starSet,
         RolapEvaluator evaluator,
-        boolean restrictMemberTypes)
+        boolean strict,
+        Set<Hierarchy> soughtHierarchies)
     {
-        // Add constraint using the current evaluator context
-        List<RolapMember> members = Arrays.asList(evaluator.getNonAllMembers());
-        if (queryBuilder.fact != null) {
-            setMeasureForCellRequest(members, queryBuilder.fact);
-        }
-
-        if (restrictMemberTypes) {
-            if (containsCalculatedMember(members)) {
-                throw Util.newInternal(
-                    "can not restrict SQL to calculated Members");
-            }
-            if (hasMultiPositionSlicer(evaluator)) {
-                throw Util.newInternal(
-                    "can not restrict SQL to context with multi-position slicer");
-            }
-        } else {
-            members = new ArrayList<RolapMember>(members);
-            removeCalculatedAndDefaultMembers(members);
-            removeMultiPositionSlicerMembers(members, evaluator);
-        }
+        // The measure finds the star. Any measure of the fact table will do.
+        final List<RolapMember> members = new ArrayList<RolapMember>();
+        members.add(
+            queryBuilder.fact == null
+                ? evaluator.getMembers()[0]
+                : queryBuilder.fact.factCountMeasure);
+        members.addAll(
+            getRestrictingMembers(evaluator, strict, soughtHierarchies));
 
         // get the constrained columns and their values
         final CellRequest request =
             RolapAggregationManager.makeRequest(
                 members.toArray(new RolapMember[members.size()]));
         if (request == null) {
-            if (restrictMemberTypes) {
+            if (strict) {
                 throw Util.newInternal("CellRequest is null - why?");
             }
             // One or more of the members was null or calculated, so the
@@ -110,24 +101,80 @@ public class SqlConstraintUtils {
         addRoleAccessConstraints(
             queryBuilder,
             starSet,
-            restrictMemberTypes,
+            strict,
             evaluator);
     }
 
     /**
-     * Replaces the measure in the members list (if present) with
-     * the factCountMeasure associated with the RolapMeasureGroup.
+     * Returns the members of the current context that restrict what a query
+     * reads. This is the only place that decides it.
+     *
+     * <p>A member of a hierarchy that the query looks for is never one of them.
+     * It is not context: the query replaces it by what it finds. What the query
+     * knows about such a hierarchy, for instance that it reads the children of
+     * a given parent, is a condition of its own, which the caller writes even
+     * if that parent is a default member.
+     *
+     * <p>To leave out another member only makes a query return more. If
+     * {@code strict} is false, the caller filters what it gets, and the
+     * following members are left out:<ul>
+     *
+     * <li>calculated members, for which there is no condition in SQL (except
+     * those that are leaves in a parent-child hierarchy);
+     *
+     * <li>members of a hierarchy that has several positions in the slicer,
+     * because the context only holds one of them;
+     *
+     * <li>default members. The time dimension, for example, has 1997 as default
+     * member. When we evaluate the query
+     * <pre>
+     *   select NON EMPTY crossjoin(
+     *     {[Time].[1998]}, [Customer].[All].children
+     *  ) on columns
+     *   from [sales]
+     * </pre>
+     * the <code>[Customer].[All].children</code> is evaluated with the default
+     * member <code>[Time].[1997]</code> in the evaluator context. To restrict
+     * to it would be wrong, because the NON EMPTY must filter out Customers
+     * with no rows in the fact table for 1998 not 1997.</ul>
+     *
+     * <p>If {@code strict} is true, default members restrict the query, and
+     * the others are an error.
+     *
+     * @param evaluator Evaluator
+     * @param strict Whether the query must not return more than what the
+     *   context restricts to
+     * @param soughtHierarchies Hierarchies whose members the query looks for
+     * @return Members, without the measure
      */
-    private static void setMeasureForCellRequest(
-        List<RolapMember> members, RolapMeasureGroup fact)
+    static List<RolapMember> getRestrictingMembers(
+        RolapEvaluator evaluator,
+        boolean strict,
+        Set<Hierarchy> soughtHierarchies)
     {
-        assert fact.factCountMeasure != null;
-        for (int i = 0; i < members.size(); i++) {
-            if (members.get(i).isMeasure()) {
-                members.set(i, fact.factCountMeasure);
-                break;
+        final Set<Hierarchy> multiPosition =
+            multiPositionSlicerHierarchies(evaluator);
+        final List<RolapMember> members = new ArrayList<RolapMember>();
+        for (RolapMember member : evaluator.getNonAllMembers()) {
+            final Hierarchy hierarchy = member.getHierarchy();
+            if (member.isMeasure() || soughtHierarchies.contains(hierarchy)) {
+                continue;
+            }
+            final boolean calculated =
+                member.isCalculated() && !member.isParentChildLeaf();
+            if (calculated || multiPosition.contains(hierarchy)) {
+                if (strict) {
+                    throw Util.newInternal(
+                        "can not restrict SQL to calculated member, or to one "
+                        + "of several positions in the slicer: " + member);
+                }
+                continue;
+            }
+            if (strict || !hierarchy.getDefaultMember().equals(member)) {
+                members.add(member);
             }
         }
+        return members;
     }
 
     public static Map<Level, List<RolapMember>> getRoleConstraintMembers(
@@ -190,7 +237,7 @@ public class SqlConstraintUtils {
                 where,
                 queryBuilder,
                 evaluator.getMeasureGroup(),
-                starSet.getAggStar(),
+                starSet.getAggMeasureGroup(),
                 entry.getValue(),
                 (RolapCubeLevel) entry.getKey(),
                 restrictMemberTypes,
@@ -326,50 +373,6 @@ public class SqlConstraintUtils {
         // has multiple members on the slicer axis
         for (int i = 0; i < memberList.size(); i++) {
             if (multiPosition.contains(memberList.get(i).getHierarchy())) {
-                memberList.remove(i--);
-            }
-        }
-    }
-
-    /**
-     * Removes calculated and default members from a list (except those that are
-     * leaves in a parent-child hierarchy) and with members that are the
-     * default member of their hierarchy.
-     *
-     * <p>This is required only if the default member is
-     * not the ALL member. The time dimension for example, has 1997 as default
-     * member. When we evaluate the query
-     * <pre>
-     *   select NON EMPTY crossjoin(
-     *     {[Time].[1998]}, [Customer].[All].children
-     *  ) on columns
-     *   from [sales]
-     * </pre>
-     * the <code>[Customer].[All].children</code> is evaluated with the default
-     * member <code>[Time].[1997]</code> in the evaluator context. This is wrong
-     * because the NON EMPTY must filter out Customers with no rows in the fact
-     * table for 1998 not 1997. So we do not restrict the time dimension and
-     * fetch all children.
-     *
-     * <p>For calculated members, effect is the same as
-     * {@link #removeCalculatedMembers(java.util.List)}.
-     *
-     * @param memberList Array of members
-     */
-    private static void removeCalculatedAndDefaultMembers(
-        List<RolapMember> memberList)
-    {
-        for (int i = 0; i < memberList.size(); i++) {
-            RolapMember member = memberList.get(i);
-            // Skip calculated members (except if leaf of parent-child hier)
-            if (member.isCalculated() && !member.isParentChildLeaf()) {
-                memberList.remove(i--);
-
-            // Remove members that are the default for their hierarchy,
-            // except for the measures hierarchy.
-            } else if (i > 0
-                && member.getHierarchy().getDefaultMember().equals(member))
-            {
                 memberList.remove(i--);
             }
         }
@@ -542,7 +545,7 @@ public class SqlConstraintUtils {
                     queryBuilder,
                     condition,
                     starSet.getMeasureGroup(),
-                    starSet.getAggStar(),
+                    starSet.getAggMeasureGroup(),
                     members,
                     firstUniqueParentLevel,
                     restrictMemberTypes,
@@ -552,7 +555,7 @@ public class SqlConstraintUtils {
                 condition,
                 queryBuilder,
                 starSet.getMeasureGroup(),
-                starSet.getAggStar(),
+                starSet.getAggMeasureGroup(),
                 members,
                 firstUniqueParentLevel,
                 restrictMemberTypes,
@@ -565,6 +568,31 @@ public class SqlConstraintUtils {
             condition.append(")");
             queryBuilder.sqlQuery.addWhere(condition.toString());
         }
+    }
+
+    /**
+     * Returns the column of a star that holds a key of a dimension.
+     *
+     * @param measureGroup Measure group
+     * @param aggMeasureGroup Aggregate table that the query reads instead of
+     *   the fact table of the measure group; or null
+     * @param dimension Dimension
+     * @param key Key column
+     * @return Column of the table that the query reads; null if there is none
+     */
+    private static RolapStar.Column getStarColumn(
+        RolapMeasureGroup measureGroup,
+        RolapMeasureGroup aggMeasureGroup,
+        RolapCubeDimension dimension,
+        RolapSchema.PhysColumn key)
+    {
+        final RolapStar.Column column =
+            measureGroup.getRolapStarColumn(dimension, key);
+        if (column == null || aggMeasureGroup == null) {
+            return column;
+        }
+        return measureGroup.getCube().galaxy.getEquivalentColumn(
+            column, aggMeasureGroup.getStar());
     }
 
     private static StarPredicate getColumnPredicates(
@@ -612,7 +640,7 @@ public class SqlConstraintUtils {
      *
      * @param queryBuilder query containing the where clause
      * @param measureGroup Measure group
-     * @param aggStar aggregate star if available
+     * @param aggMeasureGroup Aggregate table that the query reads; or null
      * @param members list of constraining members
      * @param fromLevel lowest parent level that is unique
      * @param restrictMemberTypes defines the behavior when calculated members
@@ -624,7 +652,7 @@ public class SqlConstraintUtils {
         SqlQueryBuilder queryBuilder,
         StringBuilder condition,
         RolapMeasureGroup measureGroup,
-        AggStar aggStar,
+        RolapMeasureGroup aggMeasureGroup,
         List<RolapMember> members,
         RolapCubeLevel fromLevel,
         boolean restrictMemberTypes,
@@ -648,7 +676,7 @@ public class SqlConstraintUtils {
                 generateMultiValueInExpr(
                     queryBuilder,
                     measureGroup,
-                    aggStar,
+                    aggMeasureGroup,
                     members,
                     fromLevel,
                     restrictMemberTypes,
@@ -760,26 +788,15 @@ public class SqlConstraintUtils {
                     final RolapSchema.PhysColumn physColumn = pair.left;
                     final Comparable o = pair.right;
                     final RolapStar.Column column =
-                        measureGroup.getRolapStarColumn(
+                        getStarColumn(
+                            measureGroup, aggMeasureGroup,
                             p.getDimension(), physColumn);
                     if (column != null) {
-                        if (aggStar != null) {
-                            int bitPos = column.getBitPosition();
-                            AggStar.Table.Column aggColumn =
-                                aggStar.lookupColumn(bitPos);
-                            AggStar.Table table = aggColumn.getTable();
-                            table.addToFrom(
-                                queryBuilder.sqlQuery,
-                                false,
-                                true);
-                        } else {
-                            queryBuilder.addColumn(
-                                queryBuilder.column(
-                                    physColumn, p.getDimension()),
-                                Clause.FROM);
-                        }
+                        queryBuilder.addColumn(
+                            queryBuilder.column(
+                                column.getExpression(), column.getTable()),
+                            Clause.FROM);
                     } else {
-                        assert aggStar == null;
                         Util.deprecated("todo", false);
                         // level.getKeyExp().addToFrom(sqlQuery, star);
                     }
@@ -828,7 +845,7 @@ public class SqlConstraintUtils {
                         generateMultiValueInExpr(
                             queryBuilder,
                             measureGroup,
-                            aggStar,
+                            aggMeasureGroup,
                             children,
                             childrenLevel,
                             restrictMemberTypes,
@@ -844,7 +861,7 @@ public class SqlConstraintUtils {
                         condition2,
                         queryBuilder,
                         measureGroup,
-                        aggStar,
+                        aggMeasureGroup,
                         children,
                         childrenLevel,
                         restrictMemberTypes,
@@ -1044,7 +1061,7 @@ public class SqlConstraintUtils {
      *
      * @param queryBuilder query containing the where clause
      * @param measureGroup Measure group
-     * @param aggStar aggregate star if available
+     * @param aggMeasureGroup Aggregate table that the query reads; or null
      * @param members list of constraining members
      * @param fromLevel lowest parent level that is unique
      * @param restrictMemberTypes defines the behavior when calculated members
@@ -1057,7 +1074,7 @@ public class SqlConstraintUtils {
     private static String generateMultiValueInExpr(
         SqlQueryBuilder queryBuilder,
         RolapMeasureGroup measureGroup,
-        AggStar aggStar,
+        RolapMeasureGroup aggMeasureGroup,
         List<RolapMember> members,
         RolapCubeLevel fromLevel,
         boolean restrictMemberTypes,
@@ -1081,40 +1098,19 @@ public class SqlConstraintUtils {
             new ArrayList<RolapStar.Column>();
         for (RolapSchema.PhysColumn key : level.attribute.getKeyList()) {
             columns.add(
-                measureGroup.getRolapStarColumn(
-                    level.cubeDimension,
-                    key));
+                getStarColumn(
+                    measureGroup, aggMeasureGroup, level.cubeDimension, key));
         }
 
         // REVIEW: The following code mostly uses the name column (or name
         // expression) of the level. Shouldn't it use the key column (or key
         // expression)?
         final List<String> columnList = new ArrayList<String>();
-        if (columns != null) {
-            if (aggStar != null) {
-                // this assumes that the name column is identical to the
-                // id column
-                for (RolapStar.Column column : columns) {
-                    int bitPos = column.getBitPosition();
-                    AggStar.Table.Column aggColumn =
-                        aggStar.lookupColumn(bitPos);
-                    AggStar.Table table = aggColumn.getTable();
-                    table.addToFrom(queryBuilder.sqlQuery, false, true);
-                    columnList.add(aggColumn.getExpression().toSql());
-                }
-            } else {
-                for (RolapStar.Column column : columns) {
-                    queryBuilder.addColumn(
-                        queryBuilder.column(
-                            column.getExpression(), column.getTable()),
-                        Clause.FROM);
-                    columnList.add(column.getExpression().toSql());
-                }
-            }
-        } else {
-            assert aggStar == null;
-            RolapSchema.PhysExpr nameExp = level.getAttribute().getNameExp();
-            columnList.add(nameExp.toSql());
+        for (RolapStar.Column column : columns) {
+            queryBuilder.addColumn(
+                queryBuilder.column(column.getExpression(), column.getTable()),
+                Clause.FROM);
+            columnList.add(column.getExpression().toSql());
         }
 
         columnBuf.append(Util.commaList(columnList));
@@ -1252,7 +1248,7 @@ public class SqlConstraintUtils {
      * @param buf Buffer into which to generate condition
      * @param queryBuilder query containing the where clause
      * @param measureGroup Measure group to semijoin to; or null
-     * @param aggStar aggregate star if available
+     * @param aggMeasureGroup Aggregate table that the query reads; or null
      * @param members list of constraining members
      * @param fromLevel lowest parent level that is unique
      * @param restrictMemberTypes defines the behavior when calculated members
@@ -1263,7 +1259,7 @@ public class SqlConstraintUtils {
         StringBuilder buf,
         SqlQueryBuilder queryBuilder,
         RolapMeasureGroup measureGroup,
-        AggStar aggStar,
+        RolapMeasureGroup aggMeasureGroup,
         List<RolapMember> members,
         RolapCubeLevel fromLevel,
         boolean restrictMemberTypes,
@@ -1316,30 +1312,16 @@ public class SqlConstraintUtils {
             String q;
             if (measureGroup != null) {
                 final RolapStar.Column column =
-                    measureGroup.getRolapStarColumn(
-                        level.cubeDimension, key, true);
-
-                if (aggStar != null) {
-                    int bitPos = column.getBitPosition();
-                    AggStar.Table.Column aggColumn =
-                        aggStar.lookupColumn(bitPos);
-                    if (aggColumn == null) {
-                        throw Util.newInternal(
-                            "AggStar " + aggStar + " has no column for "
-                            + column + " (bitPos " + bitPos + ")");
-                    }
-                    AggStar.Table table = aggColumn.getTable();
-                    table.addToFrom(queryBuilder.sqlQuery, false, true);
-                    q = aggColumn.getExpression().toSql();
-                } else {
-                    queryBuilder.addColumn(
-                        queryBuilder.column(
-                            column.getExpression(), column.getTable()),
-                        Clause.FROM);
-                    q = column.getExpression().toSql();
-                }
+                    getStarColumn(
+                        measureGroup, aggMeasureGroup, level.cubeDimension,
+                        key);
+                assert column != null;
+                queryBuilder.addColumn(
+                    queryBuilder.column(
+                        column.getExpression(), column.getTable()),
+                    Clause.FROM);
+                q = column.getExpression().toSql();
             } else {
-                assert aggStar == null;
                 queryBuilder.addRelation(
                     queryBuilder.table(key.relation, level.cubeDimension),
                     SqlQueryBuilder.NullJoiner.INSTANCE);

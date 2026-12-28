@@ -90,15 +90,17 @@ public abstract class RolapNativeSet extends RolapNative {
          * @param args Cross-join arguments
          * @param evaluator Evaluator
          * @param measureGroupList List of stars to join to
+         * @param levels Levels whose members the query looks for
          * @param strict Whether to fail if context contains calculated members
          */
         SetConstraint(
             CrossJoinArg[] args,
             RolapEvaluator evaluator,
             List<RolapMeasureGroup> measureGroupList,
+            List<RolapCubeLevel> levels,
             boolean strict)
         {
-            super(evaluator, measureGroupList, strict);
+            super(evaluator, measureGroupList, levels, strict);
             this.args = args;
         }
 
@@ -177,6 +179,23 @@ public abstract class RolapNativeSet extends RolapNative {
         }
     }
 
+    /**
+     * Returns the levels of the members in a list of cross join arguments.
+     *
+     * @param args Cross-join arguments
+     * @return Levels
+     */
+    static List<RolapCubeLevel> getLevels(CrossJoinArg[] args) {
+        final List<RolapCubeLevel> levels = new ArrayList<RolapCubeLevel>();
+        for (CrossJoinArg arg : args) {
+            // Level is null if there are no members.
+            if (arg.getLevel() != null) {
+                levels.add(arg.getLevel());
+            }
+        }
+        return levels;
+    }
+
     protected class SetEvaluator implements NativeEvaluator {
         private final CrossJoinArg[] args;
         private final SchemaReaderWithMemberReaderAvailable schemaReader;
@@ -201,14 +220,7 @@ public abstract class RolapNativeSet extends RolapNative {
 
         /** Returns the levels of the members that this evaluator returns. */
         List<RolapCubeLevel> getLevels() {
-            final List<RolapCubeLevel> levels = new ArrayList<RolapCubeLevel>();
-            for (CrossJoinArg arg : args) {
-                // Level is null if there are no members.
-                if (arg.getLevel() != null) {
-                    levels.add(arg.getLevel());
-                }
-            }
-            return levels;
+            return RolapNativeSet.getLevels(args);
         }
 
         public Object execute(ResultStyle desiredResultStyle) {

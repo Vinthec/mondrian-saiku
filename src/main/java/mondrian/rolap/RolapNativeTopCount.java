@@ -90,7 +90,8 @@ public class RolapNativeTopCount extends RolapNativeSet {
             boolean ascending,
             boolean positiveOnly)
         {
-            super(args, evaluator, measureGroupList, true);
+            super(
+                args, evaluator, measureGroupList, getLevels(args), true);
             this.orderByExpr = orderByExpr;
             this.ascending = ascending;
             this.topCount = count;
