@@ -19,8 +19,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Cube over a few days, products and stores, whose facts are drawn at random.
  * It is small enough for {@link Calculator} to read all facts for every value.
  *
- * <p>Stores have no "all" member: a question that does not mention them is
- * about the first city.
+ * <p>Stores have no "all" member, unless the cube is dense: a question that
+ * does not mention them is about the first city. The original engine answers
+ * such questions wrongly, so it is not asked any.
  */
 final class SmallCube {
     static final String NAME = "Shop";
@@ -241,8 +242,10 @@ final class SmallCube {
 
     /** Context of a question that mentions no member. */
     Calculator.Context defaultContext() {
-        return Calculator.Context.ALL.with(
-            Collections.singletonList(members(Level.CITY).get(0)));
+        return dense
+            ? Calculator.Context.ALL
+            : Calculator.Context.ALL.with(
+                Collections.singletonList(members(Level.CITY).get(0)));
     }
 
     /** Whether every stored measure is a positive number everywhere. */
@@ -365,7 +368,7 @@ final class SmallCube {
             + "          <Attribute name='Store' keyColumn='store' hasHierarchy='false'/>\n"
             + "        </Attributes>\n"
             + "        <Hierarchies>\n"
-            + "          <Hierarchy name='Stores' hasAll='false'>\n"
+            + "          <Hierarchy name='Stores' hasAll='" + dense + "'>\n"
             + "            <Level attribute='City'/>\n"
             + "            <Level attribute='Store'/>\n"
             + "          </Hierarchy>\n"
