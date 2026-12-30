@@ -377,8 +377,7 @@ public final class MvMatcher {
             if (sj == null) {
                 return null;
             }
-            out.addJoin(new PlannerRequest.Join(
-                j.dimTable, j.factKey, j.dimKey, j.kind));
+            out.addJoin(j);
         }
 
         for (PlannerRequest.Column gc : newGroupBy) {

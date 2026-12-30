@@ -1264,6 +1264,11 @@ public class SqlTupleReader implements TupleReader {
             return Pair.of(buf.toString(), types);
 
         case 1:
+            for (Target target : targets) {
+                if (measureGroupList.get(0).isCoarserThan(target.level)) {
+                    return sqlForEmptyTuple(dialect, measureGroupList);
+                }
+            }
             return generateSelectForLevels(
                 dialect, measureGroupList.get(0), 0, 1);
 
@@ -1286,7 +1291,7 @@ public class SqlTupleReader implements TupleReader {
 
     private boolean allTargetsJoin(RolapMeasureGroup measureGroup) {
         for (Target target : targets) {
-            if (!measureGroup.existsLink(target.level.cubeDimension)) {
+            if (!measureGroup.existsLink(target.level)) {
                 return false;
             }
         }

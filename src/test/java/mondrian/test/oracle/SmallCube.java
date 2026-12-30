@@ -22,6 +22,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Stores have no "all" member, unless the cube is dense: a question that
  * does not mention them is about the first city. The original engine answers
  * such questions wrongly, so it is not asked any.
+ *
+ * <p>There are two fact tables: sales of a product on a day in a store, and
+ * goals for a category in a month in a city.
  */
 final class SmallCube {
     static final String NAME = "Shop";
@@ -45,6 +48,18 @@ final class SmallCube {
 
         Dimension(String hierarchy) {
             this.hierarchy = hierarchy;
+        }
+
+        /** The finest level that has goals. */
+        Level goalLevel() {
+            switch (this) {
+            case TIME:
+                return Level.MONTH;
+            case PRODUCT:
+                return Level.CATEGORY;
+            default:
+                return Level.CITY;
+            }
         }
 
         /** Levels, from the coarsest to the finest. */
@@ -83,6 +98,22 @@ final class SmallCube {
             above.removeAll(EnumSet.range(this, Level.STORE));
             Collections.reverse(above);
             return above;
+        }
+
+        /** Key of the member of this level that a leaf is below. */
+        int keyOf(int leaf) {
+            switch (this) {
+            case QUARTER:
+                return 1 + (leaf - 1) * QUARTERS / DAYS;
+            case MONTH:
+                return 1 + (leaf - 1) * MONTHS / DAYS;
+            case CATEGORY:
+                return Math.min(CATEGORIES, 1 + (leaf - 1) / 3);
+            case CITY:
+                return 1 + (leaf - 1) * CITIES / STORES;
+            default:
+                return leaf;
+            }
         }
 
         String toMdx() {
@@ -131,6 +162,33 @@ final class SmallCube {
         }
     }
 
+    /** Row of the table of goals. */
+    static final class Goal {
+        final int month;
+        final int category;
+        final int city;
+        final double amount;
+
+        Goal(int month, int category, int city, double amount) {
+            this.month = month;
+            this.category = category;
+            this.city = city;
+            this.amount = amount;
+        }
+
+        int key(Dimension dimension) {
+            switch (dimension) {
+            case TIME:
+                return month;
+            case PRODUCT:
+                return category;
+            default:
+                return city;
+            }
+        }
+    }
+
+    final List<Goal> goals = new ArrayList<Goal>();
     final List<Fact> facts = new ArrayList<Fact>();
     private final Map<Level, List<Member>> members =
         new EnumMap<Level, List<Member>>(Level.class);
@@ -153,19 +211,19 @@ final class SmallCube {
             members.put(level, new ArrayList<Member>());
         }
         for (int day = 1; day <= DAYS; day++) {
-            final String quarter = path("", quarterOf(day));
-            final String month = path(quarter, monthOf(day));
+            final String quarter = path("", Level.QUARTER.keyOf(day));
+            final String month = path(quarter, Level.MONTH.keyOf(day));
             add(Level.QUARTER, quarter, day);
             add(Level.MONTH, month, day);
             add(Level.DAY, path(month, day), day);
         }
         for (int product = 1; product <= PRODUCTS; product++) {
-            final String category = path("", categoryOf(product));
+            final String category = path("", Level.CATEGORY.keyOf(product));
             add(Level.CATEGORY, category, product);
             add(Level.PRODUCT, path(category, product), product);
         }
         for (int store = 1; store <= STORES; store++) {
-            final String city = path("", cityOf(store));
+            final String city = path("", Level.CITY.keyOf(store));
             add(Level.CITY, city, store);
             add(Level.STORE, path(city, store), store);
         }
@@ -192,6 +250,14 @@ final class SmallCube {
                             : random.nextInt(13) - 4d));
             }
         }
+        for (int i = 0; i < 12; i++) {
+            goals.add(
+                new Goal(
+                    1 + random.nextInt(MONTHS),
+                    1 + random.nextInt(CATEGORIES),
+                    1 + random.nextInt(CITIES),
+                    random.nextInt(9)));
+        }
         name = "cube" + COUNTER.incrementAndGet();
         jdbcUrl = "jdbc:hsqldb:mem:" + name;
         final org.hsqldb.jdbc.jdbcDataSource dataSource =
@@ -199,22 +265,6 @@ final class SmallCube {
         dataSource.setDatabase(jdbcUrl);
         connection = dataSource.getConnection("sa", "");
         load();
-    }
-
-    private static int monthOf(int day) {
-        return 1 + (day - 1) * MONTHS / DAYS;
-    }
-
-    private static int quarterOf(int day) {
-        return 1 + (day - 1) * QUARTERS / DAYS;
-    }
-
-    private static int categoryOf(int product) {
-        return Math.min(CATEGORIES, 1 + (product - 1) / 3);
-    }
-
-    private static int cityOf(int store) {
-        return 1 + (store - 1) * CITIES / STORES;
     }
 
     private static String path(String parent, int key) {
@@ -253,6 +303,13 @@ final class SmallCube {
         return dense;
     }
 
+    /** Measures to ask about. Goals have no value for a day. */
+    Measure[] measures() {
+        return dense
+            ? EnumSet.complementOf(Measure.OF_GOALS).toArray(new Measure[0])
+            : Measure.values();
+    }
+
     private void load() throws SQLException {
         final Statement statement = connection.createStatement();
         try {
@@ -269,20 +326,31 @@ final class SmallCube {
                 "CREATE TABLE \"sale\" (\"day\" INTEGER,"
                 + " \"product\" INTEGER, \"store\" INTEGER,"
                 + " \"amount\" DOUBLE)");
+            statement.execute(
+                "CREATE TABLE \"goal\" (\"month\" INTEGER,"
+                + " \"category\" INTEGER, \"city\" INTEGER,"
+                + " \"amount\" DOUBLE)");
+            for (Goal goal : goals) {
+                statement.execute(
+                    "INSERT INTO \"goal\" VALUES (" + goal.month + ", "
+                    + goal.category + ", " + goal.city + ", " + goal.amount
+                    + ")");
+            }
             for (int day = 1; day <= DAYS; day++) {
                 statement.execute(
                     "INSERT INTO \"calendar\" VALUES (" + day + ", "
-                    + monthOf(day) + ", " + quarterOf(day) + ")");
+                    + Level.MONTH.keyOf(day) + ", "
+                    + Level.QUARTER.keyOf(day) + ")");
             }
             for (int product = 1; product <= PRODUCTS; product++) {
                 statement.execute(
                     "INSERT INTO \"product\" VALUES (" + product + ", "
-                    + categoryOf(product) + ")");
+                    + Level.CATEGORY.keyOf(product) + ")");
             }
             for (int store = 1; store <= STORES; store++) {
                 statement.execute(
                     "INSERT INTO \"store\" VALUES (" + store + ", "
-                    + cityOf(store) + ")");
+                    + Level.CITY.keyOf(store) + ")");
             }
         } finally {
             statement.close();
@@ -322,10 +390,6 @@ final class SmallCube {
     }
 
     private String schema() {
-        final StringBuilder measures = new StringBuilder();
-        for (Measure measure : Measure.values()) {
-            measures.append("        ").append(measure.toXml()).append("\n");
-        }
         return "<?xml version='1.0'?>\n"
             + "<Schema name='" + name + "' metamodelVersion='4.0'>\n"
             + "  <PhysicalSchema>\n"
@@ -333,6 +397,7 @@ final class SmallCube {
             + "    <Table name='product'><Key><Column name='product'/></Key></Table>\n"
             + "    <Table name='store'><Key><Column name='store'/></Key></Table>\n"
             + "    <Table name='sale'/>\n"
+            + "    <Table name='goal'/>\n"
             + "  </PhysicalSchema>\n"
             + "  <Cube name='" + NAME + "'>\n"
             + "    <Dimensions>\n"
@@ -378,7 +443,7 @@ final class SmallCube {
             + "    <MeasureGroups>\n"
             + "      <MeasureGroup name='Sales' table='sale'>\n"
             + "        <Measures>\n"
-            + measures
+            + toXml(EnumSet.complementOf(Measure.OF_GOALS))
             + "        </Measures>\n"
             + "        <DimensionLinks>\n"
             + "          <ForeignKeyLink dimension='Time' foreignKeyColumn='day'/>\n"
@@ -386,9 +451,27 @@ final class SmallCube {
             + "          <ForeignKeyLink dimension='Store' foreignKeyColumn='store'/>\n"
             + "        </DimensionLinks>\n"
             + "      </MeasureGroup>\n"
+            + "      <MeasureGroup name='Goals' table='goal'>\n"
+            + "        <Measures>\n"
+            + toXml(Measure.OF_GOALS)
+            + "        </Measures>\n"
+            + "        <DimensionLinks>\n"
+            + "          <ForeignKeyLink dimension='Time' attribute='Month' foreignKeyColumn='month'/>\n"
+            + "          <ForeignKeyLink dimension='Product' attribute='Category' foreignKeyColumn='category'/>\n"
+            + "          <ForeignKeyLink dimension='Store' attribute='City' foreignKeyColumn='city'/>\n"
+            + "        </DimensionLinks>\n"
+            + "      </MeasureGroup>\n"
             + "    </MeasureGroups>\n"
             + "  </Cube>\n"
             + "</Schema>\n";
+    }
+
+    private static String toXml(Set<Measure> measures) {
+        final StringBuilder xml = new StringBuilder();
+        for (Measure measure : measures) {
+            xml.append("          ").append(measure.toXml()).append("\n");
+        }
+        return xml.toString();
     }
 
     /** Stored measures. */
@@ -397,7 +480,13 @@ final class SmallCube {
         ROWS("Rows", "count", null),
         AVERAGE("Average", "avg", "amount"),
         LOWEST("Lowest", "min", "amount"),
-        HIGHEST("Highest", "max", "amount");
+        HIGHEST("Highest", "max", "amount"),
+        GOAL("Goal", "sum", "amount"),
+        HIGHEST_GOAL("Highest Goal", "max", "amount");
+
+        /** Measures of the table of goals; the others are of that of sales. */
+        static final EnumSet<Measure> OF_GOALS =
+            EnumSet.of(GOAL, HIGHEST_GOAL);
 
         private final String caption;
         private final String aggregator;

@@ -127,7 +127,9 @@ public class SqlQueryBuilder {
         RolapSchema.PhysRouter router)
     {
         final RolapSchema.PhysPath path = router.path(column);
-        assert Util.last(path.hopList).relation == column.relation;
+        // The relation may be one that stands for that of the column.
+        assert Util.last(path.hopList).relation.getAlias().equals(
+            column.relation.getAlias());
         Table table = table(path);
         return new Column(table, column);
     }
@@ -173,6 +175,13 @@ public class SqlQueryBuilder {
         RolapSchema.PhysRelation relation,
         RolapCubeDimension dimension)
     {
+        if (fact != null
+            && dimension != null
+            && fact.isLinkedToSharedAttribute(dimension))
+        {
+            return table(fact.getPath(dimension, relation));
+        }
+
         // TODO: if two dimensions cause the same join path from the fact table
         // then we should return the same table. Good enough for 99% of
         // schemas/queries right now, though.

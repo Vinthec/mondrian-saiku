@@ -63,8 +63,13 @@ abstract class Formula {
                     value0 = value0.isDefined() ? value0 : Value.of(0);
                     value1 = value1.isDefined() ? value1 : Value.of(0);
                 }
-                if (!value0.isDefined() || !value1.isDefined()) {
-                    return Value.UNDEFINED;
+                if (operator == '/' && value1.isDefined() && value1.number == 0)
+                {
+                    return Value.NO_VALUE;
+                }
+                final Value undefined = Value.undefinedOf(value0, value1);
+                if (undefined != null) {
+                    return undefined;
                 }
                 switch (operator) {
                 case '+':
@@ -92,10 +97,11 @@ abstract class Formula {
             }
 
             Value evaluate(Calculator calculator, Context context) {
-                final Boolean holds = condition.evaluate(calculator, context);
-                return holds == null
-                    ? Value.UNDEFINED
-                    : (holds ? yes : no).evaluate(calculator, context);
+                final Truth truth = condition.evaluate(calculator, context);
+                return truth.undefined != null
+                    ? truth.undefined
+                    : (truth == Truth.TRUE ? yes : no)
+                        .evaluate(calculator, context);
             }
         };
     }
@@ -119,6 +125,9 @@ abstract class Formula {
                         formula.evaluate(
                             calculator,
                             context.with(Collections.singletonList(member)));
+                    if (value == Value.UNKNOWN) {
+                        return value;
+                    }
                     if (value.isDefined()
                         && !(value.isEmpty()
                              && calculator.makes(Mistake.NO_FACTS_SKIPPED)))
@@ -129,7 +138,7 @@ abstract class Formula {
                 if (numbers.isEmpty()) {
                     return function == SetFunction.SUM
                         ? Value.NO_FACTS
-                        : Value.UNDEFINED;
+                        : Value.NO_VALUE;
                 }
                 switch (function) {
                 case SUM:
@@ -148,11 +157,33 @@ abstract class Formula {
         };
     }
 
-    /** Condition; its value is null if it is undefined. */
+    /** Value of a condition. */
+    enum Truth {
+        TRUE(null),
+        FALSE(null),
+        NO_VALUE(Value.NO_VALUE),
+        UNKNOWN(Value.UNKNOWN);
+
+        /** Why the condition is neither true nor false. */
+        final Value undefined;
+
+        Truth(Value undefined) {
+            this.undefined = undefined;
+        }
+
+        static Truth of(boolean b) {
+            return b ? TRUE : FALSE;
+        }
+
+        static Truth of(Value undefined) {
+            return undefined == Value.UNKNOWN ? UNKNOWN : NO_VALUE;
+        }
+    }
+
     abstract static class Condition {
         abstract String toMdx();
 
-        abstract Boolean evaluate(Calculator calculator, Context context);
+        abstract Truth evaluate(Calculator calculator, Context context);
 
         static Condition compare(
             final String operator, final Formula left, final Formula right)
@@ -163,20 +194,22 @@ abstract class Formula {
                         + right.toMdx() + ")";
                 }
 
-                Boolean evaluate(Calculator calculator, Context context) {
+                Truth evaluate(Calculator calculator, Context context) {
                     final Value value0 = left.evaluate(calculator, context);
                     final Value value1 = right.evaluate(calculator, context);
-                    if (!value0.isDefined() || !value1.isDefined()) {
-                        return null;
+                    final Value undefined = Value.undefinedOf(value0, value1);
+                    if (undefined != null) {
+                        return Truth.of(undefined);
                     }
                     final int c = Double.compare(
                         value0.number + 0d, value1.number + 0d);
-                    return operator.equals("=") ? c == 0
+                    return Truth.of(
+                        operator.equals("=") ? c == 0
                         : operator.equals("<>") ? c != 0
                         : operator.equals("<") ? c < 0
                         : operator.equals("<=") ? c <= 0
                         : operator.equals(">") ? c > 0
-                        : c >= 0;
+                        : c >= 0);
                 }
             };
         }
@@ -187,8 +220,11 @@ abstract class Formula {
                     return "IsEmpty(" + measure.toMdx() + ")";
                 }
 
-                Boolean evaluate(Calculator calculator, Context context) {
-                    return calculator.read(measure, context).isEmpty();
+                Truth evaluate(Calculator calculator, Context context) {
+                    final Value value = calculator.read(measure, context);
+                    return value == Value.UNKNOWN
+                        ? Truth.UNKNOWN
+                        : Truth.of(value.isEmpty());
                 }
             };
         }
@@ -199,9 +235,11 @@ abstract class Formula {
                     return "(NOT " + condition.toMdx() + ")";
                 }
 
-                Boolean evaluate(Calculator calculator, Context context) {
-                    final Boolean b = condition.evaluate(calculator, context);
-                    return b == null ? null : !b;
+                Truth evaluate(Calculator calculator, Context context) {
+                    final Truth truth = condition.evaluate(calculator, context);
+                    return truth.undefined != null
+                        ? truth
+                        : Truth.of(truth == Truth.FALSE);
                 }
             };
         }
@@ -219,13 +257,17 @@ abstract class Formula {
                         + right.toMdx() + ")";
                 }
 
-                Boolean evaluate(Calculator calculator, Context context) {
-                    final Boolean b0 = left.evaluate(calculator, context);
-                    final Boolean b1 = right.evaluate(calculator, context);
-                    final Boolean decisive = !and;
-                    return decisive.equals(b0) || decisive.equals(b1)
+                Truth evaluate(Calculator calculator, Context context) {
+                    final Truth truth0 = left.evaluate(calculator, context);
+                    final Truth truth1 = right.evaluate(calculator, context);
+                    final Truth decisive = Truth.of(!and);
+                    return truth0 == decisive || truth1 == decisive
                         ? decisive
-                        : b0 == null || b1 == null ? null : (Boolean) and;
+                        : truth0 == Truth.UNKNOWN || truth1 == Truth.UNKNOWN
+                        ? Truth.UNKNOWN
+                        : truth0 == Truth.NO_VALUE || truth1 == Truth.NO_VALUE
+                        ? Truth.NO_VALUE
+                        : Truth.of(and);
                 }
             };
         }

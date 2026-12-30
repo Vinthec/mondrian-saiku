@@ -622,7 +622,7 @@ A list of links connecting this measure group to each dimension in the cube. Eac
 | `dimension` | yes | Dimension name |
 | `foreign_key_column` | no* | Single FK column name |
 | `foreign_key` | no* | List of FK column name strings (compound FK) |
-| `attribute` | no | Attribute to join to (when the FK does not point to the dimension key) |
+| `attribute` | no | Attribute to join to (when the FK does not point to the dimension key); see [below](#links-to-an-attribute-that-rows-share) |
 | `granularity_attribute` | no | Finest attribute at which the facts are known (when the FK points to rows that stand for a coarser member) |
 
 *One of `foreign_key_column` or `foreign_key` is required.
@@ -643,6 +643,47 @@ dimension_links:
     foreign_key_column: "pay_date"
     attribute: "Date"        # join to the Date attribute, not the key
 ```
+
+##### Links to an attribute that rows share
+
+Facts may be known by month although the time dimension has one row for each
+day. Link them to the month:
+
+```yaml
+  - type: "foreign_key"
+    dimension: "Time"
+    foreign_key_column: "month_key"
+    attribute: "Month"
+```
+
+A forecast of 100 for June is then 100 for June, for its quarter and for its
+year. It is not counted once for each day of the month: the facts are joined to
+one row for each month, which Mondrian gets from the dimension table by a
+`GROUP BY`. If each value of the attribute belongs to one row, such as the date
+of a day, the facts are joined to the dimension table itself.
+
+| Level | What the cell shows |
+|---|---|
+| the attribute, those above it in a hierarchy, its properties | the facts |
+| those below, or not related to it according to the schema | null: no fact is known there |
+
+The attribute has to tell what is above it. If the key of a month is a number
+from 1 to 12, January belongs to several years, and the schema fails to load:
+
+> Measure group 'Plan' cannot be linked to attribute 'Month' of dimension
+> 'Calendar', because the member of 'Month' with key [1] belongs to several
+> members of 'Year'
+
+Use a key that has the year in it, or two columns: `foreign_key: ["year",
+"month"]`, in the order of the key of the attribute. If a key is computed from
+one column, such as the year from a date, that column may differ between the
+rows, but not the key.
+
+What it costs: when the schema is loaded, one query on the dimension tables for
+each of these links to check that; and one `GROUP BY` of the dimension table in
+each SQL statement that joins them to the facts. The check is not repeated. If
+the dimension changes afterwards so that a month is in two years, its facts
+count for both: reload the schema when the dimension tables change.
 
 **`copy`** — the aggregate table inherits its dimension data from another measure group (no explicit join column needed). Maps to `<CopyLink>`.
 

@@ -44,10 +44,15 @@ target; and `Filter(June.Children, [Target] > 5)` returns no day, as if it were
 known that no day has such a target. None of these results looks wrong.
 
 `granularityAttribute` is the finest attribute at which the facts are known. It
-defaults to the attribute that the foreign key references, if there is a level
-below it, otherwise to the key of the dimension. It has to be specified only if
-the foreign key references rows that stand for a coarser member. It is also
-available in YAML, as `granularity_attribute`. It changes no join.
+defaults to the attribute that the foreign key references, if several rows of
+the dimension share it, otherwise to the key of the dimension. It has to be
+specified only if the foreign key references rows that stand for a coarser
+member. It is also available in YAML, as `granularity_attribute`. It changes no
+join.
+
+If the table of targets has a month instead of the key of a row, link it with
+`attribute='Month'`, and nothing else is necessary. Each target is then
+[joined to one row for its month](m4-yaml-schema-reference.md#links-to-an-attribute-that-rows-share).
 
 ## The three cases
 

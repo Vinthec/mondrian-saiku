@@ -4215,6 +4215,12 @@ PARENT&#160;&#160;&#160;&#160;CHILD&#160;&#160;&#160;&#160;DISTANCE<br/>
                 Name of the attribute in the dimension that is referenced by
                 the foreign key. Not required; if not specified, the dimension's
                 key attribute is used.
+
+                <p>Several rows of the dimension may share a value of the
+                attribute, such as the days of a month. Each fact is then joined
+                to one row for its month, and has no value at a day. The month
+                has to tell what is above it: a schema in which it belongs to
+                two years is not valid.</p>
             </Doc>
         </Attribute>
         <Attribute name="granularityAttribute" required="false">
@@ -4222,8 +4228,8 @@ PARENT&#160;&#160;&#160;&#160;CHILD&#160;&#160;&#160;&#160;DISTANCE<br/>
                 Name of the attribute that gives the finest level of detail at
                 which the facts are known in this dimension. Not required; if
                 not specified, it is the attribute that is referenced by the
-                foreign key if a hierarchy has a level below that attribute,
-                otherwise the key of the dimension.
+                foreign key if several rows of the dimension share it, otherwise
+                the key of the dimension.
 
                 <p>Specify it if the foreign key references rows that stand for
                 a coarser member. For example, if targets are set by month, and

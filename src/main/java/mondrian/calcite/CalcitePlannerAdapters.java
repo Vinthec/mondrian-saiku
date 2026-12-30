@@ -308,7 +308,8 @@ public final class CalcitePlannerAdapters {
                 "fromTupleRead: SqlContextConstraint spans multiple measure "
                 + "groups (got " + mgs.size() + ")");
         }
-        RolapStar star = mgs.get(0).getStar();
+        final RolapMeasureGroup measureGroup = mgs.get(0);
+        RolapStar star = measureGroup.getStar();
         RolapStar.Table factTable = star.getFactTable();
         RolapSchema.PhysRelation factRel = factTable.getRelation();
         if (!(factRel instanceof RolapSchema.PhysTable)) {
@@ -340,7 +341,8 @@ public final class CalcitePlannerAdapters {
             for (RolapSchema.PhysRelation rel
                 : collectNecjRelations(shape))
             {
-                RolapStar.Table relStar = findStarTable(factTable, rel);
+                RolapStar.Table relStar =
+                    measureGroup.getStarTable(shape.level, rel);
                 if (relStar == null) {
                     throw new UnsupportedTranslation(
                         "fromTupleRead: SqlContextConstraint target[" + i
@@ -361,7 +363,7 @@ public final class CalcitePlannerAdapters {
         }
 
         addSlicerFilters(
-            b, constraint.getRestrictingMembers(), factTable, joinedAliases);
+            b, constraint.getRestrictingMembers(), measureGroup, joinedAliases);
         attachParamContext(b);
         return b.build();
     }
@@ -783,10 +785,16 @@ public final class CalcitePlannerAdapters {
             for (RolapSchema.PhysRelation rel
                 : collectNecjRelations(shapes[i]))
             {
-                if (findStarTable(factTable, rel) == null) {
+                if (measureGroup.getStarTable(shapes[i].level, rel) == null) {
                     r = false;
                     break;
                 }
+            }
+            if (!r && measureGroup.isCoarserThan(shapes[i].level)) {
+                throw new UnsupportedTranslation(
+                    "fromTupleRead: no fact of measure group "
+                    + measureGroup.getName() + " has a member of level "
+                    + shapes[i].level);
             }
             reachable[i] = r;
             anyReachable |= r;
@@ -811,7 +819,7 @@ public final class CalcitePlannerAdapters {
                         : collectNecjRelations(shape))
                     {
                         RolapStar.Table relStar =
-                            findStarTable(factTable, rel);
+                            measureGroup.getStarTable(shape.level, rel);
                         if (relStar != factTable) {
                             ensureJoinedChain(
                                 b, factTable, relStar, joinedAliases);
@@ -927,7 +935,8 @@ public final class CalcitePlannerAdapters {
             for (RolapSchema.PhysRelation rel
                 : collectNecjRelations(extraShape))
             {
-                RolapStar.Table relStar = findStarTable(factTable, rel);
+                RolapStar.Table relStar =
+                    measureGroup.getStarTable(extraShape.level, rel);
                 if (relStar == null) {
                     throw new UnsupportedTranslation(
                         "fromTupleRead: filter-only arg[" + i + "] "
@@ -977,7 +986,7 @@ public final class CalcitePlannerAdapters {
         // branch already declined when a meaningful slicer is present.
         if (anyReachable) {
             addSlicerFilters(
-                b, constraint.getRestrictingMembers(), factTable,
+                b, constraint.getRestrictingMembers(), measureGroup,
                 joinedAliases);
         }
 
@@ -1007,9 +1016,7 @@ public final class CalcitePlannerAdapters {
     /**
      * True if {@code measureGroup}'s fact joins every target dimension —
      * every relation referenced by each non-all target shape is reachable
-     * from the group's fact table. Star-table-reachability stand-in for the
-     * legacy {@code RolapMeasureGroup.existsLink} (package-private to
-     * mondrian.rolap) used by {@code SqlTupleReader.allTargetsJoin}.
+     * from the group's fact table, as in {@code SqlTupleReader.allTargetsJoin}.
      */
     private static boolean measureGroupJoinsAllTargets(
         RolapMeasureGroup measureGroup, TargetShape[] shapes)
@@ -1023,7 +1030,7 @@ public final class CalcitePlannerAdapters {
                 continue;
             }
             for (RolapSchema.PhysRelation rel : collectNecjRelations(shape)) {
-                if (findStarTable(factTable, rel) == null) {
+                if (measureGroup.getStarTable(shape.level, rel) == null) {
                     return false;
                 }
             }
@@ -2129,9 +2136,10 @@ public final class CalcitePlannerAdapters {
     private static void addSlicerFilters(
         PlannerRequest.Builder b,
         List<RolapMember> members,
-        RolapStar.Table factTable,
+        RolapMeasureGroup measureGroup,
         Set<String> joinedAliases)
     {
+        final RolapStar.Table factTable = measureGroup.getStar().getFactTable();
         for (RolapMember m : members) {
             RolapCubeLevel memLevel;
             if (!(m.getLevel() instanceof RolapCubeLevel)) {
@@ -2148,7 +2156,8 @@ public final class CalcitePlannerAdapters {
                     "fromTupleRead: slicer member " + m
                     + " — " + ex.getMessage());
             }
-            RolapStar.Table leafStar = findStarTable(factTable, shape.table);
+            RolapStar.Table leafStar =
+                measureGroup.getStarTable(shape.level, shape.table);
             if (leafStar == null) {
                 throw new UnsupportedTranslation(
                     "fromTupleRead: slicer member " + m
@@ -4945,10 +4954,7 @@ public final class CalcitePlannerAdapters {
         // physical name so CalciteSqlPlanner.build can scan(physName)
         // .as(alias) instead of trying to look up the alias as a real
         // table in JdbcSchema.
-        String childPhysName =
-            childRel instanceof RolapSchema.PhysTable
-                ? ((RolapSchema.PhysTable) childRel).getName()
-                : null;
+        String childPhysName = scanName(childRel);
         String childAlias = child.getAlias();
         b.addJoin(
             new PlannerRequest.Join(
@@ -4957,9 +4963,7 @@ public final class CalcitePlannerAdapters {
                 rightKey,
                 PlannerRequest.JoinKind.INNER,
                 leftTableAlias,
-                (childPhysName == null
-                    || childPhysName.equals(childAlias))
-                    ? null : childPhysName));
+                childPhysName.equals(childAlias) ? null : childPhysName));
     }
 
     /**
@@ -5236,8 +5240,8 @@ public final class CalcitePlannerAdapters {
         java.util.Set<RolapStar.Table> out = new java.util.LinkedHashSet<>();
         for (StarPredicate sp : predicates) {
             for (PredicateColumn pc : sp.getColumnList()) {
-                RolapStar.Table t = findStarTable(
-                    star.getFactTable(), pc.physColumn.relation);
+                RolapStar.Table t =
+                    star.lookupTable(pc.router.path(pc.physColumn));
                 if (t == null) {
                     throw new UnsupportedTranslation(
                         "fromSegmentLoad: compound predicate references "
@@ -5248,21 +5252,6 @@ public final class CalcitePlannerAdapters {
             }
         }
         return out;
-    }
-
-    private static RolapStar.Table findStarTable(
-        RolapStar.Table root, RolapSchema.PhysRelation rel)
-    {
-        if (root.getRelation() == rel) {
-            return root;
-        }
-        for (RolapStar.Table child : root.getChildren()) {
-            RolapStar.Table hit = findStarTable(child, rel);
-            if (hit != null) {
-                return hit;
-            }
-        }
-        return null;
     }
 
     private static String realTableName(RolapStar.Table t) {
@@ -5296,7 +5285,7 @@ public final class CalcitePlannerAdapters {
 
     /**
      * The name {@link CalciteSqlPlanner} scans {@code rel} by: the database
-     * table name for a {@code PhysTable}, the Mondrian alias for a relation
+     * table name for a {@code PhysTable}, the Mondrian name for a relation
      * that exists only in the schema. See {@link #isScannable}.
      *
      * @param rel Physical relation
@@ -5305,6 +5294,8 @@ public final class CalcitePlannerAdapters {
     private static String scanName(RolapSchema.PhysRelation rel) {
         return rel instanceof RolapSchema.PhysTable
             ? ((RolapSchema.PhysTable) rel).getName()
+            : rel instanceof RolapSchema.PhysView
+            ? ((RolapSchema.PhysView) rel).getName()
             : rel.getAlias();
     }
 

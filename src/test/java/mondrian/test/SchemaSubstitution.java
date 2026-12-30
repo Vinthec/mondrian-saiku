@@ -62,17 +62,15 @@ public class SchemaSubstitution {
                 int end = schema.indexOf("</Table>", h);
 
                 int existingDefs = schema.indexOf("<ColumnDefs>", h);
-                if (existingDefs == -1) {
-                    // There wasn't a ColumnDefs element yet.
+                if (existingDefs == -1 || existingDefs > end) {
+                    // The table has no ColumnDefs element yet.
                     // We create it.
                     prefix = "<ColumnDefs>\n";
                     suffix = "</ColumnDefs>\n";
                 } else {
-                    if (existingDefs < end) {
-                        // We change the insertion markers so that they don't
-                        // the existing ColumnDefs.
-                        end = schema.indexOf("</ColumnDefs>", existingDefs);
-                    }
+                    // We change the insertion markers so that they don't
+                    // the existing ColumnDefs.
+                    end = schema.indexOf("</ColumnDefs>", existingDefs);
                 }
 
                 return

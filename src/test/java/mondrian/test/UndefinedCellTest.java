@@ -353,6 +353,8 @@ public class UndefinedCellTest extends FoodMartTestCase {
         setNative(false);
         assertEquals(set, expected, names(set));
         setNative(true);
+        // The queries that check the links of the schema do not matter.
+        getTestContext().getConnection().getSchema();
         final List<String> having =
             Collections.synchronizedList(new ArrayList<String>());
         RolapUtil.setHook(

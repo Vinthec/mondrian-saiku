@@ -127,24 +127,17 @@ public abstract class RolapNativeSet extends RolapNative {
                 if (!(arg instanceof MemberListCrossJoinArg)
                     || !((MemberListCrossJoinArg) arg).hasCalcMembers())
                 {
-                    RolapLevel level = arg.getLevel();
+                    final RolapCubeLevel level = arg.getLevel();
+                    final RolapMeasureGroup measureGroup =
+                        starSet.getMeasureGroup();
                     if (level == null
-                        || levelIsOnBaseCube(starSet.getMeasureGroup(), level))
+                        || measureGroup != null
+                        && measureGroup.existsLink(level))
                     {
                         arg.addConstraint(queryBuilder, starSet);
                     }
                 }
             }
-        }
-
-        private boolean levelIsOnBaseCube(
-            final RolapMeasureGroup measureGroup, final RolapLevel level)
-        {
-            if (measureGroup == null) {
-                return false;
-            }
-            return measureGroup.getPath(
-                level.getHierarchy().getDimension()) != null;
         }
 
         /**

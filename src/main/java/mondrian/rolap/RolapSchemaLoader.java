@@ -113,13 +113,6 @@ public class RolapSchemaLoader {
     private final RolapSchemaValidatorImpl validator =
         new RolapSchemaValidatorImpl();
 
-    private final Map<
-        Pair<RolapMeasureGroup, RolapCubeDimension>,
-        RolapSchema.PhysPath> dimensionPaths =
-        new HashMap<
-            Pair<RolapMeasureGroup, RolapCubeDimension>,
-            RolapSchema.PhysPath>();
-
     private final Handler handler =
         new RolapSchemaLoaderHandlerImpl() {
             protected List<RolapSchema.MondrianSchemaException> getWarningList()
@@ -1657,8 +1650,6 @@ public class RolapSchemaLoader {
             xmlCube,
             xmlCube.defaultMeasure);
 
-        dimensionPaths.clear();
-
         final NamedList<MondrianDef.Dimension> xmlCubeDimensions =
             xmlCube.getDimensions();
 
@@ -2058,10 +2049,7 @@ public class RolapSchemaLoader {
 
             for (RolapCubeDimension dimension : cube.dimensionList) {
                 if (measureGroup.existsLink(dimension)) {
-                    registerDimension(
-                        measureGroup,
-                        dimension,
-                        dimensionPaths.get(Pair.of(measureGroup, dimension)));
+                    registerDimension(measureGroup, dimension);
                 }
             }
         }
@@ -2221,12 +2209,6 @@ public class RolapSchemaLoader {
         RolapCubeDimension dimension,
         MondrianDef.CopyLink xmlCopyLink)
     {
-        final RolapSchema.PhysPath path =
-            new RolapSchema.PhysPathBuilder(measureGroup.getFactRelation())
-                .done();
-        dimensionPaths.put(
-            Pair.of(measureGroup, dimension),
-            path);
         final RolapSchema.PhysRelation fact = measureGroup.getFactRelation();
         for (MondrianDef.Column xmlColumn : xmlCopyLink.columnRefs) {
             final RolapSchema.PhysColumn aggColumn =
@@ -2252,10 +2234,10 @@ public class RolapSchemaLoader {
                 continue;
             }
             RolapStar.Column starAggColumn =
-                registerExpr(
+                registerColumn(
                     measureGroup,
                     dimension,
-                    path,
+                    measureGroup.getStar().getFactTable(),
                     aggColumn,
                     null,
                     null);
@@ -2279,14 +2261,15 @@ public class RolapSchemaLoader {
 
     private void registerDimension(
         RolapMeasureGroup measureGroup,
-        RolapCubeDimension dimension,
-        RolapSchema.PhysPath path)
+        RolapCubeDimension dimension)
     {
         for (RolapCubeHierarchy hierarchy : dimension.getHierarchyList()) {
             registerHierarchy(measureGroup, hierarchy);
         }
         for (RolapAttribute attribute : dimension.attributeMap.values()) {
-            registerAttribute(measureGroup, dimension, attribute, path);
+            if (measureGroup.existsLink(dimension, attribute)) {
+                registerAttribute(measureGroup, dimension, attribute);
+            }
         }
     }
 
@@ -2306,34 +2289,28 @@ public class RolapSchemaLoader {
         final RolapCubeLevel peer = level.getClosedPeer();
         if (peer != null) {
             RolapAttribute attribute = peer.getAttribute();
-            registerAttribute(
-                measureGroup,
-                peer.getDimension(),
-                attribute,
-                dimensionPaths.get(Pair.of(measureGroup, peer.getDimension())));
+            registerAttribute(measureGroup, peer.getDimension(), attribute);
         }
     }
 
     private void registerAttribute(
         RolapMeasureGroup measureGroup,
         RolapCubeDimension dimension,
-        RolapAttribute attribute,
-        RolapSchema.PhysPath path)
+        RolapAttribute attribute)
     {
         for (RolapSchema.PhysColumn column : attribute.getKeyList()) {
             registerExpr(
-                measureGroup, dimension, path, column,
-                attribute.getName(), "Key");
+                measureGroup, dimension, column, attribute.getName(), "Key");
         }
         registerExpr(
-            measureGroup, dimension, path, attribute.getNameExp(),
+            measureGroup, dimension, attribute.getNameExp(),
             attribute.getName(), "Name");
         registerExpr(
-            measureGroup, dimension, path, attribute.getCaptionExp(),
+            measureGroup, dimension, attribute.getCaptionExp(),
             attribute.getName(), "Caption");
         for (RolapSchema.PhysColumn column : attribute.getOrderByList()) {
             registerExpr(
-                measureGroup, dimension, path, column,
+                measureGroup, dimension, column,
                 attribute.getName(), "OrderBy");
         }
 
@@ -2347,7 +2324,6 @@ public class RolapSchemaLoader {
      *
      * @param measureGroup Measure group
      * @param dimension Dimension
-     * @param path Path from measure group's fact table to root of dimension
      * @param expr Expression to register
      * @param name Name of level (for descriptive purposes)
      * @param property Property of level (for descriptive purposes, may be null)
@@ -2355,12 +2331,10 @@ public class RolapSchemaLoader {
     private static RolapStar.Column registerExpr(
         RolapMeasureGroup measureGroup,
         RolapCubeDimension dimension,
-        RolapSchema.PhysPath path,
         RolapSchema.PhysColumn expr,
         String name,
         String property)
     {
-        assert path != null;
         if (expr == null) {
             return null;
         }
@@ -2373,27 +2347,25 @@ public class RolapSchemaLoader {
             }
         }
 
-        final RolapSchema.PhysSchemaGraph graph =
-            measureGroup.getFactRelation().getSchema().getGraph();
-        RolapSchema.PhysPathBuilder pathBuilder =
-            new RolapSchema.PhysPathBuilder(path);
-        try {
-            graph.findPath(pathBuilder, expr.relation);
-        } catch (RolapSchema.PhysSchemaException e) {
-            // No path following links from foreign key to primary key. A
-            // self-join has none -- the alias is reached from the table, not
-            // the other way round -- so try walking the links backwards
-            // before giving up. See PhysSchemaGraph.findPath.
-            try {
-                graph.findPath(pathBuilder, expr.relation, false);
-            } catch (RolapSchema.PhysSchemaException e2) {
-                // TODO: user error
-                throw Util.newInternal(
-                    e, "Could not find path to " + expr.relation);
-            }
-        }
-        final RolapStar star = measureGroup.getStar();
-        RolapStar.Table starTable = star.getTable(pathBuilder.done());
+        return registerColumn(
+            measureGroup,
+            dimension,
+            measureGroup.getStar().getTable(
+                measureGroup.getPath(dimension, expr)),
+            expr,
+            name,
+            property);
+    }
+
+    /** Registers an expression as a column of a table of the star. */
+    private static RolapStar.Column registerColumn(
+        RolapMeasureGroup measureGroup,
+        RolapCubeDimension dimension,
+        RolapStar.Table starTable,
+        RolapSchema.PhysColumn expr,
+        String name,
+        String property)
+    {
         final RolapStar.Column starColumn =
             starTable.lookupColumnByExpression(
                 expr, true, name, property);
@@ -2921,7 +2893,6 @@ public class RolapSchemaLoader {
                 .done();
 
         measureGroup.addLink(dimension, path);
-        dimensionPaths.put(Pair.of(measureGroup, dimension), path);
         measureGroup.addBridgeInfo(
             dimension,
             new RolapMeasureGroup.BridgeInfo(weighted, weightColumn));
@@ -2929,42 +2900,56 @@ public class RolapSchemaLoader {
 
     /**
      * Records the attribute at which the facts of a measure group are known,
-     * if it is not the key of the dimension.
+     * if a link says that it is not the one that the facts are linked to.
      */
     private void setGranularity(
         RolapMeasureGroup measureGroup,
         RolapCubeDimension dimension,
         MondrianDef.ForeignKeyLink xmlForeignKeyLink)
     {
-        final Map<String, RolapAttribute> attributes =
-            dimension.rolapDimension.attributeMap;
-        final RolapAttribute attribute;
-        if (xmlForeignKeyLink.granularityAttribute != null) {
-            attribute = attributes.get(xmlForeignKeyLink.granularityAttribute);
-            if (attribute == null) {
-                getHandler().error(
-                    "Invalid granularityAttribute '"
-                    + xmlForeignKeyLink.granularityAttribute
-                    + "' in ForeignKeyLink. Dimension '"
-                    + dimension.getName()
-                    + "' has no such attribute.",
-                    xmlForeignKeyLink,
-                    "granularityAttribute");
-            }
-        } else {
-            // If invalid, addForeignKeyLink has given an error.
-            final RolapAttribute referenced =
-                attributes.get(xmlForeignKeyLink.attribute);
-            // An attribute that has nothing below it is an alternate key of the
-            // dimension, for instance the date of a day.
-            attribute =
-                hasLevelBelow(dimension, referenced) ? referenced : null;
+        if (xmlForeignKeyLink.granularityAttribute == null) {
+            return;
         }
-        if (attribute != null
-            && attribute != dimension.rolapDimension.keyAttribute)
-        {
+        final RolapAttribute attribute =
+            dimension.rolapDimension.attributeMap.get(
+                xmlForeignKeyLink.granularityAttribute);
+        if (attribute == null) {
+            getHandler().error(
+                "Invalid granularityAttribute '"
+                + xmlForeignKeyLink.granularityAttribute
+                + "' in ForeignKeyLink. Dimension '"
+                + dimension.getName()
+                + "' has no such attribute.",
+                xmlForeignKeyLink,
+                "granularityAttribute");
+            return;
+        }
+        if (attribute != dimension.rolapDimension.keyAttribute) {
             measureGroup.setGranularity(dimension, attribute);
         }
+    }
+
+    /**
+     * Returns whether several rows of a dimension share a value of a given
+     * attribute, so that facts linked to the attribute are not linked to one
+     * row.
+     *
+     * <p>If the schema has a level below the attribute, they do. If there is
+     * none, the attribute might be an alternate key of the dimension, for
+     * instance the date of a day; only the data tells.
+     */
+    private static boolean isShared(
+        RolapCubeDimension dimension,
+        RolapAttribute attribute)
+    {
+        final RolapAttribute key = dimension.rolapDimension.keyAttribute;
+        if (attribute.getKeyList().equals(key.getKeyList())) {
+            return false;
+        }
+        return hasLevelBelow(dimension, attribute)
+            || attribute.getKeyList().get(0).relation
+                != dimension.getKeyTable()
+            || !AttributeLink.isUnique(attribute);
     }
 
     /**
@@ -3006,7 +2991,6 @@ public class RolapSchemaLoader {
         }
 
         RolapAttribute keyAttribute;
-        RolapSchema.PhysKey sourceKey;
 
         if (xmlForeignKeyLink.attribute == null) {
             keyAttribute = dimension.rolapDimension.keyAttribute;
@@ -3024,7 +3008,6 @@ public class RolapSchemaLoader {
                     null);
                 return;
             }
-            sourceKey = dimension.rolapDimension.key.get();
         } else {
             keyAttribute =
                 dimension.rolapDimension.attributeMap
@@ -3040,11 +3023,6 @@ public class RolapSchemaLoader {
                     "attribute");
                 return;
             }
-            sourceKey =
-                lookupKey(
-                    null, // TODO:
-                    true,
-                    keyAttribute);
         }
 
         final List<RolapSchema.PhysColumn> keyList = keyAttribute.getKeyList();
@@ -3056,87 +3034,58 @@ public class RolapSchemaLoader {
                 + keyList.size(),
                 xmlForeignKeyLink,
                 "foreignKey");
+            return;
         }
 
-        final RolapSchema.PhysPathBuilder pathBuilderOrig =
+        if (isShared(dimension, keyAttribute)) {
+            addAttributeLink(
+                measureGroup, dimension, xmlForeignKeyLink, foreignKeyList,
+                keyAttribute);
+            return;
+        }
+        final RolapSchema.PhysKey sourceKey =
+            xmlForeignKeyLink.attribute == null
+                ? dimension.rolapDimension.key.get()
+                : lookupKey(
+                    null, // TODO:
+                    true,
+                    keyAttribute);
+        measureGroup.addLink(
+            dimension,
             new RolapSchema.PhysPathBuilder(fact)
-                .add(sourceKey, foreignKeyList);
-        RolapSchema.PhysPath path = pathBuilderOrig.clone().done();
-
-        measureGroup.addLink(dimension, path);
-        dimensionPaths.put(Pair.of(measureGroup, dimension), path);
-
-        // Make sure that every attribute is registered as an expression in
-        // the star.
-        if (Util.deprecated(false, false))
-        for (RolapAttribute attribute : dimension.attributeMap.values()) {
-            RolapSchema.PhysSchemaGraph graph =
-                measureGroup.getFactRelation().getSchema().getGraph();
-            final RolapSchema.PhysRelation relation =
-                uniqueTable(attribute.getKeyList());
-            if (relation == null && Util.deprecated(false, false)) {
-                if (attribute.getKeyList().isEmpty()) {
-                    throw Util.newInternal(
-                        "attribute " + attribute + " has empty key");
-                } else {
-                    throw Util.newInternal(
-                        "attribute " + attribute + " has key whose columns "
-                        + "belong to inconsistent relations "
-                        + attribute.getKeyList());
-                }
-            }
-            for (RolapSchema.PhysColumn column : attribute.getKeyList()) {
-                final Pair<RolapCubeDimension, RolapSchema.PhysColumn> key =
-                    Pair.of(dimension, column);
-                if (measureGroup.starColumnMap.containsKey(key)) {
-                    continue;
-                }
-                RolapSchema.PhysPathBuilder pathBuilder =
-                    pathBuilderOrig.clone();
-                try {
-                    graph.findPath(pathBuilder, column.relation);
-                } catch (RolapSchema.PhysSchemaException e) {
-                    // TODO: user error
-                    throw Util.newInternal(
-                        "Could not find path to " + column.relation);
-                }
-                final RolapStar star = measureGroup.getStar();
-                RolapStar.Table starTable = star.getTable(pathBuilder.done());
-                final RolapStar.Column starColumn =
-                    starTable.lookupColumnByExpression(
-                        column, true, null, null);
-                assert starColumn != null;
-                measureGroup.starColumnMap.put(
-                    key,
-                    starColumn);
-            }
-        }
+                .add(sourceKey, foreignKeyList)
+                .done());
     }
 
     /**
-     * Returns the unique relation that a list of columns belong to.
-     *
-     * <p>Returns null if and the list is empty or if the columns' relations are
-     * inconsistent.
-     *
-     * @param columnList List of columns
-     * @return Null if list is empty or columns' relations are inconsistent
+     * Links facts to an attribute that several rows of the dimension share.
      */
-    RolapSchema.PhysRelation uniqueTable(
-        List<RolapSchema.PhysColumn> columnList)
-        throws RuntimeException
+    private void addAttributeLink(
+        RolapMeasureGroup measureGroup,
+        RolapCubeDimension dimension,
+        MondrianDef.ForeignKeyLink xmlForeignKeyLink,
+        List<RolapSchema.PhysColumn> foreignKeyList,
+        RolapAttribute attribute)
     {
-        RolapSchema.PhysRelation relation = null;
-        for (RolapSchema.PhysColumn column : columnList) {
-            if (relation == null) {
-                relation = column.relation;
-            } else if (relation == column.relation) {
-                // ok
-            } else {
-                return null;
-            }
+        final AttributeLink link =
+            new AttributeLink(
+                measureGroup.getFactRelation(),
+                foreignKeyList,
+                attribute,
+                RolapMeasureGroup.deduceAttributes(dimension, attribute));
+        final String conflict = link.findConflict();
+        if (conflict != null) {
+            getHandler().error(
+                "Measure group '" + measureGroup.getName()
+                + "' cannot be linked to attribute '" + attribute.getName()
+                + "' of dimension '" + dimension.getName()
+                + "', because " + conflict,
+                xmlForeignKeyLink,
+                "attribute");
+            return;
         }
-        return relation;
+        link.createRelations();
+        measureGroup.addLink(dimension, link);
     }
 
     private void addFactLink(
@@ -3147,7 +3096,6 @@ public class RolapSchemaLoader {
             new RolapSchema.PhysPathBuilder(measureGroup.getFactRelation())
                 .done();
         measureGroup.addLink(dimension, path);
-        dimensionPaths.put(Pair.of(measureGroup, dimension), path);
     }
 
     /**
