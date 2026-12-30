@@ -165,6 +165,37 @@ public class VisualTotalsTest extends TestCase {
             + "Row #1: $1,123.10\n"
             + "Row #2: $4,243.90\n");
     }
+
+    /**
+     * The distinct count of a visual total needs the members of the lowest
+     * level. This must not make a distinct count of the other measures.
+     */
+    public void testVisualTotalsBesideDistinctCount() {
+        TestContext.instance().assertQueryReturns(
+            "with member [Measures].[Units per customer] as\n"
+            + " [Measures].[Unit Sales] / [Measures].[Customer Count],"
+            + " format_string = '0.00'\n"
+            + "select VisualTotals({[Product].[Products].[All Products],\n"
+            + "    [Product].[Products].[Drink]}) on columns,\n"
+            + " {[Measures].[Unit Sales], [Measures].[Customer Count],\n"
+            + "  [Measures].[Units per customer]} on rows\n"
+            + "from [Sales]",
+            "Axis #0:\n"
+            + "{}\n"
+            + "Axis #1:\n"
+            + "{[Product].[Products].[All Products]}\n"
+            + "{[Product].[Products].[Drink]}\n"
+            + "Axis #2:\n"
+            + "{[Measures].[Unit Sales]}\n"
+            + "{[Measures].[Customer Count]}\n"
+            + "{[Measures].[Units per customer]}\n"
+            + "Row #0: 24,597\n"
+            + "Row #0: 24,597\n"
+            + "Row #1: 3,485\n"
+            + "Row #1: 3,485\n"
+            + "Row #2: 7.06\n"
+            + "Row #2: 7.06\n");
+    }
 }
 
 // End VisualTotalsTest.java

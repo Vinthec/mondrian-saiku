@@ -896,8 +896,7 @@ public class RolapResult extends ResultBase {
                         if (baseCubeMeasure.getAggregator()
                             == RolapAggregator.DistinctCount)
                         {
-                            processDistinctMeasureExpr(
-                                tuple, baseCubeMeasure);
+                            processDistinctMeasureExpr(tuple);
                         }
                     }
                 }
@@ -968,20 +967,15 @@ public class RolapResult extends ResultBase {
      * <pre>Aggregate({[Store].[All Stores].[USA].[CA]})</pre>
      * Because all children of [Store].[All Stores].[USA].[CA] are included.</p>
      */
-    private List<Member> processDistinctMeasureExpr(
-        List<Member> tuple,
-        RolapBaseCubeMeasure measure)
-    {
+    private void processDistinctMeasureExpr(List<Member> tuple) {
         for (Member member : tuple) {
             if (!(member instanceof VisualTotalMember)) {
                 continue;
             }
-            evaluator.setContext(measure);
             List<Member> exprMembers = new ArrayList<Member>();
             processMemberExpr(member, exprMembers);
             ((VisualTotalMember) member).setExpression(evaluator, exprMembers);
         }
-        return tuple;
     }
 
     private static void processMemberExpr(Object o, List<Member> exprMembers) {
