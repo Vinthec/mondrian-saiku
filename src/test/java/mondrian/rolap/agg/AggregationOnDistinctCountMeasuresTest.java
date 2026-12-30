@@ -301,6 +301,33 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             + "Row #0: 4,544\n");
     }
 
+    /**
+     * The first set has as many elements as the second one, and all of them are
+     * in the second one, but it is another set.
+     */
+    public void testDistinctCountOnSetThatHasAMemberTwice() {
+        assertQueryReturns(
+            "WITH MEMBER [Product].[Drink twice] AS"
+            + " Aggregate({[Product].[Drink],"
+            + " [Product].[Drink]})\n"
+            + "MEMBER [Product].[Drink and food] AS"
+            + " Aggregate({[Product].[Drink],"
+            + " [Product].[Food]})\n"
+            + "SELECT {[Product].[Drink],"
+            + " [Product].[Drink twice],"
+            + " [Product].[Drink and food]} ON 0\n"
+            + "FROM [Sales] WHERE [Measures].[Customer Count]",
+            "Axis #0:\n"
+            + "{[Measures].[Customer Count]}\n"
+            + "Axis #1:\n"
+            + "{[Product].[Product].[Drink]}\n"
+            + "{[Product].[Product].[Drink twice]}\n"
+            + "{[Product].[Product].[Drink and food]}\n"
+            + "Row #0: 3,485\n"
+            + "Row #0: 3,485\n"
+            + "Row #0: 5,549\n");
+    }
+
     public void testDistinctCountOnTuplesWithSomeNonJoiningDimensions() {
         propSaver.set(
             propSaver.props.IgnoreMeasureForNonJoiningDimension, false);

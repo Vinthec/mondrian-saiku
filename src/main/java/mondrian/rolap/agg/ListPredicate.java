@@ -26,12 +26,8 @@ public abstract class ListPredicate implements StarPredicate {
     protected final List<StarPredicate> children =
         new ArrayList<StarPredicate>();
 
-    /**
-     * Hash map of children predicates, keyed off of the hash code of each
-     * child.  Each entry in the map is a list of predicates matching that
-     * hash code.
-     */
-    private Map<Integer, List<StarPredicate>> childrenHashMap;
+    /** Children by hash code, or null if they have not been needed yet. */
+    private Map<Integer, List<StarPredicate>> childrenByHash;
 
     /**
      * Pre-computed hash code for this list column predicate
@@ -50,7 +46,6 @@ public abstract class ListPredicate implements StarPredicate {
     protected ListPredicate(
         List<StarPredicate> predicateList)
     {
-        childrenHashMap = null;
         hashValue = 0;
         // Ensure that columns are sorted by bit-key, for determinacy.
         final SortedSet<PredicateColumn> columnSet =
@@ -103,62 +98,20 @@ public abstract class ListPredicate implements StarPredicate {
     }
 
     public boolean equalConstraint(StarPredicate that) {
-        boolean isEqual =
-            that instanceof ListPredicate
+        return that instanceof ListPredicate
+            && getOp().equals(((ListPredicate) that).getOp())
             && getConstrainedColumnBitKey().equals(
-                that.getConstrainedColumnBitKey());
+                that.getConstrainedColumnBitKey())
+            && Predicates.haveSameConstraints(
+                getChildrenByHash(),
+                ((ListPredicate) that).getChildrenByHash());
+    }
 
-        if (isEqual) {
-            ListPredicate thatPred = (ListPredicate) that;
-            if (!getOp().equals(thatPred.getOp())
-                || getChildren().size() != thatPred.getChildren().size())
-            {
-                isEqual = false;
-            }
-
-            if (isEqual) {
-                // Create a hash map of the children predicates, if not
-                // already done
-                if (childrenHashMap == null) {
-                    childrenHashMap =
-                        new HashMap<Integer, List<StarPredicate>>();
-                    for (StarPredicate thisChild : getChildren()) {
-                        Integer key = thisChild.hashCode();
-                        List<StarPredicate> predList = childrenHashMap.get(key);
-                        if (predList == null) {
-                            predList = new ArrayList<StarPredicate>();
-                        }
-                        predList.add(thisChild);
-                        childrenHashMap.put(key, predList);
-                    }
-                }
-
-                // Loop through thatPred's children predicates.  There needs
-                // to be a matching entry in the hash map for each child
-                // predicate.
-                for (StarPredicate thatChild : thatPred.getChildren()) {
-                    List<StarPredicate> predList =
-                        childrenHashMap.get(thatChild.hashCode());
-                    if (predList == null) {
-                        isEqual = false;
-                        break;
-                    }
-                    boolean foundMatch = false;
-                    for (StarPredicate pred : predList) {
-                        if (thatChild.equalConstraint(pred)) {
-                            foundMatch = true;
-                            break;
-                        }
-                    }
-                    if (!foundMatch) {
-                        isEqual = false;
-                        break;
-                    }
-                }
-            }
+    private Map<Integer, List<StarPredicate>> getChildrenByHash() {
+        if (childrenByHash == null) {
+            childrenByHash = Predicates.groupByHash(children);
         }
-
-        return isEqual;
+        return childrenByHash;
     }
 
     public StarPredicate minus(StarPredicate predicate) {

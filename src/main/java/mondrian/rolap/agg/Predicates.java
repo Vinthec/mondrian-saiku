@@ -14,8 +14,7 @@ import mondrian.olap.Util;
 import mondrian.rolap.*;
 import mondrian.spi.Dialect;
 
-import java.util.Collections;
-import java.util.List;
+import java.util.*;
 
 /**
  * Utility methods relating to {@link mondrian.rolap.StarPredicate}
@@ -276,6 +275,71 @@ public abstract class Predicates
         return equal(
             predicate.getColumn(),
             predicate.getValue());
+    }
+
+    /** Groups predicates by hash code, in order to find an equivalent one. */
+    static Map<Integer, List<StarPredicate>> groupByHash(
+        List<? extends StarPredicate> predicates)
+    {
+        final Map<Integer, List<StarPredicate>> map =
+            new HashMap<Integer, List<StarPredicate>>();
+        for (StarPredicate predicate : predicates) {
+            List<StarPredicate> list = map.get(predicate.hashCode());
+            if (list == null) {
+                list = new ArrayList<StarPredicate>();
+                map.put(predicate.hashCode(), list);
+            }
+            list.add(predicate);
+        }
+        return map;
+    }
+
+    /**
+     * Returns whether the operands of two lists constrain the same, whatever
+     * their order is, and how many times each of them occurs.
+     *
+     * @param operands1 Operands of the first list, by hash code
+     * @param operands2 Operands of the second list, by hash code
+     * @return Whether each operand has an equivalent one in the other list
+     */
+    static boolean haveSameConstraints(
+        Map<Integer, List<StarPredicate>> operands1,
+        Map<Integer, List<StarPredicate>> operands2)
+    {
+        return containConstraints(operands1, operands2)
+            && containConstraints(operands2, operands1);
+    }
+
+    private static boolean containConstraints(
+        Map<Integer, List<StarPredicate>> operands,
+        Map<Integer, List<StarPredicate>> soughtOperands)
+    {
+        for (Map.Entry<Integer, List<StarPredicate>> entry
+            : soughtOperands.entrySet())
+        {
+            final List<StarPredicate> list = operands.get(entry.getKey());
+            if (list == null) {
+                return false;
+            }
+            for (StarPredicate sought : entry.getValue()) {
+                if (!containsConstraint(list, sought)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean containsConstraint(
+        List<StarPredicate> list,
+        StarPredicate sought)
+    {
+        for (StarPredicate predicate : list) {
+            if (sought.equalConstraint(predicate)) {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
