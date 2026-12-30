@@ -13,6 +13,7 @@ import mondrian.spi.*;
 
 import java.lang.ref.SoftReference;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -22,13 +23,14 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * <p>Segments are held via soft references, so the garbage collector can remove
  * them if it sees fit.</p>
  *
- * <p>Not thread safe.</p>
+ * <p>Thread safe, because the threads that load segments call it at the same
+ * time.</p>
  *
  * @author Julian Hyde
  */
 public class MemorySegmentCache implements SegmentCache {
     private final Map<SegmentHeader, SoftReference<SegmentBody>> map =
-        new HashMap<SegmentHeader, SoftReference<SegmentBody>>();
+        new ConcurrentHashMap<SegmentHeader, SoftReference<SegmentBody>>();
 
     private final List<SegmentCacheListener> listeners =
         new CopyOnWriteArrayList<SegmentCacheListener>();
@@ -40,22 +42,14 @@ public class MemorySegmentCache implements SegmentCache {
         }
         final SegmentBody body = ref.get();
         if (body == null) {
-            map.remove(header);
+            // Another thread may have put the segment again.
+            map.remove(header, ref);
         }
         return body;
     }
 
     public boolean contains(SegmentHeader header) {
-        final SoftReference<SegmentBody> ref = map.get(header);
-        if (ref == null) {
-            return false;
-        }
-        final SegmentBody body = ref.get();
-        if (body == null) {
-            map.remove(header);
-            return false;
-        }
-        return true;
+        return get(header) != null;
     }
 
     public List<SegmentHeader> getSegmentHeaders() {
