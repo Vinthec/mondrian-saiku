@@ -295,6 +295,10 @@
 <exception id="350670" name="ValidMeasureUsingCalculatedMember">
     <text>The function ValidMeasure cannot be used with the measure ''{0}'' because it is a calculated member. The function should be used to wrap the base measure in the source cube.</text>
 </exception>
+
+<exception id="350680" name="RangeMemberHasNoNeighbours">
+    <text>The member ''{0}'' cannot be the start or the end of a range, because it has no neighbours. It is not among the children of its parent, or among the top members of its hierarchy.</text>
+</exception>
 <!-- ====================================================================== -->
 <!-- Connectivity errors -->
 

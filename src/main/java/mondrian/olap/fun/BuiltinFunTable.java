@@ -381,19 +381,11 @@ public class BuiltinFunTable extends FunTableImpl {
             }
 
             Member firstSibling(Member member, Evaluator evaluator) {
-                Member parent = member.getParentMember();
-                List<Member> children;
-                final SchemaReader schemaReader = evaluator.getSchemaReader();
-                if (parent == null) {
-                    if (member.isNull()) {
-                        return member;
-                    }
-                    children = schemaReader.getHierarchyRootMembers(
-                        member.getHierarchy());
-                } else {
-                    children = schemaReader.getMemberChildren(parent);
-                }
-                return children.get(0);
+                final List<Member> siblings =
+                    memberSiblings(member, evaluator);
+                return siblings.isEmpty()
+                    ? member.getHierarchy().getNullMember()
+                    : siblings.get(0);
             }
         });
 
@@ -447,19 +439,11 @@ public class BuiltinFunTable extends FunTableImpl {
             }
 
             Member firstSibling(Member member, Evaluator evaluator) {
-                Member parent = member.getParentMember();
-                List<Member> children;
-                final SchemaReader schemaReader = evaluator.getSchemaReader();
-                if (parent == null) {
-                    if (member.isNull()) {
-                        return member;
-                    }
-                    children = schemaReader.getHierarchyRootMembers(
-                        member.getHierarchy());
-                } else {
-                    children = schemaReader.getMemberChildren(parent);
-                }
-                return children.get(children.size() - 1);
+                final List<Member> siblings =
+                    memberSiblings(member, evaluator);
+                return siblings.isEmpty()
+                    ? member.getHierarchy().getNullMember()
+                    : siblings.get(siblings.size() - 1);
             }
         });
 
@@ -1054,21 +1038,6 @@ public class BuiltinFunTable extends FunTableImpl {
                             memberSiblings(member, evaluator));
                     }
                 };
-            }
-
-            List<Member> memberSiblings(Member member, Evaluator evaluator) {
-                if (member.isNull()) {
-                    // the null member has no siblings -- not even itself
-                    return Collections.emptyList();
-                }
-                Member parent = member.getParentMember();
-                final SchemaReader schemaReader = evaluator.getSchemaReader();
-                if (parent == null) {
-                    return schemaReader.getHierarchyRootMembers(
-                        member.getHierarchy());
-                } else {
-                    return schemaReader.getMemberChildren(parent);
-                }
             }
         });
 
@@ -1834,6 +1803,26 @@ public class BuiltinFunTable extends FunTableImpl {
         return instance;
     }
 
+    /**
+     * Returns the children of the parent of a member. The member may not be
+     * among them, if it is a calculated member.
+     */
+    private static List<Member> memberSiblings(
+        Member member, Evaluator evaluator)
+    {
+        if (member.isNull()) {
+            // the null member has no siblings -- not even itself
+            return Collections.emptyList();
+        }
+        Member parent = member.getParentMember();
+        final SchemaReader schemaReader = evaluator.getSchemaReader();
+        if (parent == null) {
+            return schemaReader.getHierarchyRootMembers(
+                member.getHierarchy());
+        } else {
+            return schemaReader.getMemberChildren(parent);
+        }
+    }
 }
 
 // End BuiltinFunTable.java

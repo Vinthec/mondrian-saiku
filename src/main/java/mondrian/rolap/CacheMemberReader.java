@@ -249,28 +249,7 @@ class CacheMemberReader implements MemberReader, MemberCache {
     }
 
     public RolapMember getLeadMember(RolapMember member, int n) {
-        if (n >= 0) {
-            for (int ordinal = member.getOrdinal(); ordinal < members.size();
-                 ordinal++)
-            {
-                if ((members.get(ordinal).getLevel() == member.getLevel())
-                    && (n-- == 0))
-                {
-                    return members.get(ordinal);
-                }
-            }
-            return member.getHierarchy().getNullMember();
-
-        } else {
-            for (int ordinal = member.getOrdinal(); ordinal >= 0; ordinal--) {
-                if ((members.get(ordinal).getLevel() == member.getLevel())
-                    && (n++ == 0))
-                {
-                    return members.get(ordinal);
-                }
-            }
-            return member.getHierarchy().getNullMember();
-        }
+        return SiblingIterator.getLeadMember(this, member, n);
     }
 
     public void getMemberRange(
@@ -279,15 +258,7 @@ class CacheMemberReader implements MemberReader, MemberCache {
         RolapMember endMember,
         List<RolapMember> list)
     {
-        assert startMember != null;
-        assert endMember != null;
-        assert startMember.getLevel() == endMember.getLevel();
-        final int endOrdinal = endMember.getOrdinal();
-        for (int i = startMember.getOrdinal(); i <= endOrdinal; i++) {
-            if (members.get(i).getLevel() == endMember.getLevel()) {
-                list.add(members.get(i));
-            }
-        }
+        SiblingIterator.getMemberRange(this, startMember, endMember, list);
     }
 
     public int getMemberCount() {

@@ -200,31 +200,7 @@ public class NoCacheMemberReader implements MemberReader, MemberCache {
     }
 
     public RolapMember getLeadMember(RolapMember member, int n) {
-        if (n == 0 || member.isNull()) {
-            return member;
-        } else {
-            SiblingIterator iter = new SiblingIterator(this, member);
-            if (n > 0) {
-                RolapMember sibling = null;
-                while (n-- > 0) {
-                    if (!iter.hasNext()) {
-                        return member.getHierarchy().getNullMember();
-                    }
-                    sibling = iter.nextMember();
-                }
-                return sibling;
-            } else {
-                n = -n;
-                RolapMember sibling = null;
-                while (n-- > 0) {
-                    if (!iter.hasPrevious()) {
-                        return member.getHierarchy().getNullMember();
-                    }
-                    sibling = iter.previousMember();
-                }
-                return sibling;
-            }
-        }
+        return SiblingIterator.getLeadMember(this, member, n);
     }
 
     public void getMemberRange(
@@ -233,29 +209,7 @@ public class NoCacheMemberReader implements MemberReader, MemberCache {
         final RolapMember endMember,
         final List<RolapMember> list)
     {
-        assert startMember != null : "pre";
-        assert endMember != null : "pre";
-        assert startMember.getLevel() == endMember.getLevel()
-            : "pre: startMember.getLevel() == endMember.getLevel()";
-
-        if (compare(startMember, endMember, false) > 0) {
-            return;
-        }
-        list.add(startMember);
-        if (startMember.equals(endMember)) {
-            return;
-        }
-        SiblingIterator siblings = new SiblingIterator(this, startMember);
-        while (siblings.hasNext()) {
-            final RolapMember member = siblings.nextMember();
-            list.add(member);
-            if (member.equals(endMember)) {
-                return;
-            }
-        }
-        throw Util.newInternal(
-            "sibling iterator did not hit end point, start="
-            + startMember + ", end=" + endMember);
+        SiblingIterator.getMemberRange(this, startMember, endMember, list);
     }
 
     public int getMemberCount() {
@@ -330,93 +284,6 @@ public class NoCacheMemberReader implements MemberReader, MemberCache {
 
         } else {
             return compare(m1.getParentMember(), m2.getParentMember(), false);
-        }
-    }
-
-    /**
-     * <code>SiblingIterator</code> helps traverse a hierarchy of members, by
-     * remembering the position at each level. Each SiblingIterator has a
-     * parent, to which it defers when the last child of the current member is
-     * reached.
-     */
-    class SiblingIterator {
-        private final MemberReader reader;
-        private final SiblingIterator parentIterator;
-        private List<? extends Member> siblings;
-        private int position;
-
-        SiblingIterator(MemberReader reader, RolapMember member) {
-            this.reader = reader;
-            RolapMember parent = member.getParentMember();
-            List<RolapMember> siblingList;
-            if (parent == null) {
-                siblingList = reader.getRootMembers();
-                this.parentIterator = null;
-            } else {
-                siblingList = new ArrayList<RolapMember>();
-                reader.getMemberChildren(parent, siblingList);
-                this.parentIterator = new SiblingIterator(reader, parent);
-            }
-            this.siblings = siblingList;
-            this.position = -1;
-            for (int i = 0; i < this.siblings.size(); i++) {
-                if (siblings.get(i).equals(member)) {
-                    this.position = i;
-                    break;
-                }
-            }
-            if (this.position == -1) {
-                throw Util.newInternal(
-                    "member " + member + " not found among its siblings");
-            }
-        }
-
-        boolean hasNext() {
-            return (this.position < this.siblings.size() - 1)
-                || (parentIterator != null)
-                && parentIterator.hasNext();
-        }
-
-        Object next() {
-            return nextMember();
-        }
-
-        RolapMember nextMember() {
-            if (++this.position >= this.siblings.size()) {
-                if (parentIterator == null) {
-                    throw Util.newInternal("there is no next member");
-                }
-                RolapMember parent = parentIterator.nextMember();
-                List<RolapMember> siblingList = new ArrayList<RolapMember>();
-                reader.getMemberChildren(parent, siblingList);
-                this.siblings = siblingList;
-                this.position = 0;
-            }
-            return (RolapMember) this.siblings.get(this.position);
-        }
-
-        boolean hasPrevious() {
-            return (this.position > 0)
-                || (parentIterator != null)
-                && parentIterator.hasPrevious();
-        }
-
-        Object previous() {
-            return previousMember();
-        }
-
-        RolapMember previousMember() {
-            if (--this.position < 0) {
-                if (parentIterator == null) {
-                    throw Util.newInternal("there is no next member");
-                }
-                RolapMember parent = parentIterator.previousMember();
-                List<RolapMember> siblingList = new ArrayList<RolapMember>();
-                reader.getMemberChildren(parent, siblingList);
-                this.siblings = siblingList;
-                this.position = this.siblings.size() - 1;
-            }
-            return (RolapMember) this.siblings.get(this.position);
         }
     }
 

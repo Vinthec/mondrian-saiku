@@ -4973,6 +4973,87 @@ public class FunctionTest extends FoodMartTestCase {
             "[Customer].[Customers].[All Customers]");
     }
 
+    /** Declares the first half of 1997, a calculated member. */
+    private static final String FIRST_HALF =
+        "with member [Time].[Time].[1997].[First Half] as\n"
+        + " Aggregate({[Time].[Time].[1997].[Q1], [Time].[Time].[1997].[Q2]})\n";
+
+    /** Returns the elements of a set, which may use the first half of 1997. */
+    private String axisWithFirstHalf(String set) {
+        final Result result =
+            executeQuery(FIRST_HALF + "select " + set + " on 0 from [Sales]");
+        return TestContext.toString(result.getAxes()[0].getPositions());
+    }
+
+    /**
+     * A member that its parent does not list among its children, such as a
+     * calculated member, has no neighbours.
+     */
+    public void testNeighboursOfCalculatedMember() {
+        final String quarters = "[Time].[Time].[1997]";
+        for (String[] expected : new String[][] {
+            {"NextMember", ""},
+            {"PrevMember", ""},
+            {"Lead(2)", ""},
+            {"Lag(2)", ""},
+            {"Lead(0)", quarters + ".[First Half]"},
+            {"Lag(0)", quarters + ".[First Half]"},
+            {"FirstSibling", quarters + ".[Q1]"},
+            {"LastSibling", quarters + ".[Q4]"}})
+        {
+            assertEquals(
+                expected[0],
+                expected[1],
+                axisWithFirstHalf(
+                    "{" + quarters + ".[First Half]." + expected[0] + "}"));
+        }
+        assertEquals(
+            "",
+            axisWithFirstHalf(
+                "{ParallelPeriod([Time].[Time].[Quarter], 1, " + quarters
+                + ".[First Half])}"));
+    }
+
+    /** A measure of the cube, and one of the query. */
+    public void testNeighboursOfCalculatedMeasure() {
+        for (String measure : new String[] {"[Profit]", "[One]"}) {
+            for (String function : new String[] {"NextMember", "PrevMember"}) {
+                assertQueryReturns(
+                    "with member [Measures].[One] as 1\n"
+                    + "select {[Measures]." + measure + "." + function
+                    + "} on 0 from [Sales]",
+                    "Axis #0:\n"
+                    + "{}\n"
+                    + "Axis #1:\n");
+            }
+            assertQueryThrows(
+                "with member [Measures].[One] as 1\n"
+                + "select {[Measures].[Unit Sales] : [Measures]." + measure
+                + "} on 0 from [Sales]",
+                "The member '[Measures]." + measure
+                + "' cannot be the start or the end of a range");
+        }
+    }
+
+    public void testRangeBoundedByCalculatedMember() {
+        final String half = "[Time].[Time].[1997].[First Half]";
+        for (String set : new String[] {
+            "{" + half + " : [Time].[Time].[1997].[Q3]}",
+            "{[Time].[Time].[1997].[Q3] : " + half + "}",
+            "{" + half + " : [Time].[Time].[1998].[Q1]}",
+            "LastPeriods(2, " + half + ")",
+            "PeriodsToDate([Time].[Time].[Year], " + half + ")"})
+        {
+            assertQueryThrows(
+                FIRST_HALF + "select " + set + " on 0 from [Sales]",
+                "The member '" + half
+                + "' cannot be the start or the end of a range, because it has"
+                + " no neighbours.");
+        }
+        // It does not take neighbours to go from a member to itself.
+        assertEquals(half, axisWithFirstHalf("{" + half + " : " + half + "}"));
+    }
+
     public void testRangeBoundedByNull() {
         assertAxisReturns(
             "[Gender].[F] : [Gender].[M].NextMember",
