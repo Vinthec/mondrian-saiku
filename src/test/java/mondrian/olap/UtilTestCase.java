@@ -701,16 +701,6 @@ public class UtilTestCase extends TestCase {
         buf.setLength(0);
     }
 
-    public void testAreOccurrencesEqual() {
-        assertFalse(Util.areOccurencesEqual(Collections.<String>emptyList()));
-        assertTrue(Util.areOccurencesEqual(Arrays.asList("x")));
-        assertTrue(Util.areOccurencesEqual(Arrays.asList("x", "x")));
-        assertFalse(Util.areOccurencesEqual(Arrays.asList("x", "y")));
-        assertFalse(Util.areOccurencesEqual(Arrays.asList("x", "y", "x")));
-        assertTrue(Util.areOccurencesEqual(Arrays.asList("x", "x", "x")));
-        assertFalse(Util.areOccurencesEqual(Arrays.asList("x", "x", "y", "z")));
-    }
-
     /**
      * Tests {@link mondrian.util.ServiceDiscovery}.
      */

@@ -412,73 +412,47 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
          *  (Gender.[All Gender], [Store].[USA])
          *  (Gender.[All Gender], [Store].[CANADA])
          *
+         * <p>The list has to contain each combination of its members, once.
+         * {([F], [USA]), ([M], [CANADA])} is not {[All Gender]} * {[USA],
+         * [CANADA]}, although it has all genders.
          *
          * @param tuples Tuples
          * @param reader Schema reader
          * @param measureGroup Cube
-         * @return xxxx
+         * @return List with fewer tuples, or the same one
          */
         public static TupleList optimizeChildren(
             TupleList tuples,
             SchemaReader reader,
             RolapMeasureGroup measureGroup)
         {
-            Map<Member, Integer>[] membersOccurencesInTuple =
-                membersVersusOccurencesInTuple(tuples);
-            int tupleLength = tuples.getArity();
-
-            //noinspection unchecked
-            Set<Member>[] sets = new Set[tupleLength];
+            final List<Set<Member>> sets = new ArrayList<Set<Member>>();
+            long combinationCount = 1;
+            for (int i = 0; i < tuples.getArity(); i++) {
+                final Set<Member> members =
+                    new LinkedHashSet<Member>(tuples.slice(i));
+                sets.add(members);
+                combinationCount *= members.size();
+            }
+            if (combinationCount != tuples.size()
+                || new HashSet<List<Member>>(tuples).size() != tuples.size())
+            {
+                return tuples;
+            }
             boolean optimized = false;
-            for (int i = 0; i < tupleLength; i++) {
-                if (areOccurencesEqual(membersOccurencesInTuple[i].values())) {
-                    Set<Member> members = membersOccurencesInTuple[i].keySet();
-                    int originalSize = members.size();
-                    sets[i] =
-                        optimizeMemberSet(
-                            new LinkedHashSet<Member>(members),
-                            reader,
-                            measureGroup);
-                    if (sets[i].size() != originalSize) {
-                        optimized = true;
-                    }
+            for (int i = 0; i < sets.size(); i++) {
+                final Set<Member> members = sets.get(i);
+                final Set<Member> optimizedMembers =
+                    optimizeMemberSet(
+                        new LinkedHashSet<Member>(members),
+                        reader,
+                        measureGroup);
+                if (optimizedMembers.size() != members.size()) {
+                    optimized = true;
                 }
+                sets.set(i, optimizedMembers);
             }
-            if (optimized) {
-                return crossProd(sets);
-            }
-            return tuples;
-        }
-
-        /**
-         * Finds member occurrences in tuple and generates a map of Members
-         * versus their occurrences in tuples.
-         *
-         * @param tupleList List of tuples
-         * @return Map of the number of occurrences of each member in a tuple
-         */
-        public static Map<Member, Integer>[] membersVersusOccurencesInTuple(
-            TupleList tupleList)
-        {
-            int tupleLength = tupleList.getArity();
-            //noinspection unchecked
-            Map<Member, Integer>[] counters = new Map[tupleLength];
-            for (int i = 0; i < counters.length; i++) {
-                counters[i] = new LinkedHashMap<Member, Integer>();
-            }
-            for (List<Member> tuple : tupleList) {
-                for (int i = 0; i < tuple.size(); i++) {
-                    Member member = tuple.get(i);
-                    Map<Member, Integer> map = counters[i];
-                    if (map.containsKey(member)) {
-                        Integer count = map.get(member);
-                        map.put(member, ++count);
-                    } else {
-                        map.put(member, 1);
-                    }
-                }
-            }
-            return counters;
+            return optimized ? crossProd(sets) : tuples;
         }
 
         private static Set<Member> optimizeMemberSet(
@@ -573,7 +547,7 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
                 || !parentMember.isAll();
         }
 
-        private static TupleList crossProd(Set<Member>[] sets) {
+        private static TupleList crossProd(List<Set<Member>> sets) {
             final List<TupleList> tupleLists = new ArrayList<TupleList>();
             for (Set<Member> set : sets) {
                 tupleLists.add(

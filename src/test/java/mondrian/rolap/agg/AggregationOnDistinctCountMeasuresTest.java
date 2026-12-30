@@ -11,6 +11,7 @@
 */
 package mondrian.rolap.agg;
 
+import mondrian.calc.TupleCollections;
 import mondrian.calc.TupleList;
 import mondrian.calc.impl.UnaryTupleList;
 import mondrian.olap.*;
@@ -1219,60 +1220,46 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
         assertEquals(3, tuples.size());
     }
 
-    public void testMemberCountIsSameForAllMembersInTuple() {
-        TupleList memberList =
-            CrossJoinFunDef.mutableCrossJoin(
-                genderMembersIncludingAll(
-                    false, salesCubeSchemaReader, salesCube),
-                storeMembersUsaAndCanada(
-                    false, salesCubeSchemaReader, salesCube));
-        Map<Member, Integer>[] memberCounterMap =
-            AggregateFunDef.AggregateCalc.membersVersusOccurencesInTuple(
-                memberList);
-
-        assertTrue(
-            Util.areOccurencesEqual(
-                memberCounterMap[0].values()));
-        assertTrue(
-            Util.areOccurencesEqual(
-                memberCounterMap[1].values()));
+    public void testShouldNotRemoveRepeatedChildren() {
+        final Member male = member(
+            Id.Segment.toList("Gender", "All Gender", "M"),
+            salesCubeSchemaReader);
+        final Member female = member(
+            Id.Segment.toList("Gender", "All Gender", "F"),
+            salesCubeSchemaReader);
+        assertEquals(
+            4,
+            optimizeChildren(
+                new UnaryTupleList(Arrays.asList(male, female, male, female)))
+                .size());
     }
 
-    public void testMemberCountIsNotSameForAllMembersInTuple() {
-        Member maleChild =
-            member(
-                Id.Segment.toList("Gender", "All Gender", "M"),
-                salesCubeSchemaReader);
-        Member femaleChild =
-            member(
-                Id.Segment.toList("Gender", "All Gender", "F"),
-                salesCubeSchemaReader);
-        Member mexicoMember =
-            member(
-                Id.Segment.toList("Store", "All Stores", "Mexico"),
-                salesCubeSchemaReader);
+    /**
+     * Each gender and each country occurs once, but there are only two of the
+     * four combinations.
+     */
+    public void testShouldNotOptimizeSomeOfTheCombinations() {
+        final Member male = member(
+            Id.Segment.toList("Gender", "All Gender", "M"),
+            salesCubeSchemaReader);
+        final Member female = member(
+            Id.Segment.toList("Gender", "All Gender", "F"),
+            salesCubeSchemaReader);
+        final Member usa = member(
+            Id.Segment.toList("Store", "All Stores", "USA"),
+            salesCubeSchemaReader);
+        final Member canada = member(
+            Id.Segment.toList("Store", "All Stores", "Canada"),
+            salesCubeSchemaReader);
+        final TupleList tuples = TupleCollections.createList(2);
+        tuples.addTuple(female, usa);
+        tuples.addTuple(male, canada);
+        assertEquals(tuples, optimizeChildren(tuples));
 
-        TupleList memberList =
-            new UnaryTupleList(
-                Collections.singletonList(maleChild));
-
-        memberList = CrossJoinFunDef.mutableCrossJoin(
-            memberList,
-            storeMembersUsaAndCanada(
-                false, salesCubeSchemaReader, salesCube));
-
-        memberList.addTuple(femaleChild, mexicoMember);
-
-        Map<Member, Integer>[] memberCounterMap =
-            AggregateFunDef.AggregateCalc.membersVersusOccurencesInTuple(
-                memberList);
-
-        assertFalse(
-            Util.areOccurencesEqual(
-                memberCounterMap[0].values()));
-        assertTrue(
-            Util.areOccurencesEqual(
-                memberCounterMap[1].values()));
+        // as many tuples as combinations, but not each of them
+        tuples.addTuple(male, canada);
+        tuples.addTuple(female, usa);
+        assertEquals(tuples, optimizeChildren(tuples));
     }
 
     public void testAggregatesAtTheSameLevelForNormalAndDistinctCountMeasure() {

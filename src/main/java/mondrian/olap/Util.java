@@ -1628,32 +1628,6 @@ public class Util extends XOMUtil {
     }
 
     /**
-     * Returns whether a collection contains precisely one distinct element.
-     * Returns false if the collection is empty, or if it contains elements
-     * that are not the same as each other.
-     *
-     * @param collection Collection
-     * @return boolean true if all values are same
-     */
-    public static <T> boolean areOccurencesEqual(
-        Collection<T> collection)
-    {
-        Iterator<T> it = collection.iterator();
-        if (!it.hasNext()) {
-            // Collection is empty
-            return false;
-        }
-        T first = it.next();
-        while (it.hasNext()) {
-            T t = it.next();
-            if (!t.equals(first)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
      * Returns whether all of the elements in a collection are different.
      *
      * <p>Trivially true if the collection is a {@link Set}; if another kind

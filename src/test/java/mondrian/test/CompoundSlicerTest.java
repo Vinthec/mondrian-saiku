@@ -1054,6 +1054,27 @@ public class CompoundSlicerTest extends FoodMartTestCase {
             + "$181,141.98");
     }
 
+    /**
+     * Tests a slicer that has all genders, but not each of them with each
+     * product.
+     */
+    public void testSlicerWithSomeOfTheCombinations() {
+        final String tuples =
+            "{([Product].[Products].[Drink], [Customer].[Gender].[F]),"
+            + " ([Product].[Products].[Food], [Customer].[Gender].[M])}";
+        // 12,202 for drinks and women, 97,126 for food and men
+        assertQueryReturns(
+            "SELECT {[Measures].[Unit Sales], [Measures].[Customer Count]}"
+            + " ON 0 FROM [Sales] WHERE " + tuples,
+            "Axis #0:\n"
+            + "{[Product].[Products].[Drink], [Customer].[Gender].[F]}\n"
+            + "{[Product].[Products].[Food], [Customer].[Gender].[M]}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Unit Sales]}\n"
+            + "{[Measures].[Customer Count]}\n"
+            + "Row #0: 109,328\n"
+            + "Row #0: 4,543\n");
+    }
 }
 
 // End CompoundSlicerTest.java
