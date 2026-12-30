@@ -1459,6 +1459,19 @@ public class RolapEvaluator implements Evaluator {
     }
 
     /**
+     * Returns whether the current context has a calculation other than an
+     * aggregation of stored measures.
+     */
+    public final boolean hasFormula() {
+        for (int i = 0; i < calculationCount; i++) {
+            if (!AggregatedSet.isAggregation(calculations[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Returns the member with the highest solve order according to AS2000
      * rules. This was the behavior prior to solve order mode being
      * configurable.

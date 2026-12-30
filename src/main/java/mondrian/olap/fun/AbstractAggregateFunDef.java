@@ -53,10 +53,8 @@ public class AbstractAggregateFunDef extends FunDefBase {
 
     /**
      * Evaluates the list of members or tuples used in computing the aggregate.
-     * If the measure for aggregation has to ignore unrelated dimensions
-     * this method will push unrelated dimension members to top level member.
-     * This behaviour is driven by the ignoreUnrelatedDimensions property
-     * on a base cube usage specified in the virtual cube.Keeps track of the
+     *
+     * <p>Keeps track of the
      * number of iterations that will be required to iterate over the members
      * or tuples needed to compute the aggregate within the current context.
      * In doing so, also determines if the cross product of all iterations
@@ -67,27 +65,41 @@ public class AbstractAggregateFunDef extends FunDefBase {
      * @param evaluator current evaluation context
      * @return list of evaluated members or tuples
      */
-    protected static TupleList evaluateCurrentList(
+    public static TupleList evaluateList(
         ListCalc listCalc,
         Evaluator evaluator)
     {
         final int savepoint = evaluator.savepoint();
-        TupleList tuples;
+        final TupleList tuples;
         try {
             evaluator.setNonEmpty(false);
             tuples = listCalc.evaluateList(evaluator);
         } finally {
             evaluator.restore(savepoint);
         }
-        int currLen = tuples.size();
-        TupleList dims;
-        try {
-            dims = processUnrelatedDimensions(tuples, evaluator);
-        } finally {
-            evaluator.restore(savepoint);
-        }
-        crossProd(evaluator, currLen);
-        return dims;
+        crossProd(evaluator, tuples.size());
+        return tuples;
+    }
+
+    /**
+     * Evaluates the list of members or tuples used in computing the aggregate
+     * of the current measure.
+     *
+     * <p>If the measure has to ignore unrelated dimensions
+     * this method will push unrelated dimension members to top level member.
+     * This behaviour is driven by the ignoreUnrelatedDimensions property
+     * on a base cube usage specified in the virtual cube.
+     *
+     * @param listCalc  calculator used to evaluate the member list
+     * @param evaluator current evaluation context
+     * @return list of evaluated members or tuples
+     */
+    protected static TupleList evaluateCurrentList(
+        ListCalc listCalc,
+        Evaluator evaluator)
+    {
+        return processUnrelatedDimensions(
+            evaluateList(listCalc, evaluator), evaluator);
     }
 
     protected TupleIterable evaluateCurrentIterable(

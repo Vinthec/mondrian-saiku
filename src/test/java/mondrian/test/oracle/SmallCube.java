@@ -40,14 +40,20 @@ final class SmallCube {
 
     /** Dimensions of the cube. Each of them has one hierarchy. */
     enum Dimension {
-        TIME("[Time].[Calendar]"),
-        PRODUCT("[Product].[Catalog]"),
-        STORE("[Store].[Stores]");
+        TIME("[Time].[Calendar]", "All Days"),
+        PRODUCT("[Product].[Catalog]", "All Products"),
+        STORE("[Store].[Stores]", "All Stores");
 
-        private final String hierarchy;
+        final String hierarchy;
+        private final String allMember;
 
-        Dimension(String hierarchy) {
+        Dimension(String hierarchy, String allMember) {
             this.hierarchy = hierarchy;
+            this.allMember = allMember;
+        }
+
+        String allToMdx() {
+            return hierarchy + ".[" + allMember + "]";
         }
 
         /** The finest level that has goals. */
@@ -294,8 +300,7 @@ final class SmallCube {
     Calculator.Context defaultContext() {
         return dense
             ? Calculator.Context.ALL
-            : Calculator.Context.ALL.with(
-                Collections.singletonList(members(Level.CITY).get(0)));
+            : Calculator.Context.ALL.with(members(Level.CITY).get(0));
     }
 
     /** Whether every stored measure is a positive number everywhere. */
@@ -433,7 +438,8 @@ final class SmallCube {
             + "          <Attribute name='Store' keyColumn='store' hasHierarchy='false'/>\n"
             + "        </Attributes>\n"
             + "        <Hierarchies>\n"
-            + "          <Hierarchy name='Stores' hasAll='" + dense + "'>\n"
+            + "          <Hierarchy name='Stores' hasAll='" + dense
+            + "' allMemberName='All Stores'>\n"
             + "            <Level attribute='City'/>\n"
             + "            <Level attribute='Store'/>\n"
             + "          </Hierarchy>\n"

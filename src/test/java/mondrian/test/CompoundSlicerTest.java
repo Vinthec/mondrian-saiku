@@ -496,33 +496,19 @@ public class CompoundSlicerTest extends FoodMartTestCase {
             + "[Gender].Members on 1\n"
             + "from [Sales]\n"
             + "where {[Product].[Drink], [Product].[Food], [Product].[Drink]}",
-            Bug.BugMondrian555Fixed
-                ? "Axis #0:\n"
-                  + "{[Product].[Products].[Drink]}\n"
-                  + "{[Product].[Products].[Food]}\n"
-                  + "{[Product].[Products].[Drink]}\n"
-                  + "Axis #1:\n"
-                  + "{[Measures].[Unit Sales]}\n"
-                  + "Axis #2:\n"
-                  + "{[Customer].[Gender].[All Gender]}\n"
-                  + "{[Customer].[Gender].[F]}\n"
-                  + "{[Customer].[Gender].[M]}\n"
-                  + "Row #0: 241,134, 241,134, 241,134\n"
-                  + "Row #1: 119,218, 119,218, 119,218\n"
-                  + "Row #2: 121,916, 121,916, 121,916\n"
-                : "Axis #0:\n"
-                  + "{[Product].[Products].[Drink]}\n"
-                  + "{[Product].[Products].[Food]}\n"
-                  + "{[Product].[Products].[Drink]}\n"
-                  + "Axis #1:\n"
-                  + "{[Measures].[Unit Sales]}\n"
-                  + "Axis #2:\n"
-                  + "{[Customer].[Gender].[All Gender]}\n"
-                  + "{[Customer].[Gender].[F]}\n"
-                  + "{[Customer].[Gender].[M]}\n"
-                  + "Row #0: 241,134\n"
-                  + "Row #1: 119,218\n"
-                  + "Row #2: 121,916\n");
+            "Axis #0:\n"
+            + "{[Product].[Products].[Drink]}\n"
+            + "{[Product].[Products].[Food]}\n"
+            + "{[Product].[Products].[Drink]}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Unit Sales]}\n"
+            + "Axis #2:\n"
+            + "{[Customer].[Gender].[All Gender]}\n"
+            + "{[Customer].[Gender].[F]}\n"
+            + "{[Customer].[Gender].[M]}\n"
+            + "Row #0: 216,537\n"
+            + "Row #1: 107,016\n"
+            + "Row #2: 109,521\n");
 
         // sum list that contains a null member -
         // null member is ignored;
@@ -567,9 +553,8 @@ public class CompoundSlicerTest extends FoodMartTestCase {
             + "Row #2: 18,767\n");
 
         // Sum list that contains a member and one of its children;
-        // SSAS 2005 doesn't simply sum them: it behaves behavior as if
-        // predicates are pushed down to the fact table. Mondrian double-counts,
-        // and that is a bug.
+        // as in SSAS 2005, it is a condition on facts: beer, a drink, counts
+        // once.
         assertQueryReturns(
             "select [Measures].[Unit Sales] on 0,\n"
             + "[Gender].Members on 1\n"
@@ -578,33 +563,19 @@ public class CompoundSlicerTest extends FoodMartTestCase {
             + "  [Product].[Drink],\n"
             + "  [Product].[Food].[Dairy],\n"
             + "  [Product].[Drink].[Alcoholic Beverages].[Beer and Wine].[Beer]}",
-            Bug.BugMondrian555Fixed
-                ? "Axis #0:\n"
-                  + "{[Product].[Products].[Drink]}\n"
-                  + "{[Product].[Products].[Food].[Dairy]}\n"
-                  + "{[Product].[Products].[Drink].[Alcoholic Beverages].[Beer and Wine].[Beer]}\n"
-                  + "Axis #1:\n"
-                  + "{[Measures].[Unit Sales]}\n"
-                  + "Axis #2:\n"
-                  + "{[Customer].[Gender].[All Gender]}\n"
-                  + "{[Customer].[Gender].[F]}\n"
-                  + "{[Customer].[Gender].[M]}\n"
-                  + "Row #0: 37,482\n"
-                  + "Row #1: 18,715\n"
-                  + "Row #2: 18.767\n"
-                : "Axis #0:\n"
-                  + "{[Product].[Products].[Drink]}\n"
-                  + "{[Product].[Products].[Food].[Dairy]}\n"
-                  + "{[Product].[Products].[Drink].[Alcoholic Beverages].[Beer and Wine].[Beer]}\n"
-                  + "Axis #1:\n"
-                  + "{[Measures].[Unit Sales]}\n"
-                  + "Axis #2:\n"
-                  + "{[Customer].[Gender].[All Gender]}\n"
-                  + "{[Customer].[Gender].[F]}\n"
-                  + "{[Customer].[Gender].[M]}\n"
-                  + "Row #0: 39,165\n"
-                  + "Row #1: 19,532\n"
-                  + "Row #2: 19,633\n");
+            "Axis #0:\n"
+            + "{[Product].[Products].[Drink]}\n"
+            + "{[Product].[Products].[Food].[Dairy]}\n"
+            + "{[Product].[Products].[Drink].[Alcoholic Beverages].[Beer and Wine].[Beer]}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Unit Sales]}\n"
+            + "Axis #2:\n"
+            + "{[Customer].[Gender].[All Gender]}\n"
+            + "{[Customer].[Gender].[F]}\n"
+            + "{[Customer].[Gender].[M]}\n"
+            + "Row #0: 37,482\n"
+            + "Row #1: 18,715\n"
+            + "Row #2: 18,767\n");
 
         // The correct behavior of the aggregate function is to double-count.
         // SSAS 2005 and Mondrian give the same behavior.
@@ -813,7 +784,7 @@ public class CompoundSlicerTest extends FoodMartTestCase {
             "Axis #0:\n"
             + "{[Measures].[Avg Unit Sales], [Customers].[Customers].[USA].[OR]}\n"
             + "{[Measures].[Avg Unit Sales], [Customers].[Customers].[USA].[CA]}\n"
-            + "6.2");
+            + "3.1");
 
         // roll up using a named set
         testContext.assertQueryReturns(

@@ -134,15 +134,10 @@ public class VisualTotalsTest extends TestCase {
     /**
      * Regression test for upstream
      * <a href="https://jira.pentaho.com/browse/MONDRIAN-1294">MONDRIAN-1294</a>:
-     * <em>VisualTotals throws error on calculated members</em>. Before the
-     * Sum-fallback in {@code AggregateFunDef.AggregateCalc.aggregate}, this
-     * MDX threw {@code MondrianEvaluationException: Could not find an
-     * aggregator in the current evaluation context} on the {@code *Subtotal -
-     * Bread} cell because {@code [Measures].[Profit]} is a schema-level
-     * calculated measure ({@code Store Sales - Store Cost}) and so carries no
-     * declared aggregator. With the fix the visual-total cell evaluates as
-     * {@code Sum(children, Profit)} — i.e. the sum of Bagels' and Muffins'
-     * profit, which is what an analyst toggling "subtotals" expects.
+     * <em>VisualTotals throws error on calculated members</em>. {@code
+     * [Measures].[Profit]} is {@code Store Sales - Store Cost}, and has no
+     * aggregator. Its visual total is the difference of the visual totals of
+     * both, which is the profit of bagels and muffins.
      */
     public void testVisualTotalsOverCalculatedMeasure_MONDRIAN_1294() {
         TestContext.instance().assertQueryReturns(

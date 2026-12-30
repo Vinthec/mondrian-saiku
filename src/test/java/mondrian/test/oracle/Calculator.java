@@ -22,6 +22,16 @@ import java.util.*;
  *     divided;
  * <li>a goal is for a month, a category and a city; it is unknown for a day, a
  *     product or a store;
+ * <li>a stored measure of a group of elements is computed from the facts of all
+ *     of them: a sum or a count takes a fact that is in two elements into
+ *     account twice, an average does not;
+ * <li>the slicer is a condition: a fact that is in two of its elements counts
+ *     once, and an element that is in another one makes no difference;
+ * <li>a formula for a group is computed from the measures of the group. A
+ *     member that it names replaces those of a slicer in its dimension. A
+ *     calculated member for a group is a member of one dimension: a member of
+ *     this dimension replaces it as a whole, one of another dimension does not
+ *     matter to a group that has members of that dimension;
  * <li>a computation has no value if an operand has none; else it is unknown if
  *     an operand is;
  * <li>a set function ignores elements without value, and is unknown if an
@@ -44,7 +54,15 @@ final class Calculator {
         /** An operand without value counts as zero. */
         UNDEFINED_IS_ZERO,
         /** The members of the slicer are not taken into account. */
-        SLICER_IGNORED
+        SLICER_IGNORED,
+        /** A group of tuples has all combinations of their members. */
+        TUPLES_COMBINED,
+        /** A formula is computed for each element of a group, then added up. */
+        FORMULA_ADDED_UP,
+        /** A fact counts for each element of the slicer that has it. */
+        SLICER_ADDED_UP,
+        /** The same, but an element that is in another one is left out. */
+        OVERLAPS_ADDED_UP
     }
 
     private final SmallCube cube;
@@ -63,48 +81,217 @@ final class Calculator {
         return cube.members(level);
     }
 
+    /** Elements that are looked at together: members, or tuples of members. */
+    static final class Group {
+        /** Dimension of the member that has the group; null for a slicer. */
+        final Dimension owner;
+        final List<Dimension> dimensions;
+        final List<List<Member>> tuples;
+
+        Group(
+            Dimension owner,
+            List<Dimension> dimensions,
+            List<List<Member>> tuples)
+        {
+            this.owner = owner;
+            this.dimensions = dimensions;
+            this.tuples = tuples;
+        }
+
+        /** Group of members of one dimension. */
+        static Group of(Dimension dimension, List<Member> members) {
+            final List<List<Member>> tuples = new ArrayList<List<Member>>();
+            for (Member member : members) {
+                tuples.add(Collections.singletonList(member));
+            }
+            return new Group(
+                dimension, Collections.singletonList(dimension), tuples);
+        }
+
+        /** What is left if a member of a given dimension is chosen instead. */
+        private Group without(Dimension dimension) {
+            if (owner == dimension) {
+                return null;
+            }
+            final int i = dimensions.indexOf(dimension);
+            if (owner != null || i < 0) {
+                return this;
+            }
+            final List<Dimension> otherDimensions =
+                new ArrayList<Dimension>(dimensions);
+            otherDimensions.remove(i);
+            if (otherDimensions.isEmpty()) {
+                return null;
+            }
+            final Set<List<Member>> remaining =
+                new LinkedHashSet<List<Member>>();
+            for (List<Member> tuple : tuples) {
+                final List<Member> members = new ArrayList<Member>(tuple);
+                members.remove(i);
+                remaining.add(members);
+            }
+            return new Group(
+                null, otherDimensions, new ArrayList<List<Member>>(remaining));
+        }
+
+        /** All combinations of the members of the tuples. */
+        Group combined() {
+            List<List<Member>> result = new ArrayList<List<Member>>();
+            result.add(Collections.<Member>emptyList());
+            for (int i = 0; i < dimensions.size(); i++) {
+                final Set<Member> members = new LinkedHashSet<Member>();
+                for (List<Member> tuple : tuples) {
+                    members.add(tuple.get(i));
+                }
+                final List<List<Member>> longer = new ArrayList<List<Member>>();
+                for (List<Member> tuple : result) {
+                    for (Member member : members) {
+                        final List<Member> list = new ArrayList<Member>(tuple);
+                        list.add(member);
+                        longer.add(list);
+                    }
+                }
+                result = longer;
+            }
+            return new Group(owner, dimensions, result);
+        }
+    }
+
     /** What an expression is about. */
     static final class Context {
         static final Context ALL =
             new Context(
-                Collections.<Dimension, Level>emptyMap(),
-                Collections.<Dimension, Set<Integer>>emptyMap());
+                Collections.<Dimension, Member>emptyMap(),
+                Collections.<Group>emptyList());
 
-        /** Level of the members of each dimension, if there are any. */
-        private final Map<Dimension, Level> levels;
-        /** Keys of each dimension; if there are none, all of them. */
-        private final Map<Dimension, Set<Integer>> leaves;
+        /** Member of each dimension; if there is none, all of them. */
+        private final Map<Dimension, Member> members;
+        /** Groups, which have no dimension in common. */
+        private final List<Group> groups;
 
-        private Context(
-            Map<Dimension, Level> levels,
-            Map<Dimension, Set<Integer>> leaves)
-        {
-            this.levels = levels;
-            this.leaves = leaves;
+        private Context(Map<Dimension, Member> members, List<Group> groups) {
+            this.members = members;
+            this.groups = groups;
         }
 
-        /** Context of any of several members, which are of the same level. */
-        Context with(List<Member> members) {
-            if (members.isEmpty()) {
-                return this;
+        /** Context in which all members of a dimension are chosen. */
+        Context withAll(Dimension dimension) {
+            final Map<Dimension, Member> newMembers =
+                new EnumMap<Dimension, Member>(Dimension.class);
+            newMembers.putAll(members);
+            newMembers.remove(dimension);
+            final List<Group> newGroups = new ArrayList<Group>();
+            for (Group group : groups) {
+                final Group remaining = group.without(dimension);
+                if (remaining != null) {
+                    newGroups.add(remaining);
+                }
             }
-            final Set<Integer> union = new TreeSet<Integer>();
-            for (Member member : members) {
-                union.addAll(member.leaves);
+            return new Context(newMembers, newGroups);
+        }
+
+        Context with(Member member) {
+            final Context context = withAll(member.level.dimension);
+            context.members.put(member.level.dimension, member);
+            return context;
+        }
+
+        Context with(Group group) {
+            // What is chosen in these dimensions matters again if a formula
+            // replaces the group.
+            final List<Group> newGroups = new ArrayList<Group>(groups);
+            newGroups.add(group);
+            return new Context(members, newGroups);
+        }
+
+        /**
+         * The contexts, without groups, whose facts are looked at. Each fact
+         * counts for each list that it is in, once.
+         *
+         * @param mistake Mistake to make
+         */
+        private List<List<Context>> elements(Mistake mistake) {
+            List<List<Context>> elements = new ArrayList<List<Context>>();
+            elements.add(
+                Collections.singletonList(
+                    new Context(members, Collections.<Group>emptyList())));
+            for (Group group : groups) {
+                final List<List<Context>> list =
+                    new ArrayList<List<Context>>();
+                for (List<Context> element : elements) {
+                    final List<Context> all = new ArrayList<Context>();
+                    for (List<Member> tuple : group.tuples) {
+                        final List<Context> contexts =
+                            new ArrayList<Context>();
+                        for (Context context : element) {
+                            for (Member member : tuple) {
+                                context = context.with(member);
+                            }
+                            contexts.add(context);
+                        }
+                        if (group.owner == null
+                            && mistake != Mistake.SLICER_ADDED_UP)
+                        {
+                            all.addAll(contexts);
+                        } else {
+                            list.add(contexts);
+                        }
+                    }
+                    if (all.isEmpty()) {
+                        continue;
+                    }
+                    final List<Context> remaining = withoutContained(all);
+                    if (mistake == Mistake.OVERLAPS_ADDED_UP) {
+                        for (Context context : remaining) {
+                            list.add(Collections.singletonList(context));
+                        }
+                    } else {
+                        list.add(remaining);
+                    }
+                }
+                elements = list;
             }
-            final Level level = members.get(0).level;
-            final Map<Dimension, Level> newLevels =
-                new HashMap<Dimension, Level>(levels);
-            newLevels.put(level.dimension, level);
-            final Map<Dimension, Set<Integer>> newLeaves =
-                new HashMap<Dimension, Set<Integer>>(leaves);
-            newLeaves.put(level.dimension, union);
-            return new Context(newLevels, newLeaves);
+            return elements;
+        }
+
+        private static List<Context> withoutContained(List<Context> contexts) {
+            final List<Context> list = new ArrayList<Context>();
+            for (Context context : contexts) {
+                boolean contained = false;
+                for (Iterator<Context> others = list.iterator();
+                    others.hasNext();)
+                {
+                    final Context other = others.next();
+                    if (other.contains(context)) {
+                        contained = true;
+                    } else if (context.contains(other)) {
+                        others.remove();
+                    }
+                }
+                if (!contained) {
+                    list.add(context);
+                }
+            }
+            return list;
+        }
+
+        private boolean contains(Context context) {
+            for (Member member : members.values()) {
+                final Member other =
+                    context.members.get(member.level.dimension);
+                if (other == null
+                    || member.level.compareTo(other.level) > 0
+                    || !member.leaves.containsAll(other.leaves))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private boolean contains(Fact fact) {
-            for (Map.Entry<Dimension, Set<Integer>> entry : leaves.entrySet()) {
-                if (!entry.getValue().contains(fact.key(entry.getKey()))) {
+            for (Member member : members.values()) {
+                if (!member.leaves.contains(fact.key(member.level.dimension))) {
                     return false;
                 }
             }
@@ -112,8 +299,10 @@ final class Calculator {
         }
 
         private boolean hasGoals() {
-            for (Level level : levels.values()) {
-                if (level.compareTo(level.dimension.goalLevel()) > 0) {
+            for (Member member : members.values()) {
+                if (member.level.compareTo(member.level.dimension.goalLevel())
+                    > 0)
+                {
                     return false;
                 }
             }
@@ -121,10 +310,10 @@ final class Calculator {
         }
 
         private boolean contains(Goal goal) {
-            for (Map.Entry<Dimension, Set<Integer>> entry : leaves.entrySet()) {
-                final Dimension dimension = entry.getKey();
+            for (Member member : members.values()) {
+                final Dimension dimension = member.level.dimension;
                 boolean found = false;
-                for (int leaf : entry.getValue()) {
+                for (int leaf : member.leaves) {
                     found |= dimension.goalLevel().keyOf(leaf)
                         == goal.key(dimension);
                 }
@@ -137,7 +326,33 @@ final class Calculator {
     }
 
     boolean hasFacts(Context context) {
-        return !read(Measure.ROWS, context).isEmpty();
+        return hasFacts(Measure.ROWS, context);
+    }
+
+    /** Whether a measure has facts, even if its value is not known. */
+    boolean hasFacts(Measure measure, Context context) {
+        for (List<Context> element : elements(context)) {
+            for (Context alternative : element) {
+                if (Measure.OF_GOALS.contains(measure)) {
+                    for (Goal goal : cube.goals) {
+                        if (alternative.hasGoals()
+                            && alternative.contains(goal))
+                        {
+                            return true;
+                        }
+                    }
+                } else {
+                    for (Fact fact : cube.facts) {
+                        if ((measure == Measure.ROWS || fact.amount != null)
+                            && alternative.contains(fact))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** Reads a stored measure. */
@@ -148,13 +363,20 @@ final class Calculator {
     }
 
     private Value readGoal(Measure measure, Context context) {
-        if (!context.hasGoals()) {
-            return Value.UNKNOWN;
-        }
         final List<Double> amounts = new ArrayList<Double>();
-        for (Goal goal : cube.goals) {
-            if (context.contains(goal)) {
-                amounts.add(goal.amount);
+        for (List<Context> element : elements(context)) {
+            for (Context alternative : element) {
+                if (!alternative.hasGoals()) {
+                    return Value.UNKNOWN;
+                }
+            }
+            for (Goal goal : cube.goals) {
+                for (Context alternative : element) {
+                    if (alternative.contains(goal)) {
+                        amounts.add(goal.amount);
+                        break;
+                    }
+                }
             }
         }
         return measure == Measure.GOAL
@@ -165,13 +387,19 @@ final class Calculator {
     }
 
     private Value readSale(Measure measure, Context context) {
+        final List<List<Context>> elements = elements(context);
         int rows = 0;
         final List<Double> amounts = new ArrayList<Double>();
         for (Fact fact : cube.facts) {
-            if (context.contains(fact)) {
-                rows++;
-                if (fact.amount != null) {
-                    amounts.add(fact.amount);
+            for (List<Context> element : elements) {
+                if (contains(element, fact)) {
+                    rows++;
+                    if (fact.amount != null) {
+                        amounts.add(fact.amount);
+                    }
+                    if (measure == Measure.AVERAGE) {
+                        break;
+                    }
                 }
             }
         }
@@ -197,6 +425,19 @@ final class Calculator {
         default:
             throw new AssertionError(measure);
         }
+    }
+
+    private List<List<Context>> elements(Context context) {
+        return context.elements(mistake);
+    }
+
+    private static boolean contains(List<Context> contexts, Fact fact) {
+        for (Context context : contexts) {
+            if (context.contains(fact)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static double sum(List<Double> numbers) {

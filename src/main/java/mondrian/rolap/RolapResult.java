@@ -16,7 +16,7 @@ import mondrian.mdx.*;
 import mondrian.olap.*;
 import mondrian.olap.fun.*;
 import mondrian.olap.fun.VisualTotalsFunDef.VisualTotalMember;
-import mondrian.olap.type.ScalarType;
+import mondrian.olap.type.TypeUtil;
 import mondrian.resource.MondrianResource;
 import mondrian.rolap.agg.AggregationManager;
 import mondrian.rolap.agg.CellRequestQuantumExceededException;
@@ -249,56 +249,25 @@ public class RolapResult extends ResultBase {
                 // total) purchases exceeded 100.
                 slicerEvaluator = this.evaluator;
                 if (tupleList.size() > 1) {
-                    tupleList =
-                        AggregateFunDef.AggregateCalc.optimizeTupleList(
+                    // While the other axes are evaluated, the slicer is the
+                    // set as a whole, not the last one of its positions.
+                    final List<Member> members =
+                        AggregatedSet.toCondition(
                             slicerEvaluator,
                             tupleList,
-                            false);
-
-                    final Calc valueCalc =
-                        new ValueCalc(
-                            new DummyExp(new ScalarType()));
-                    final TupleList tupleList1 = tupleList;
-                    final Calc calc =
-                        new GenericCalc(
-                            new DummyExp(query.slicerCalc.getType()))
-                        {
-                            public Object evaluate(Evaluator evaluator) {
-                                TupleList list =
-                                    AbstractAggregateFunDef
-                                        .processUnrelatedDimensions(
-                                            tupleList1, evaluator);
-                                return AggregateFunDef.AggregateCalc.aggregate(
-                                    valueCalc, evaluator, list);
-                            }
-                        };
-                    final List<RolapCubeHierarchy> hierarchyList =
-                        new AbstractList<RolapCubeHierarchy>() {
-                            final List<RolapMember> pos0 =
-                                Util.cast(tupleList1.get(0));
-
-                            public RolapCubeHierarchy get(int index) {
-                                return pos0.get(index).getHierarchy();
-                            }
-
-                            public int size() {
-                                return pos0.size();
-                            }
-                        };
-
-                    // replace the slicer set with a placeholder to avoid
-                    // interaction between the aggregate calc we just created
-                    // and any calculated members that might be present in
-                    // the slicer.
-                    Member placeholder = setPlaceholderSlicerAxis(
-                        tupleList, calc);
-                    evaluator.setContext(placeholder);
+                            TypeUtil.getHierarchies(
+                                query.slicerCalc.getType()));
+                    final TupleList slicerList =
+                        TupleCollections.createList(members.size());
+                    slicerList.add(members);
+                    this.slicerAxis = new RolapAxis(slicerList);
+                    evaluator.setContext(members);
                     // A named set is evaluated against the
                     // result.slicerEvaluator FIELD, which was last set
                     // before the slicer ran -- so it saw only the last
                     // slicer member (a range of ten months looked like
                     // October) while every other expression saw the
-                    // aggregate the placeholder rolls up. The two disagreed
+                    // set as a whole. The two disagreed
                     // silently: TopCount inside a named set ranked on one
                     // month while the cells beside it displayed ten.
                     RolapResult.this.slicerEvaluator = evaluator.push();
@@ -420,47 +389,6 @@ public class RolapResult extends ResultBase {
         if (axes.length == 0) {
             cellInfos.create(point.getOrdinals()).value = Undefined.UNKNOWN;
         }
-    }
-
-    /**
-     * Sets slicerAxis to a dummy placeholder RolapAxis containing
-     * a single item TupleList with the all member of hierarchy.
-     * This is used with compound slicer evaluation to avoid the slicer
-     * tuple list from interacting with the aggregate calc which rolls up
-     * the set.  This member will contain the AggregateCalc which rolls
-     * up the set on the slicer.
-     */
-    private Member setPlaceholderSlicerAxis(
-        final TupleList tupleList, final Calc calc)
-    {
-        // Arbitrarily picks the first dim of the first tuple
-        // to use as placeholder.
-        RolapMember member =  (RolapMember)tupleList.get(0).get(0);
-        ValueFormatter formatter;
-        if (member.getDimension().isMeasures()) {
-            formatter = ((RolapMeasure)member).getFormatter();
-        } else {
-            formatter = null;
-        }
-
-        CompoundSlicerRolapMember placeholderMember =
-            new CompoundSlicerRolapMember(
-                tupleList,
-                member.getHierarchy().getAllMember(),
-                calc, formatter);
-
-        placeholderMember.setProperty(
-            Property.FORMAT_STRING.getName(),
-            member.getPropertyValue(Property.FORMAT_STRING.getName()));
-        placeholderMember.setProperty(
-            Property.FORMAT_EXP_PARSED.getName(),
-            member.getPropertyValue(Property.FORMAT_EXP_PARSED.getName()));
-
-        TupleList dummyList = TupleCollections.createList(1);
-        dummyList.addTuple(placeholderMember);
-
-        this.slicerAxis = new RolapAxis(dummyList);
-        return placeholderMember;
     }
 
     /**
@@ -978,7 +906,13 @@ public class RolapResult extends ResultBase {
         }
     }
 
-    private static void processMemberExpr(Object o, List<Member> exprMembers) {
+    /**
+     * Adds the members whose values make a visual total to a list.
+     *
+     * @param o Visual total, or part of its expression
+     * @param exprMembers List to add to
+     */
+    static void processMemberExpr(Object o, List<Member> exprMembers) {
         if (o instanceof VisualTotalMember) {
             VisualTotalMember member = (VisualTotalMember) o;
             Exp exp = member.getExpression();
@@ -1664,81 +1598,6 @@ public class RolapResult extends ResultBase {
         public CellInfo lookup(int[] pos) {
             long key = this.cellKeyMaker.generate(pos);
             return this.cellInfoPool.add(new CellInfo(key));
-        }
-    }
-
-    /**
-     * Member which holds the AggregateCalc used when evaluating
-     * a compound slicer.  This is used to better handle some cases
-     * where calculated members elsewhere in the query can override
-     * the context of the slicer members.
-     * See MONDRIAN-1226.
-     */
-    private class CompoundSlicerRolapMember extends DelegatingRolapMember
-    implements RolapMeasure
-    {
-        private final Calc calc;
-        private final ValueFormatter valueFormatter;
-        private final TupleList tupleList;
-
-        public CompoundSlicerRolapMember(
-            TupleList tupleList,
-            RolapMember placeholderMember, Calc calc, ValueFormatter formatter)
-        {
-            super(placeholderMember);
-            this.calc = calc;
-            valueFormatter = formatter;
-            this.tupleList = tupleList;
-        }
-
-        public boolean equals(Object o) {
-            if (!(o instanceof CompoundSlicerRolapMember)) {
-                return false;
-            }
-            TupleList otherTupleList =
-                ((CompoundSlicerRolapMember)o).tupleList;
-            if (this.tupleList.size() != otherTupleList.size()) {
-                return false;
-            }
-            for (int i = 0; i < tupleList.size(); i++) {
-                if (!otherTupleList.get(0).equals(tupleList.get(0))) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        @Override
-        public int hashCode() {
-            int result = 17;
-            for (List<Member> tuple : tupleList) {
-                result = 31 * result + Arrays.hashCode(tuple.toArray());
-            }
-            return result;
-        }
-
-        @Override
-        public boolean isEvaluated() {
-            return true;
-        }
-
-        @Override
-        public Exp getExpression() {
-            return new DummyExp(calc.getType());
-        }
-
-        @Override
-        public Calc getCompiledExpression(RolapEvaluatorRoot root) {
-            return calc;
-        }
-
-        @Override
-        public int getSolveOrder() {
-            return 0;
-        }
-
-        public ValueFormatter getFormatter() {
-            return valueFormatter;
         }
     }
 }

@@ -571,15 +571,17 @@ public class UndefinedCellTest extends FoodMartTestCase {
             assertRate(
                 member + "Aggregate(" + THREE_DAYS + ") " + select,
                 "[Time].[Calendar].[T]");
+            assertRate(visualTotals, null);
+            assertRate(
+                member + "Aggregate(" + THREE_DAYS + "), solve_order = 10 "
+                + memberRow,
+                null);
         }
-        // The aggregate must be evaluated before the ratio.
-        propSaver.set(
-            propSaver.props.SolveOrderMode, SolveOrderMode.SCOPED.name());
-        assertRate(visualTotals, null);
-        assertRate(
-            member + "Aggregate(" + THREE_DAYS + "), solve_order = 10 "
-            + memberRow,
-            null);
+        // The targets are not known by day.
+        final String progress = SALES + " / " + TARGET;
+        assertUnknown("Aggregate(" + THREE_DAYS + ", " + progress + ")");
+        assertUnknown(
+            "Aggregate({" + MONTH + ", " + DAY + "}, " + progress + ")");
     }
 
     /** Asserts that the first cell is the rate of {@link #THREE_DAYS}. */

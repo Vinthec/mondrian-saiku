@@ -1,0 +1,109 @@
+# Formulas for several members at once — reference
+
+A cell may be about several members at once: those of `Aggregate`, of a visual
+total, or of a slicer with several positions. This page tells how Mondrian
+computes a formula for them.
+
+Audience: authors of schemas and MDX queries, and Mondrian developers.
+
+---
+
+## TL;DR
+
+**The formula comes first, the set comes last.** Each measure that the formula
+reads is totalled over the set, and the formula is computed from these totals.
+
+| Price = sales / units | Drinks | Food | Both |
+| --- | --- | --- | --- |
+| Sales | 48,836.21 | 409,035.59 | 457,871.80 |
+| Units | 24,597 | 191,940 | 216,537 |
+| Price | 1.9855 | 2.1311 | **2.1145**, not 4.1165 |
+
+This holds for all of them, whatever `SOLVE_ORDER` and
+`mondrian.rolap.SolveOrderMode` are:
+
+- `Aggregate({[Drink], [Food]})`, in a calculated member of any dimension;
+- `Aggregate({[Drink], [Food]}, [Measures].[Price])`;
+- `VisualTotals({[All Products], [Drink], [Food]})`;
+- `WHERE {[Drink], [Food]}`;
+- a total that a role sees in part (`rollupPolicy='partial'`).
+
+If you do want to add up a formula, use `Sum(set, formula)`. It does what it
+says.
+
+## How a measure is totalled
+
+| | Sum, count | Minimum, maximum | Average | Distinct count |
+| --- | --- | --- | --- | --- |
+| Facts that two elements of `Aggregate` or `VisualTotals` have | twice | once | once | once |
+| Facts that two elements of `WHERE` have | once | once | once | once |
+| No members | empty | no value | no value | empty |
+| A calculated member in the set | its value | its value | error | error |
+
+An average and a distinct count need the facts of each member, and a calculated
+member has none of its own.
+
+`Aggregate` and `VisualTotals` add up a list. `WHERE` is a condition, as in SQL:
+a fact meets it or not. Two elements have facts in common if
+
+- they are the same: `{[Drink], [Drink]}`;
+- one contains the other: `{[USA], [CA]}`, or `{([USA], [All Gender]), ([CA],
+  [F])}`;
+- they overlap: both elements of `{([USA], [F]), ([CA], [All Gender])}` have the
+  women of California. There are 131,558 units of women, and 37,989 of men in California:
+  169,547, and not 206,306.
+
+A calculated member in `WHERE` has no facts of its own, so its value is added,
+once. A visual total stands for the members that it is a total of.
+
+A formula makes of an empty total what it makes of it elsewhere: without
+members, `[Unit Sales] + 1000` is 1,000, and the price is null.
+
+If a measure is [not known](undefined-cells.md) for a member of the set, neither
+is its total.
+
+## A formula that chooses a member
+
+The share of all products is `[Units] / ([Units], [All Products])`.
+
+- **A calculated member** such as `[Product].[Group]` is one product. A formula
+  that chooses another product replaces it as a whole, even if it is a set of
+  tuples that also have a gender. The share of drinks and food is that of all
+  units: 216,537 / 266,773 = 0.8117.
+- **A slicer** is on each of its hierarchies. With
+  `WHERE {([Drink], [F]), ([Food], [M])}`, all products replace drinks and food,
+  and leave women and men. A gender that occurs in several tuples is there once.
+
+A formula may also choose a member that the set depends on. If a calculated
+member is `Aggregate(PeriodsToDate([Year], [Time].CurrentMember))`, then
+`[Units] / ([Units], [Time].PrevMember)` compares the units of the year to date
+with those of the year to the previous month.
+
+## Changes
+
+If you upgrade, these results change:
+
+- `VisualTotals`, and a member whose `SOLVE_ORDER` was above that of a formula,
+  added up the formula. A price was the sum of prices.
+- `WHERE [Average] * {[OR], [CA]}` added up the averages of both.
+- A formula that is a text works, instead of failing with "Could not find an
+  aggregator".
+- A distinct count over a calculated member was wrong, and is an error.
+- `WHERE {[USA], [CA]}` counted California twice, and so did `WHERE` with a
+  member that was given twice, or with tuples that overlap. Now each fact counts
+  once, as in Analysis Services (MONDRIAN-555). `Aggregate({[USA], [CA]})` still
+  counts California twice, as it does there.
+
+## How it works
+
+`AggregatedSet` is the only place that decides when a set is aggregated. As long
+as the context has a formula, the set stands in it as a member of the lowest
+solve order. `AggregateFunDef.AggregateCalc.aggregate` then totals a stored
+measure, and knows how each aggregator does it.
+
+`AggregatedSet.Union` makes a slicer count each fact once. It leaves out the
+elements that another one contains. If the others overlap, a sum is the sum of
+the elements, minus the sum of what they have in common, which is an element too:
+that of ([USA], [F]) and ([CA], [All Gender]) is ([CA], [F]). So no other
+members than those of the slicer are needed. A slicer without such elements
+reads the same cells as before.

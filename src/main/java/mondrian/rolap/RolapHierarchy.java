@@ -469,6 +469,16 @@ public class RolapHierarchy extends HierarchyBase {
             return root.getCompiled(getExpression(), true, null);
         }
 
+        @Override
+        public int getSolveOrder() {
+            return AggregatedSet.SOLVE_ORDER;
+        }
+
+        @Override
+        public boolean containsAggregateFunction() {
+            return true;
+        }
+
         public boolean isCalculated() {
             return false;
         }
@@ -557,8 +567,7 @@ public class RolapHierarchy extends HierarchyBase {
         {
             super(
                 new DummyExp(returnType),
-                listCalc,
-                new ValueCalc(new DummyExp(returnType)));
+                listCalc);
         }
     }
 

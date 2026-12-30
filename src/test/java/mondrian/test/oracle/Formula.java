@@ -45,6 +45,20 @@ abstract class Formula {
         };
     }
 
+    /** Measure of all members of a dimension, whatever the current one is. */
+    static Formula total(final Measure measure, final Dimension dimension) {
+        return new Formula() {
+            String toMdx() {
+                return "(" + measure.toMdx() + ", " + dimension.allToMdx()
+                    + ")";
+            }
+
+            Value evaluate(Calculator calculator, Context context) {
+                return calculator.read(measure, context.withAll(dimension));
+            }
+        };
+    }
+
     /** Arithmetic operation. */
     static Formula operation(
         final char operator, final Formula left, final Formula right)
@@ -122,9 +136,7 @@ abstract class Formula {
                 final List<Double> numbers = new ArrayList<Double>();
                 for (Member member : calculator.members(level)) {
                     final Value value =
-                        formula.evaluate(
-                            calculator,
-                            context.with(Collections.singletonList(member)));
+                        formula.evaluate(calculator, context.with(member));
                     if (value == Value.UNKNOWN) {
                         return value;
                     }

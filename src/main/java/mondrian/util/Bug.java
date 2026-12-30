@@ -139,16 +139,6 @@ public class Bug {
 
     /**
      * Whether
-     * <a href="http://jira.pentaho.com/browse/MONDRIAN-555">bug MONDRIAN-555,
-     * "Compound slicer counts cells twice in certain cases"</a> is fixed.
-     * If a set in the slicer contains the same member more than once, or more
-     * generally, if the regions overlap, then mondrian counts the overlaps
-     * twice, whereas SSAS 2005 does not.
-     */
-    public static final boolean BugMondrian555Fixed = false;
-
-    /**
-     * Whether
      * <a href="http://jira.pentaho.com/browse/MONDRIAN-584">bug MONDRIAN-584,
      * "Native evaluation returns enumerated members in the wrong order"</a>
      * is fixed. A query that includes { Gender.M, Gender.F } should return

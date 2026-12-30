@@ -245,8 +245,7 @@ public class VisualTotalsFunDef extends FunDefBase {
         }
 
         public int getSolveOrder() {
-            // high solve order, so it is expanded after other calculations
-            return 99;
+            return AggregatedSet.SOLVE_ORDER;
         }
 
         public Exp getExpression() {

@@ -11,10 +11,12 @@ package mondrian.olap.fun;
 
 import mondrian.calc.*;
 import mondrian.calc.impl.*;
-import mondrian.mdx.MemberExpr;
 import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
 import mondrian.olap.Role.RollupPolicy;
+import mondrian.olap.type.ScalarType;
+import mondrian.olap.type.TypeUtil;
+import mondrian.rolap.AggregatedSet;
 import mondrian.rolap.RolapAggregator;
 import mondrian.rolap.RolapCube;
 import mondrian.rolap.RolapCubeDimension;
@@ -22,9 +24,6 @@ import mondrian.rolap.RolapEvaluator;
 
 import mondrian.rolap.RolapMeasureGroup;
 import mondrian.rolap.RolapMember;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import org.eigenbase.util.property.IntegerProperty;
 
@@ -40,8 +39,9 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
 
     private static final String TIMING_NAME =
         AggregateFunDef.class.getSimpleName();
-    private static final Logger LOGGER =
-        LoggerFactory.getLogger(AggregateFunDef.class);
+    /** The current measure, in the current context. */
+    private static final Calc VALUE_CALC =
+        new ValueCalc(new DummyExp(new ScalarType()));
     static final ReflectiveMultiResolver resolver =
         new ReflectiveMultiResolver(
             "Aggregate", "Aggregate(<Set>[, <Numeric Expression>])",
@@ -58,60 +58,48 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
         super(dummyFunDef);
     }
 
-    private Member getMember(Exp exp) {
-        if (exp instanceof MemberExpr) {
-            Member m = ((MemberExpr)exp).getMember();
-            if (m.isMeasure() && !m.isCalculated()) {
-                return m;
-            }
-        }
-        // Since the expression is not a base measure, we won't
-        // attempt to determine the aggregator and will simply sum.
-        LOGGER.warn(
-            "Unable to determine aggregator for non-base measures "
-            + "in 2nd parameter of Aggregate(), summing: "
-            + exp.toString());
-        return null;
-    }
-
     public Calc compileCall(ResolvedFunCall call, ExpCompiler compiler) {
         final ListCalc listCalc = compiler.compileList(call.getArg(0));
-        final Calc calc =
-            call.getArgCount() > 1
-                ? compiler.compileScalar(call.getArg(1), true)
-                : new ValueCalc(call);
-        final Member member =
-            call.getArgCount() > 1 ? getMember(call.getArg(1)) : null;
-        return new AggregateCalc(call, listCalc, calc, member);
+        return call.getArgCount() > 1
+            ? new AggregateCalc(
+                call, listCalc, compiler.compileScalar(call.getArg(1), true))
+            : new AggregateCalc(call, listCalc);
     }
 
     public static class AggregateCalc extends GenericCalc {
         private final ListCalc listCalc;
         private final Calc calc;
-        private final Member member;
 
-        public AggregateCalc(
-            Exp exp, ListCalc listCalc, Calc calc, Member member)
-        {
+        /** Creates an AggregateCalc for the current measure. */
+        public AggregateCalc(Exp exp, ListCalc listCalc) {
+            this(exp, listCalc, new ValueCalc(new DummyExp(exp.getType())));
+        }
+
+        private AggregateCalc(Exp exp, ListCalc listCalc, Calc calc) {
             super(exp, new Calc[]{listCalc, calc});
             this.listCalc = listCalc;
             this.calc = calc;
-            this.member = member;
-        }
-
-        public AggregateCalc(Exp exp, ListCalc listCalc, Calc calc) {
-            this(exp, listCalc, calc, null);
         }
 
         public Object evaluate(Evaluator evaluator) {
             evaluator.getTiming().markStart(TIMING_NAME);
             final int savepoint = evaluator.savepoint();
             try {
-                TupleList list = evaluateCurrentList(listCalc, evaluator);
-                if (member != null) {
-                    evaluator.setContext(member);
+                evaluator.setNonEmpty(false);
+                final RolapEvaluator rolapEvaluator =
+                    (RolapEvaluator) evaluator;
+                if (calc instanceof ValueCalc && !rolapEvaluator.hasFormula()) {
+                    return aggregate(
+                        evaluator, evaluateCurrentList(listCalc, evaluator));
                 }
-                return aggregate(calc, evaluator, list);
+                AggregatedSet.setContext(
+                    rolapEvaluator,
+                    listCalc,
+                    calc instanceof ValueCalc
+                        ? this
+                        : new AggregateCalc(exp, listCalc),
+                    TypeUtil.getHierarchies(listCalc.getType()));
+                return calc.evaluate(evaluator);
             } finally {
                 evaluator.restore(savepoint);
                 evaluator.getTiming().markEnd(TIMING_NAME);
@@ -119,37 +107,27 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
         }
 
         /**
-         * Computes an expression for each element of a list, and aggregates
-         * the result according to the evaluation context's current aggregation
-         * strategy.
+         * Aggregates the current measure, which is a stored one, for the
+         * elements of a list, according to its aggregator.
          *
-         * @param calc Compiled expression to evaluate a scalar
          * @param evaluator Evaluation context
          * @param tupleList List of members or tuples
          * @return Aggregated result
          */
         public static Object aggregate(
-            Calc calc,
             Evaluator evaluator,
             TupleList tupleList)
         {
-            Aggregator aggregator =
+            final Aggregator aggregator =
                 (Aggregator) evaluator.getProperty(
                     Property.AGGREGATION_TYPE, null);
-            final boolean sumFallback = aggregator == null;
-            if (sumFallback) {
-                // MONDRIAN-1294: the current measure has no schema-declared
-                // aggregator. This is the calc-measure path — there's nothing
-                // wrong with the query, the schema just can't tell us how to
-                // roll up. Sum is the natural rollup for additive scalars and
-                // matches the intent already documented in the 2-arg compile
-                // path (see {@link #getMember(Exp)}, which warns "summing"
-                // when the scalar is a calc-member but never actually sums).
-                // Without this fallback VisualTotals over a calc-measure
-                // always throws — the original defect from the upstream Jira.
-                aggregator = RolapAggregator.Sum;
+            if (aggregator == null) {
+                throw newEvalException(
+                    null,
+                    "Could not find an aggregator in the current evaluation"
+                    + " context");
             }
-            Aggregator rollup = aggregator.getRollup();
+            final Aggregator rollup = aggregator.getRollup();
             if (rollup == null) {
                 throw newEvalException(
                     null,
@@ -161,37 +139,21 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
                 final int savepoint = evaluator.savepoint();
                 try {
                     evaluator.setNonEmpty(false);
-                    final Object o =
-                        rollup.aggregate(
-                            evaluator, tupleList, calc);
-                    return o;
-                } catch (ClassCastException e) {
-                    if (sumFallback) {
-                        // MONDRIAN-1294 corner: the calc-measure is non-numeric
-                        // (e.g. a string concat) so the Sum fallback can't roll
-                        // it. Surface a per-cell error rather than letting the
-                        // unchecked CCE blow up the whole result set — matches
-                        // the legacy behaviour for the unsalvageable case.
-                        throw newEvalException(
-                            null,
-                            "Could not find an aggregator in the current"
-                            + " evaluation context (non-numeric calc-measure"
-                            + " under Aggregate)");
-                    }
-                    throw e;
+                    return rollup.aggregate(evaluator, tupleList, VALUE_CALC);
                 } finally {
                     evaluator.restore(savepoint);
                 }
             }
 
-            // All that follows is logic for distinct count. It's not like the
-            // other aggregators.
+            // The values of the elements do not tell a distinct count or an
+            // average. The facts of all elements have to be looked at together.
             if (tupleList.size() == 0) {
                 if (aggregator == RolapAggregator.Avg) {
                     evaluator.setUndefined();
                 }
                 return DoubleNull;
             }
+            checkNotCalculated(evaluator, tupleList, aggregator);
 
             // Optimize the list
             // E.g.
@@ -217,17 +179,40 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
                 tupleList = optimizeTupleList(evaluator, tupleList, true);
             }
 
-            // Can't aggregate distinct-count values in the same way
-            // which is used for other types of aggregations. To evaluate a
-            // distinct-count across multiple members, we need to gather
-            // the members together, then evaluate the collection of
-            // members all at once. To do this, we postpone evaluation,
-            // and create a lambda function containing the members.
             Evaluator evaluator2 =
                 evaluator.pushAggregation(tupleList);
             // cancel nonEmpty context
             evaluator2.setNonEmpty(false);
             return evaluator2.evaluateCurrent();
+        }
+
+        /**
+         * Checks that all elements have facts, which a calculated member has
+         * not. A visual total stands for its member.
+         */
+        private static void checkNotCalculated(
+            Evaluator evaluator,
+            TupleList tupleList,
+            Aggregator aggregator)
+        {
+            for (List<Member> tuple : tupleList) {
+                for (Member member : tuple) {
+                    if (member.isCalculated()
+                        && !member.isParentChildLeaf()
+                        && !(member instanceof
+                            VisualTotalsFunDef.VisualTotalMember))
+                    {
+                        throw newEvalException(
+                            null,
+                            "Can not aggregate measure '"
+                            + evaluator.getMembers()[0].getUniqueName()
+                            + "' over calculated member '"
+                            + member.getUniqueName()
+                            + "': its aggregator '" + aggregator
+                            + "' needs the facts of each member");
+                    }
+                }
+            }
         }
 
         /**
@@ -271,6 +256,15 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
             return true;
         }
 
+        /**
+         * Returns a shorter list that has the same facts, if there is one.
+         *
+         * @param evaluator Evaluator
+         * @param tupleList List of members or tuples
+         * @param checkSize Whether the list is part of an SQL statement, and
+         *     its size is limited
+         * @return Shorter list, or the same one
+         */
         public static TupleList optimizeTupleList(
             Evaluator evaluator, TupleList tupleList, boolean checkSize)
         {

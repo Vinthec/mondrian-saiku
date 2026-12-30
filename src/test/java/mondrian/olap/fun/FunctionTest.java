@@ -10976,9 +10976,7 @@ public class FunctionTest extends FoodMartTestCase {
      * Testcase for bug <a href="http://jira.pentaho.com/browse/MONDRIAN-749">
      * MONDRIAN-749, "Cannot use visual totals members in calculations"</a>.
      *
-     * <p>The bug is not currently fixed, so it is a negative test case. Row #2
-     * cell #1 contains an exception, but should be "**Subtotal - Bread :
-     * Product Subcategory".
+     * <p>In row #2, the current member is the visual total.
      */
     public void testVisualTotalsMemberInCalculation() {
         getTestContext().assertQueryReturns(
@@ -11009,7 +11007,7 @@ public class FunctionTest extends FoodMartTestCase {
             + "Row #1: 7,870\n"
             + "Row #1: Bread : Product Category\n"
             + "Row #2: 4,312\n"
-            + "Row #2: #ERR: mondrian.olap.fun.MondrianEvaluationException: Could not find an aggregator in the current evaluation context (non-numeric calc-measure under Aggregate)\n"
+            + "Row #2: *Subtotal - Bread : Product Category\n"
             + "Row #3: 815\n"
             + "Row #3: Bagels : Product Subcategory\n"
             + "Row #4: 3,497\n"
