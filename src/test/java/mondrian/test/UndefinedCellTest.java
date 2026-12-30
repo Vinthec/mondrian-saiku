@@ -353,8 +353,10 @@ public class UndefinedCellTest extends FoodMartTestCase {
         setNative(false);
         assertEquals(set, expected, names(set));
         setNative(true);
-        // The queries that check the links of the schema do not matter.
-        getTestContext().getConnection().getSchema();
+        // Schemas are loaded now: the queries that check their links have a
+        // HAVING clause too.
+        final TestContext context =
+            getTestContext().withConnection(getTestContext().getConnection());
         final List<String> having =
             Collections.synchronizedList(new ArrayList<String>());
         RolapUtil.setHook(
@@ -366,7 +368,7 @@ public class UndefinedCellTest extends FoodMartTestCase {
                 }
             });
         try {
-            assertEquals(set, expected, names(set));
+            assertEquals(set, expected, names(context.executeAxis(set)));
         } finally {
             RolapUtil.setHook(null);
         }
