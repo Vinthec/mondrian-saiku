@@ -17,6 +17,11 @@ import mondrian.util.Bug;
 
 import junit.framework.Assert;
 
+import org.olap4j.mdx.IdentifierNode;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -1314,6 +1319,203 @@ public class ParentChildHierarchyTest extends FoodMartTestCase {
             + "Axis #2:\n"
             + "{[Employee].[Sheri Nowmer]}\n"
             + "Row #0: 28,435.38\n");
+    }
+
+    /** The manager with her team, and the manager alone. */
+    private static final String NOWMER = "[Employee].[Employees].[Sheri Nowmer]";
+    private static final String NOWMER_DATA = NOWMER + ".DataMember";
+    private static final String WHELPLY = NOWMER + ".[Derrick Whelply]";
+
+    /** Returns the "HR" cube, with a closure table and without. */
+    private List<TestContext> getClosureContexts() {
+        return Arrays.asList(
+            getTestContext().withCube("[HR]"),
+            getTestContext().withSubstitution(
+                new Util.Function1<String, String>() {
+                    public String apply(String schema) {
+                        final String closure =
+                            "<Closure table='employee_closure' "
+                            + "parentColumn='supervisor_id' "
+                            + "childColumn='employee_id'/>";
+                        assertTrue(schema.contains(closure));
+                        return schema.replace(closure, "");
+                    }
+                }).withCube("[HR]"));
+    }
+
+    private void assertSalaryWhere(String set, String expected) {
+        for (TestContext testContext : getClosureContexts()) {
+            final Result result =
+                testContext.executeQuery(
+                    "select {[Measures].[Org Salary]} on 0 from [HR] where "
+                    + set);
+            assertEquals(
+                set,
+                expected,
+                result.getCell(new int[] {0}).getFormattedValue());
+        }
+    }
+
+    /** A data member is an element of its own in a set. */
+    public void testDataMemberIsNotItsMember() {
+        for (TestContext testContext : getClosureContexts()) {
+            testContext.assertAxisReturns(
+                "Distinct({" + NOWMER_DATA + ", " + NOWMER + "})",
+                NOWMER_DATA + "\n" + NOWMER);
+            testContext.assertAxisReturns(
+                "Union({" + NOWMER + "}, {" + NOWMER_DATA + "})",
+                NOWMER + "\n" + NOWMER_DATA);
+            testContext.assertAxisReturns(
+                "Except({" + NOWMER + "}, {" + NOWMER_DATA + "})",
+                NOWMER);
+            testContext.assertAxisReturns(
+                "Intersect({" + NOWMER_DATA + "}, {" + NOWMER + "})",
+                "");
+            testContext.assertExprReturns(
+                "Iif(" + NOWMER_DATA + " IS " + NOWMER + ", 1, 0)", "0");
+            testContext.assertExprReturns(
+                "Iif(" + NOWMER_DATA + " IS " + NOWMER_DATA + ", 1, 0)", "1");
+        }
+    }
+
+    /** The unique name of a data member is the expression for it. */
+    public void testDataMemberUniqueName() {
+        for (TestContext testContext : getClosureContexts()) {
+            testContext.assertExprReturns(
+                NOWMER_DATA + ".UniqueName", NOWMER_DATA);
+            testContext.assertAxisReturns(
+                "{StrToMember(\"" + NOWMER_DATA + "\")}", NOWMER_DATA);
+            testContext.assertAxisReturns(
+                "StrToSet(SetToStr({" + NOWMER_DATA + ", " + WHELPLY
+                + "}), [Employee].[Employees])",
+                NOWMER_DATA + "\n" + WHELPLY);
+        }
+    }
+
+    /** A client finds a data member by its unique name. */
+    public void testDataMemberOlap4j() throws SQLException {
+        for (TestContext testContext : getClosureContexts()) {
+            final org.olap4j.metadata.Cube cube =
+                testContext.getOlap4jConnection().getOlapSchema().getCubes()
+                    .get("HR");
+            final org.olap4j.metadata.Member member =
+                cube.lookupMember(
+                    IdentifierNode.parseIdentifier(NOWMER_DATA)
+                        .getSegmentList());
+            assertEquals(NOWMER_DATA, member.getUniqueName());
+            assertEquals("Sheri Nowmer", member.getCaption());
+            assertEquals(NOWMER, member.getParentMember().getUniqueName());
+            assertEquals(0, member.getChildMembers().size());
+            assertEquals(
+                member, member.getParentMember().getDataMember());
+            final ResultSet resultSet =
+                testContext.getOlap4jConnection().getMetaData().getMembers(
+                    null, null, "HR", null, null, null, NOWMER_DATA, null);
+            assertTrue(resultSet.next());
+            assertEquals(
+                NOWMER_DATA, resultSet.getString("MEMBER_UNIQUE_NAME"));
+            assertEquals(NOWMER, resultSet.getString("PARENT_UNIQUE_NAME"));
+            assertFalse(resultSet.next());
+        }
+    }
+
+    /** What a data member shows is that of its member. */
+    public void testDataMemberCaption() {
+        for (TestContext testContext : getClosureContexts()) {
+            testContext.assertExprReturns(
+                NOWMER_DATA + ".Name", "Sheri Nowmer");
+            testContext.assertExprReturns(
+                NOWMER_DATA + ".Caption", "Sheri Nowmer");
+        }
+    }
+
+    /** A data member is in its member, and comes after it. */
+    public void testDataMemberIsInItsMember() {
+        for (TestContext testContext : getClosureContexts()) {
+            testContext.assertAxisReturns(
+                "Hierarchize({" + WHELPLY + ", " + NOWMER_DATA + ", "
+                + NOWMER + "})",
+                NOWMER + "\n" + NOWMER_DATA + "\n" + WHELPLY);
+            testContext.assertAxisReturns(
+                "{" + NOWMER_DATA + ".Parent}", NOWMER);
+            testContext.assertAxisReturns(NOWMER_DATA + ".Children", "");
+        }
+    }
+
+    /** A slicer has each fact once. */
+    public void testDataMemberInSlicer() {
+        assertSalaryWhere(
+            "{" + NOWMER_DATA + ", " + NOWMER + "}", "$39,431.67");
+        assertSalaryWhere(
+            "{" + NOWMER + ", " + NOWMER_DATA + "}", "$39,431.67");
+        assertSalaryWhere("{" + NOWMER_DATA + "}", "$864.00");
+        assertSalaryWhere("{" + WHELPLY + "}", "$36,494.07");
+        assertSalaryWhere(
+            "{" + NOWMER_DATA + ", " + WHELPLY + "}", "$37,358.07");
+        assertSalaryWhere(
+            "{" + NOWMER_DATA + ", " + WHELPLY + ".DataMember}", "$1,296.00");
+        assertSalaryWhere(
+            "{" + NOWMER_DATA + ", " + NOWMER + ".Children}", "$39,431.67");
+        // As many elements as she has employees.
+        assertSalaryWhere(
+            "{" + NOWMER_DATA + ", Except(" + NOWMER + ".Children, {" + WHELPLY
+            + "})}",
+            "$2,937.60");
+        // 864.00 + 9,858.38 - 216.00
+        assertSalaryWhere(
+            "{(" + NOWMER_DATA + ", [Time].[Time].[1997]), (" + NOWMER
+            + ", [Time].[Time].[1997].[Q1])}",
+            "$10,506.38");
+    }
+
+    /** A member does not list its data member among its children. */
+    public void testDataMemberNeighbours() {
+        final String data = WHELPLY + ".DataMember";
+        final String leaf = NOWMER + ".[Donna Arnold].[Doris Carter]";
+        for (TestContext testContext : getClosureContexts()) {
+            for (String function : new String[] {
+                "NextMember", "PrevMember", "Lead(1)", "Lag(1)"})
+            {
+                testContext.assertAxisReturns(
+                    "{" + data + "." + function + "}", "");
+            }
+            testContext.assertAxisReturns("{" + data + ".Lead(0)}", data);
+            testContext.assertAxisReturns(
+                "{" + data + ".FirstSibling}", WHELPLY + ".[Beverly Baker]");
+            testContext.assertAxisReturns(
+                "{" + data + ".LastSibling}", WHELPLY + ".[Laurie Borges]");
+            testContext.assertAxisReturns(
+                "{" + leaf + ".DataMember.FirstSibling}", "");
+            testContext.assertAxisReturns(
+                "{" + leaf + ".DataMember.LastSibling}", "");
+            testContext.assertAxisThrows(
+                "{" + data + " : " + WHELPLY + "}",
+                "The member '" + data
+                + "' cannot be the start or the end of a range, because it has"
+                + " no neighbours.");
+        }
+    }
+
+    /** A data member has the name of its member, and is not hidden for that. */
+    public void testDataMemberInRaggedHierarchy() throws SQLException {
+        final TestContext testContext =
+            getTestContext().withSubstitution(
+                new Util.Function1<String, String>() {
+                    public String apply(String schema) {
+                        final String level =
+                            "<Level attribute='Employee Id' "
+                            + "parentAttribute='Manager Id' ";
+                        assertTrue(schema.contains(level));
+                        return schema.replace(
+                            level, level + "hideMemberIf='IfParentsName' ");
+                    }
+                }).withCube("[HR]");
+        final org.olap4j.metadata.Member member =
+            testContext.getOlap4jConnection().getOlapSchema().getCubes()
+                .get("HR").lookupMember(
+                    IdentifierNode.parseIdentifier(NOWMER_DATA)
+                        .getSegmentList());
+        assertFalse(member.isHidden());
     }
 }
 

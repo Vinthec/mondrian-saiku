@@ -1022,6 +1022,9 @@ public class SqlMemberSource
         {
             return;
         }
+        if (parentMember.isDataMember()) {
+            return;
+        }
         getMemberChildren2(parentMember, children, constraint);
     }
 
@@ -1220,33 +1223,38 @@ public class SqlMemberSource
                 builder.caption(caption);
             }
         }
-        RolapMemberBase member =
-            new RolapMemberBase(
-                parentMember,
-                childLevel,
-                key,
-                MemberType.REGULAR,
-                RolapMemberBase.deriveUniqueName(
-                    parentMember, childLevel, nameValue, false),
-                builder.build());
         assert parentMember == null
             || parentMember.getLevel().getDepth() == childLevel.getDepth() - 1
             || childLevel.isParentChild();
-        setOrderKey(orderKey, layout, member);
+        final RolapMemberBase member;
         if (parentChild) {
             // Create a 'public' and a 'data' member. The public member is
             // calculated, and its value is the aggregation of the data member
             // and all of the children. The children and the data member belong
-            // to the parent member; the data member does not have any
+            // to the public member; the data member does not have any
             // children.
-            member =
+            final RolapParentChildMember publicMember =
                 childLevel.hasClosedPeer()
                     ? new RolapParentChildMember(
-                        parentMember, childLevel, key, member)
+                        parentMember, childLevel, key, nameValue,
+                        builder.build())
                     : new RolapParentChildMemberNoClosure(
-                        parentMember, childLevel, key, member);
-            setOrderKey(orderKey, layout, member);
+                        parentMember, childLevel, key, nameValue,
+                        builder.build());
+            setOrderKey(orderKey, layout, publicMember.dataMember);
+            member = publicMember;
+        } else {
+            member =
+                new RolapMemberBase(
+                    parentMember,
+                    childLevel,
+                    key,
+                    MemberType.REGULAR,
+                    RolapMemberBase.deriveUniqueName(
+                        parentMember, childLevel, nameValue, false),
+                    builder.build());
         }
+        setOrderKey(orderKey, layout, member);
         final Map<Object, SqlStatement.Accessor> accessors =
             stmt.getAccessors();
         if (layout.getNameKey()
@@ -1554,21 +1562,21 @@ public class SqlMemberSource
      * the closure table.
      */
     private static class RolapParentChildMember extends RolapMemberBase {
-        private final RolapMember dataMember;
+        private final RolapDataMember dataMember;
         private final int depth;
 
         public RolapParentChildMember(
             RolapMember parentMember,
             RolapCubeLevel childLevel,
             Comparable value,
-            RolapMember dataMember)
+            String name,
+            Larder dataLarder)
         {
             super(
-                parentMember, childLevel, value, dataMember.getMemberType(),
-                deriveUniqueName(
-                    parentMember, childLevel, dataMember.getName(), false),
-                Larders.ofName(dataMember.getName()));
-            this.dataMember = dataMember;
+                parentMember, childLevel, value, MemberType.REGULAR,
+                deriveUniqueName(parentMember, childLevel, name, false),
+                Larders.ofName(name));
+            this.dataMember = new RolapDataMember(this, dataLarder);
             this.depth = (parentMember != null)
                 ? parentMember.getDepth() + 1
                 : 0;
@@ -1578,12 +1586,75 @@ public class SqlMemberSource
             return dataMember;
         }
 
+        @Override
+        public OlapElement lookupChild(
+            SchemaReader schemaReader,
+            Id.Segment childName,
+            MatchType matchType)
+        {
+            // The name of a child is quoted in its unique name.
+            return childName.quoting == Id.Quoting.UNQUOTED
+                && childName.matches(RolapDataMember.SUFFIX)
+                    ? dataMember
+                    : super.lookupChild(schemaReader, childName, matchType);
+        }
+
         public int getDepth() {
             return depth;
         }
 
         public int getOrdinal() {
             return dataMember.getOrdinal();
+        }
+    }
+
+    /**
+     * Data member of a member of a parent-child dimension. It has the facts of
+     * the member alone.
+     *
+     * <p>Its unique name is the MDX expression for it, such as
+     * <code>[Employees].[Sheri Nowmer].DataMember</code>.
+     */
+    private static class RolapDataMember extends RolapMemberBase {
+        private static final String SUFFIX = "DataMember";
+
+        RolapDataMember(RolapParentChildMember member, Larder larder) {
+            super(
+                member, member.getLevel(), member.getKey(),
+                member.getMemberType(), member.getUniqueName() + "." + SUFFIX,
+                larder);
+        }
+
+        @Override
+        public boolean isDataMember() {
+            return true;
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * <p>A data member is not a leaf, although it has no children. A query
+         * that finds its key returns its member.
+         */
+        @Override
+        public boolean isParentChildLeaf() {
+            return false;
+        }
+
+        /**
+         * {@inheritDoc}
+         *
+         * <p>A data member has the name of its parent, but is not hidden for
+         * that reason.
+         */
+        @Override
+        public boolean isHidden() {
+            return getParentMember().isHidden();
+        }
+
+        @Override
+        protected String getResourceName() {
+            return getParentMember().getUniqueName();
         }
     }
 
@@ -1603,9 +1674,10 @@ public class SqlMemberSource
             RolapMember parentMember,
             RolapCubeLevel childLevel,
             Comparable value,
-            RolapMember dataMember)
+            String name,
+            Larder dataLarder)
         {
-            super(parentMember, childLevel, value, dataMember);
+            super(parentMember, childLevel, value, name, dataLarder);
         }
 
         protected boolean computeCalculated(final MemberType memberType) {

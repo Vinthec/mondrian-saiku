@@ -488,21 +488,17 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
                     }
                 }
 
-                int childCountOfParent = -1;
-                if (firstParentMember != null) {
-                    childCountOfParent =
-                        getChildCount(firstParentMember, reader);
-                }
-                if (childCountOfParent != -1
-                    && membersToBeOptimized.size() == childCountOfParent
-                    && canOptimize(firstParentMember, measureGroup))
-                {
+                didOptimize =
+                    firstParentMember != null
+                    && membersToBeOptimized.size()
+                        >= getChildCount(firstParentMember, reader)
+                    && canOptimize(firstParentMember, measureGroup)
+                    && removeChildren(
+                        membersToBeOptimized, firstParentMember, reader);
+                if (didOptimize) {
                     optimizedMembers.add(firstParentMember);
-                    didOptimize = true;
-                } else {
-                    optimizedMembers.addAll(membersToBeOptimized);
-                    didOptimize = false;
                 }
+                optimizedMembers.addAll(membersToBeOptimized);
                 membersToBeOptimized.clear();
 
                 if (members.size() == 0 && didOptimize) {
@@ -512,6 +508,32 @@ public class AggregateFunDef extends AbstractAggregateFunDef {
                 }
             }
             return optimizedMembers;
+        }
+
+        /**
+         * Removes the children of a member from a set, if it has all of them.
+         * The set may have other members whose parent it is, which are not
+         * among its children, such as a calculated member.
+         *
+         * @param members Set of members
+         * @param parentMember Parent member
+         * @param reader Schema reader
+         * @return Whether the children have been removed
+         */
+        private static boolean removeChildren(
+            Set<Member> members,
+            Member parentMember,
+            SchemaReader reader)
+        {
+            final List<Member> children =
+                reader.getMemberChildren(parentMember);
+            if (children.isEmpty() || !members.containsAll(children)) {
+                return false;
+            }
+            for (Member child : children) {
+                members.remove(child);
+            }
+            return true;
         }
 
         /**

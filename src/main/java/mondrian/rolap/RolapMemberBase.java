@@ -320,6 +320,10 @@ public class RolapMemberBase
         return null;
     }
 
+    public boolean isDataMember() {
+        return false;
+    }
+
     protected Property lookupProperty(String propertyName, boolean matchCase) {
         Property prop = Property.lookup(propertyName, matchCase);
         if (prop == null && getLevel().getProperties() != null) {
@@ -735,11 +739,16 @@ public class RolapMemberBase
                 : level.getRolapLevel().resourceMap;
         if (map != null) {
             List<Larders.Resource> resource =
-                map.get(getCube() + "." + uniqueName + ".member");
+                map.get(getCube() + "." + getResourceName() + ".member");
             return resource != null ? resource
-                : map.get(uniqueName + ".member");
+                : map.get(getResourceName() + ".member");
         }
         return null;
+    }
+
+    /** Returns the unique name of the member that resources are defined for. */
+    protected String getResourceName() {
+        return uniqueName;
     }
 
     protected boolean childLevelHasApproxRowCount() {

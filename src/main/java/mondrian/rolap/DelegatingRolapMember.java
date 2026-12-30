@@ -148,6 +148,10 @@ public class DelegatingRolapMember implements RolapMember {
         return member.getDataMember();
     }
 
+    public boolean isDataMember() {
+        return member.isDataMember();
+    }
+
     @SuppressWarnings({"unchecked"})
     public int compareTo(Object o) {
         return member.compareTo(o);

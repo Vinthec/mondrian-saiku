@@ -203,7 +203,8 @@ public class RolapSchemaReader
         final RolapCubeHierarchy hierarchy = (RolapCubeHierarchy) _hierarchy;
         final List<RolapMember> list = Util.cast(_list);
         list.add(dataMember);
-        hierarchy.getMemberReader().getMemberChildren(dataMember, list);
+        hierarchy.getMemberReader().getMemberChildren(
+            dataMember.getParentMember(), list);
     }
 
     public int getChildrenCountFromCache(Member _member) {

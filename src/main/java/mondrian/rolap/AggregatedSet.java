@@ -311,7 +311,9 @@ public final class AggregatedSet {
      * them contains the other, as [USA] does with [CA]; or if each of them has
      * others too, as ([USA], [F]) and ([CA], [All Gender]) have the women of
      * California in common. What two elements have in common is an element,
-     * whose members are the lower ones of both.
+     * whose members are the lower ones of both. The data member of [Sheri
+     * Nowmer] is in [Sheri Nowmer], and has nothing in common with her
+     * employees.
      *
      * <p>So a sum is that of the elements, minus that of what they have in
      * common, which is made of the members of the elements too. The other

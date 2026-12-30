@@ -149,6 +149,18 @@ public interface RolapMember extends Member, RolapCalculation {
     RolapMember getDataMember();
 
     /**
+     * Returns whether this is the {@link #getDataMember data member} of a
+     * member of a parent-child hierarchy.
+     *
+     * <p>A data member has the facts of its member alone, and not those of the
+     * member's children. Its member is its {@link #getParentMember parent}, but
+     * does not have it among its children. The data member has no children.
+     *
+     * @return Whether this is a data member
+     */
+    boolean isDataMember();
+
+    /**
      * Collection of static methods to create and manipulate member key values.
      *
      * <p>Member key values must be memory-efficient, quick to create,

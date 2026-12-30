@@ -56,6 +56,12 @@ a fact meets it or not. Two elements have facts in common if
 A calculated member in `WHERE` has no facts of its own, so its value is added,
 once. A visual total stands for the members that it is a total of.
 
+In a parent-child hierarchy, a manager is her whole team, and her data member is
+she alone. `[Sheri Nowmer]` contains `[Sheri Nowmer].DataMember`, so
+`WHERE {[Sheri Nowmer].DataMember, [Sheri Nowmer]}` is the salary of the team:
+39,431.67. A data member has nothing in common with the other members of the team.
+They are two members, with the same name and different unique names.
+
 A formula makes of an empty total what it makes of it elsewhere: without
 members, `[Unit Sales] + 1000` is 1,000, and the price is null.
 
@@ -93,6 +99,10 @@ If you upgrade, these results change:
   member that was given twice, or with tuples that overlap. Now each fact counts
   once, as in Analysis Services (MONDRIAN-555). `Aggregate({[USA], [CA]})` still
   counts California twice, as it does there.
+- `[Sheri Nowmer].DataMember` had the unique name of `[Sheri Nowmer]`, so a set
+  or a slicer with both kept only one of them. `WHERE` with both gave 864.00, the
+  salary of the manager alone. Its parent was that of `[Sheri Nowmer]`, and is
+  now `[Sheri Nowmer]`.
 
 ## How it works
 
