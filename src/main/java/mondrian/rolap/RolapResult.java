@@ -179,6 +179,8 @@ public class RolapResult extends ResultBase {
             /////////////////////////////////////////////////////////////////
 
 
+            checkAccessToDefaultMembers();
+
             // clear evaluation cache
             query.clearEvalCache();
 
@@ -560,6 +562,28 @@ public class RolapResult extends ResultBase {
                 () -> executeAxis(evaluator, queryAxis, calc));
         return new RolapAxis(
             (TupleList) evaluation.value, evaluation.undefined != null);
+    }
+
+    /**
+     * Checks that the role may see the hierarchies that the query is about
+     * without mentioning them. If a hierarchy has no "all" member, the query is
+     * about its default member, so there is no answer for a role that has no
+     * access to it. A time hierarchy is an exception: such a role gets the
+     * default period.
+     */
+    private void checkAccessToDefaultMembers() {
+        final Role role = evaluator.getSchemaReader().getRole();
+        for (Member member : evaluator.getMembers()) {
+            final Hierarchy hierarchy = member.getHierarchy();
+            if (!hierarchy.hasAll()
+                && hierarchy.getDimension().getDimensionType()
+                    != org.olap4j.metadata.Dimension.Type.TIME
+                && role.getAccess(hierarchy) == Access.NONE)
+            {
+                throw Util.newInternal(
+                    "Illegal access to members of hierarchy " + hierarchy);
+            }
+        }
     }
 
     protected Logger getLogger() {
