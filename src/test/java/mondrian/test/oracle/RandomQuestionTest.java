@@ -11,9 +11,9 @@ package mondrian.test.oracle;
 import mondrian.olap4j.MondrianOlap4jDriver;
 import mondrian.test.PropertySaver;
 import mondrian.test.oracle.Calculator.Mistake;
+import mondrian.test.oracle.SmallCube.Kind;
 
 import org.junit.jupiter.api.*;
-import org.olap4j.OlapException;
 
 import java.sql.Connection;
 import java.util.*;
@@ -89,11 +89,9 @@ public class RandomQuestionTest {
                             "jdbc:mondrian:", cube.connectProperties());
                     try {
                         return question.answer(
-                            new Calculator(cube, Mistake.NONE))
+                            new Calculator(cube))
                             .differenceWith(
                                 OriginalEngine.ask(connection, mdx));
-                    } catch (OlapException e) {
-                        return "it fails: " + e.getCause();
                     } finally {
                         connection.close();
                     }
@@ -121,7 +119,7 @@ public class RandomQuestionTest {
                         SmallCube cube, String mdx, Question question)
                     {
                         return question
-                            .answer(new Calculator(cube, Mistake.NONE))
+                            .answer(new Calculator(cube))
                             .differenceWith(
                                 question.answer(
                                     new Calculator(cube, mistake)));
@@ -143,7 +141,7 @@ public class RandomQuestionTest {
                     if (cube != null) {
                         cube.close();
                     }
-                    cube = new SmallCube(random, false);
+                    cube = new SmallCube(random, Kind.IRREGULAR);
                 }
                 final Question question = Question.draw(cube, random);
                 final String mdx = question.toMdx();

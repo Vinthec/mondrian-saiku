@@ -77,7 +77,8 @@ abstract class Formula {
                     value0 = value0.isDefined() ? value0 : Value.of(0);
                     value1 = value1.isDefined() ? value1 : Value.of(0);
                 }
-                if (operator == '/' && value1.isDefined() && value1.number == 0)
+                if (operator == '/' && value1.isDefined() && value1.number == 0
+                    && calculator.applies(Change.UNDEFINED))
                 {
                     return Value.NO_VALUE;
                 }
@@ -85,14 +86,35 @@ abstract class Formula {
                 if (undefined != null) {
                     return undefined;
                 }
+                final boolean empty0 = value0.isEmpty();
+                final boolean empty1 = value1.isEmpty();
                 switch (operator) {
+                // The original engine divides by zero, and by -0: an operand
+                // next to an empty one keeps its sign.
                 case '+':
-                    return Value.of(value0.number + value1.number);
+                    return empty0
+                        ? value1
+                        : empty1
+                        ? value0
+                        : Value.of(value0.number + value1.number);
                 case '-':
-                    return Value.of(value0.number - value1.number);
+                    return empty0 && empty1
+                        ? Value.NO_FACTS
+                        : empty0
+                        ? Value.of(-value1.number)
+                        : Value.of(value0.number - value1.number);
                 case '*':
-                    return Value.of(value0.number * value1.number);
+                    return empty0 || empty1
+                        ? Value.NO_FACTS
+                        : Value.of(value0.number * value1.number);
                 case '/':
+                    if (!calculator.applies(Change.EMPTY_IS_ZERO)) {
+                        if (empty0) {
+                            return Value.NO_FACTS;
+                        } else if (empty1) {
+                            return Value.of(Double.POSITIVE_INFINITY);
+                        }
+                    }
                     return Value.of(value0.number / value1.number);
                 default:
                     throw new AssertionError(operator);
@@ -142,13 +164,17 @@ abstract class Formula {
                     }
                     if (value.isDefined()
                         && !(value.isEmpty()
-                             && calculator.makes(Mistake.NO_FACTS_SKIPPED)))
+                             && (function == SetFunction.SUM
+                                 || !calculator.applies(Change.EMPTY_IS_ZERO)
+                                 || calculator.makes(
+                                     Mistake.NO_FACTS_SKIPPED))))
                     {
                         numbers.add(value.number);
                     }
                 }
                 if (numbers.isEmpty()) {
                     return function == SetFunction.SUM
+                        || !calculator.applies(Change.UNDEFINED)
                         ? Value.NO_FACTS
                         : Value.NO_VALUE;
                 }
@@ -159,9 +185,19 @@ abstract class Formula {
                     return Value.of(
                         Calculator.sum(numbers) / numbers.size());
                 case MIN:
-                    return Value.of(Collections.min(numbers));
+                    // Unlike Collections.min, no number is less or greater than
+                    // one that is not a number: the original engine has some.
+                    double min = numbers.get(0);
+                    for (double number : numbers) {
+                        min = number < min ? number : min;
+                    }
+                    return Value.of(min);
                 case MAX:
-                    return Value.of(Collections.max(numbers));
+                    double max = numbers.get(0);
+                    for (double number : numbers) {
+                        max = number > max ? number : max;
+                    }
+                    return Value.of(max);
                 default:
                     throw new AssertionError(function);
                 }
@@ -212,6 +248,13 @@ abstract class Formula {
                     final Value undefined = Value.undefinedOf(value0, value1);
                     if (undefined != null) {
                         return Truth.of(undefined);
+                    }
+                    if (Double.isNaN(value0.number)
+                        || Double.isNaN(value1.number)
+                        || (value0.isEmpty() || value1.isEmpty())
+                        && !calculator.applies(Change.EMPTY_IS_ZERO))
+                    {
+                        return Truth.FALSE;
                     }
                     final int c = Double.compare(
                         value0.number + 0d, value1.number + 0d);

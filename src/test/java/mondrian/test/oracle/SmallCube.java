@@ -19,12 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Cube over a few days, products and stores, whose facts are drawn at random.
  * It is small enough for {@link Calculator} to read all facts for every value.
  *
- * <p>Stores have no "all" member, unless the cube is dense: a question that
- * does not mention them is about the first city. The original engine answers
- * such questions wrongly, so it is not asked any.
- *
  * <p>There are two fact tables: sales of a product on a day in a store, and
- * goals for a category in a month in a city.
+ * goals, whose grain depends on the {@link Kind} of cube.
  */
 final class SmallCube {
     static final String NAME = "Shop";
@@ -38,34 +34,50 @@ final class SmallCube {
     private static final int CITIES = 2;
     private static final int STORES = 4;
 
+    /** What the facts are like. */
+    enum Kind {
+        /**
+         * Each product has an amount other than zero every day in each store.
+         * So every measure is a positive number everywhere.
+         */
+        DENSE,
+
+        /**
+         * Days, products and amounts are missing. Goals are for a day and a
+         * store, and not for a product.
+         *
+         * <p>The cube has nothing that the original engine gets wrong whether
+         * or not cells are empty.
+         */
+        SPARSE,
+
+        /**
+         * As {@link #SPARSE}, with what the original engine gets wrong: goals
+         * are for a month, a category and a city; and stores have no "all"
+         * member, so a question that does not mention them is about the first
+         * city.
+         */
+        IRREGULAR
+    }
+
     /** Dimensions of the cube. Each of them has one hierarchy. */
     enum Dimension {
-        TIME("[Time].[Calendar]", "All Days"),
-        PRODUCT("[Product].[Catalog]", "All Products"),
-        STORE("[Store].[Stores]", "All Stores");
+        TIME("Time", "Calendar", "All Days"),
+        PRODUCT("Product", "Catalog", "All Products"),
+        STORE("Store", "Stores", "All Stores");
 
+        private final String caption;
         final String hierarchy;
         private final String allMember;
 
-        Dimension(String hierarchy, String allMember) {
-            this.hierarchy = hierarchy;
+        Dimension(String caption, String hierarchy, String allMember) {
+            this.caption = caption;
+            this.hierarchy = "[" + caption + "].[" + hierarchy + "]";
             this.allMember = allMember;
         }
 
         String allToMdx() {
             return hierarchy + ".[" + allMember + "]";
-        }
-
-        /** The finest level that has goals. */
-        Level goalLevel() {
-            switch (this) {
-            case TIME:
-                return Level.MONTH;
-            case PRODUCT:
-                return Level.CATEGORY;
-            default:
-                return Level.CITY;
-            }
         }
 
         /** Levels, from the coarsest to the finest. */
@@ -125,6 +137,11 @@ final class SmallCube {
         String toMdx() {
             return dimension.hierarchy + ".[" + caption + "]";
         }
+
+        /** Name of the column that has the key, in every table. */
+        private String column() {
+            return caption.toLowerCase(Locale.ROOT);
+        }
     }
 
     /** Member of a level, and the keys that it stands for. */
@@ -170,27 +187,17 @@ final class SmallCube {
 
     /** Row of the table of goals. */
     static final class Goal {
-        final int month;
-        final int category;
-        final int city;
+        /** Key at the finest level that has goals, in each dimension. */
+        private final Map<Dimension, Integer> keys;
         final double amount;
 
-        Goal(int month, int category, int city, double amount) {
-            this.month = month;
-            this.category = category;
-            this.city = city;
+        Goal(Map<Dimension, Integer> keys, double amount) {
+            this.keys = keys;
             this.amount = amount;
         }
 
         int key(Dimension dimension) {
-            switch (dimension) {
-            case TIME:
-                return month;
-            case PRODUCT:
-                return category;
-            default:
-                return city;
-            }
+            return keys.get(dimension);
         }
     }
 
@@ -198,7 +205,7 @@ final class SmallCube {
     final List<Fact> facts = new ArrayList<Fact>();
     private final Map<Level, List<Member>> members =
         new EnumMap<Level, List<Member>>(Level.class);
-    private final boolean dense;
+    private final Kind kind;
     private final String name;
     private final String jdbcUrl;
     /** Keeps the in-memory database open. */
@@ -208,11 +215,10 @@ final class SmallCube {
      * Creates a cube and its database.
      *
      * @param random Where the facts come from
-     * @param dense Whether each product has an amount other than zero every
-     *     day in each store; if not, days, products and amounts are missing
+     * @param kind What the facts are like
      */
-    SmallCube(Random random, boolean dense) throws SQLException {
-        this.dense = dense;
+    SmallCube(Random random, Kind kind) throws SQLException {
+        this.kind = kind;
         for (Level level : Level.values()) {
             members.put(level, new ArrayList<Member>());
         }
@@ -233,7 +239,7 @@ final class SmallCube {
             add(Level.CITY, city, store);
             add(Level.STORE, path(city, store), store);
         }
-        if (dense) {
+        if (kind == Kind.DENSE) {
             for (int day = 1; day <= DAYS; day++) {
                 for (int product = 1; product <= PRODUCTS; product++) {
                     for (int store = 1; store <= STORES; store++) {
@@ -257,12 +263,14 @@ final class SmallCube {
             }
         }
         for (int i = 0; i < 12; i++) {
-            goals.add(
-                new Goal(
-                    1 + random.nextInt(MONTHS),
-                    1 + random.nextInt(CATEGORIES),
-                    1 + random.nextInt(CITIES),
-                    random.nextInt(9)));
+            final Map<Dimension, Integer> keys =
+                new EnumMap<Dimension, Integer>(Dimension.class);
+            for (Level level : goalLevels()) {
+                keys.put(
+                    level.dimension,
+                    1 + random.nextInt(members.get(level).size()));
+            }
+            goals.add(new Goal(keys, random.nextInt(9)));
         }
         name = "cube" + COUNTER.incrementAndGet();
         jdbcUrl = "jdbc:hsqldb:mem:" + name;
@@ -296,21 +304,47 @@ final class SmallCube {
         return members.get(level);
     }
 
+    /** The finest level that has goals, in each dimension that has any. */
+    private List<Level> goalLevels() {
+        return kind == Kind.SPARSE
+            ? Arrays.asList(Level.DAY, Level.STORE)
+            : Arrays.asList(Level.MONTH, Level.CATEGORY, Level.CITY);
+    }
+
+    /** Whether goals are known at a level. */
+    boolean hasGoals(Level level) {
+        final Level goalLevel = goalLevel(level.dimension);
+        return goalLevel != null && level.compareTo(goalLevel) <= 0;
+    }
+
+    /** The finest level that has goals; null if there is none. */
+    Level goalLevel(Dimension dimension) {
+        for (Level level : goalLevels()) {
+            if (level.dimension == dimension) {
+                return level;
+            }
+        }
+        return null;
+    }
+
     /** Context of a question that mentions no member. */
     Calculator.Context defaultContext() {
-        return dense
+        return hasAllStores()
             ? Calculator.Context.ALL
             : Calculator.Context.ALL.with(members(Level.CITY).get(0));
     }
 
-    /** Whether every stored measure is a positive number everywhere. */
-    boolean isDense() {
-        return dense;
+    private boolean hasAllStores() {
+        return kind != Kind.IRREGULAR;
     }
 
-    /** Measures to ask about. Goals have no value for a day. */
+    Kind getKind() {
+        return kind;
+    }
+
+    /** Measures to ask about. Goals may have no facts, or no value. */
     Measure[] measures() {
-        return dense
+        return kind == Kind.DENSE
             ? EnumSet.complementOf(Measure.OF_GOALS).toArray(new Measure[0])
             : Measure.values();
     }
@@ -332,14 +366,13 @@ final class SmallCube {
                 + " \"product\" INTEGER, \"store\" INTEGER,"
                 + " \"amount\" DOUBLE)");
             statement.execute(
-                "CREATE TABLE \"goal\" (\"month\" INTEGER,"
-                + " \"category\" INTEGER, \"city\" INTEGER,"
-                + " \"amount\" DOUBLE)");
+                "CREATE TABLE \"goal\" (" + goalColumns(" INTEGER")
+                + ", \"amount\" DOUBLE)");
             for (Goal goal : goals) {
                 statement.execute(
-                    "INSERT INTO \"goal\" VALUES (" + goal.month + ", "
-                    + goal.category + ", " + goal.city + ", " + goal.amount
-                    + ")");
+                    "INSERT INTO \"goal\" (" + goalColumns("")
+                    + ", \"amount\") VALUES (" + goalKeys(goal) + ", "
+                    + goal.amount + ")");
             }
             for (int day = 1; day <= DAYS; day++) {
                 statement.execute(
@@ -374,6 +407,22 @@ final class SmallCube {
         } finally {
             insert.close();
         }
+    }
+
+    private String goalColumns(String type) {
+        final List<String> columns = new ArrayList<String>();
+        for (Level level : goalLevels()) {
+            columns.add("\"" + level.column() + "\"" + type);
+        }
+        return String.join(", ", columns);
+    }
+
+    private String goalKeys(Goal goal) {
+        final List<String> keys = new ArrayList<String>();
+        for (Level level : goalLevels()) {
+            keys.add(String.valueOf(goal.key(level.dimension)));
+        }
+        return String.join(", ", keys);
     }
 
     void close() throws SQLException {
@@ -438,7 +487,7 @@ final class SmallCube {
             + "          <Attribute name='Store' keyColumn='store' hasHierarchy='false'/>\n"
             + "        </Attributes>\n"
             + "        <Hierarchies>\n"
-            + "          <Hierarchy name='Stores' hasAll='" + dense
+            + "          <Hierarchy name='Stores' hasAll='" + hasAllStores()
             + "' allMemberName='All Stores'>\n"
             + "            <Level attribute='City'/>\n"
             + "            <Level attribute='Store'/>\n"
@@ -462,14 +511,27 @@ final class SmallCube {
             + toXml(Measure.OF_GOALS)
             + "        </Measures>\n"
             + "        <DimensionLinks>\n"
-            + "          <ForeignKeyLink dimension='Time' attribute='Month' foreignKeyColumn='month'/>\n"
-            + "          <ForeignKeyLink dimension='Product' attribute='Category' foreignKeyColumn='category'/>\n"
-            + "          <ForeignKeyLink dimension='Store' attribute='City' foreignKeyColumn='city'/>\n"
+            + goalLinks()
             + "        </DimensionLinks>\n"
             + "      </MeasureGroup>\n"
             + "    </MeasureGroups>\n"
             + "  </Cube>\n"
             + "</Schema>\n";
+    }
+
+    private String goalLinks() {
+        final StringBuilder xml = new StringBuilder();
+        for (Dimension dimension : Dimension.values()) {
+            final Level level = goalLevel(dimension);
+            xml.append(
+                level == null
+                    ? "          <NoLink dimension='" + dimension.caption
+                    : "          <ForeignKeyLink dimension='"
+                    + dimension.caption + "' attribute='" + level.caption
+                    + "' foreignKeyColumn='" + level.column())
+                .append("'/>\n");
+        }
+        return xml.toString();
     }
 
     private static String toXml(Set<Measure> measures) {

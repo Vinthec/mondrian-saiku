@@ -28,8 +28,30 @@ final class Answer {
         cells.add(new ArrayList<Object>(values));
     }
 
+    /** Stands for the answer of an engine that fails. It equals no other. */
+    static Answer failure(Exception e) {
+        Throwable cause = e;
+        while (cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        final Answer answer = new Answer();
+        answer.add(
+            Collections.singletonList("failure: " + cause),
+            Collections.emptyList());
+        return answer;
+    }
+
     int size() {
         return rows.size();
+    }
+
+    /** Returns this answer without the rows after the first ones. */
+    Answer first(int count) {
+        final Answer answer = new Answer();
+        for (int i = 0; i < count; i++) {
+            answer.add(rows.get(i), cells.get(i));
+        }
+        return answer;
     }
 
     /** Reads the answer of an engine. */
@@ -93,7 +115,8 @@ final class Answer {
     }
 
     /**
-     * Compares with the answer of an engine.
+     * Compares with the answer of an engine. An empty cell is not zero, even if
+     * it counts as zero.
      *
      * @return First difference, or null if the engine is right
      */

@@ -247,6 +247,7 @@ Do not declare a function that depends on positions or on totals: `Head`,
 | `UndefinedCellTableTest` | thousands of formulas: the unknown value is replaced by several known ones; a cell that is given as certain has to be the same for all of them, and an element of an axis has to be there for all of them |
 | `UndefinedFunctionTableTest` | the same for each function of the function table, each argument in turn being uncertain |
 | `RandomQuestionTest`, `RandomGroupTest` | random questions, compared with a program that reads all facts for each value |
+| `OriginalEngineTest` | the same questions to version 4.8.1.34: no difference where every cell has facts, and only those of the [table above](#coming-from-mondrian-48) elsewhere |
 | `GranularityAttributeYamlRoundTripTest` | `granularity_attribute` |
 
 `UndefinedFunctionTableTest` reads the function table, so it calls a new
@@ -255,7 +256,8 @@ function: add one to `ARGUMENTS`, or a call to `SPECIAL_CALLS`.
 
 ## When adding code
 
-1. Run the three `Undefined*` tests.
+1. Run the three `Undefined*` tests and `OriginalEngineTest`. If a rule changes
+   on purpose, `Calculator.Change` has to list it.
 2. A new function needs nothing, unless it has to return more than an empty set.
 3. If a function builds its result out of a `Calc` that it recognizes by class
    (`instanceof X.CalcImpl`), use `isWrapperFor` and `unwrap` instead: the call

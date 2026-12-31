@@ -11,6 +11,9 @@ package mondrian.test.oracle;
 /**
  * Value of an expression, as {@link Calculator} sees it: a number, no facts, no
  * value at all, or a value that is not known.
+ *
+ * <p>In the original engine, the last two do not exist, whereas a number may be
+ * infinite or {@link Double#NaN}.
  */
 final class Value {
     /** Average of no facts, division by zero. */
@@ -29,9 +32,7 @@ final class Value {
     }
 
     static Value of(double number) {
-        return Double.isNaN(number) || Double.isInfinite(number)
-            ? NO_VALUE
-            : new Value(number, false);
+        return new Value(number, false);
     }
 
     /**
@@ -63,6 +64,12 @@ final class Value {
     boolean isShownAs(Value that) {
         if (!isDefined() || !that.isDefined()) {
             return this == that;
+        }
+        if (withoutFacts != that.withoutFacts) {
+            return false;
+        }
+        if (Double.isNaN(number) || Double.isInfinite(number)) {
+            return Double.compare(number, that.number) == 0;
         }
         return Math.abs(number - that.number)
             <= 1e-9 * Math.max(1, Math.abs(number));

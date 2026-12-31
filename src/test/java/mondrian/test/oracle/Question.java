@@ -19,7 +19,6 @@ import java.util.*;
  * and answered by {@link Calculator}.
  */
 final class Question {
-    private static final String FORMULA = "[Measures].[Formula]";
     private static final String KEY = "[Measures].[Key]";
 
     /** One set of members, or sets of two dimensions, whose tuples are rows. */
@@ -29,9 +28,14 @@ final class Question {
     /** What the whole question is about; null if there is nothing. */
     private Group slicer;
     private final List<Measure> measures = new ArrayList<Measure>();
-    private Formula formula;
+    /** What the measures and the formulas are drawn from. */
+    private Measure[] usable;
+    /** Calculated members: a deep formula, and a single operation. */
+    private final List<Formula> formulas = new ArrayList<Formula>();
     private Condition filter;
     private Formula key;
+    /** Whether the key is a calculated member, or written in the ranking. */
+    private boolean keyIsMember;
     private boolean top;
     private int limit;
     private boolean nonEmpty;
@@ -62,11 +66,11 @@ final class Question {
                 dimensions.subList(axisSize, dimensions.size()));
         if (axisSize == 2 && random.nextInt(2) == 0) {
             final MemberSet set = sets.remove(1);
-            columns = cube.isDense() || random.nextInt(3) == 0
+            columns = !isIrregular() || random.nextInt(3) == 0
                 ? Columns.of(set)
                 : drawGroupColumns(
                     Collections.singletonList(dimensions.get(1)));
-        } else if (axisSize == 1 && !cube.isDense()
+        } else if (axisSize == 1 && isIrregular()
             && random.nextInt(3) == 0)
         {
             // for a group of tuples, or beside the slicer
@@ -80,20 +84,33 @@ final class Question {
         // A formula that somebody wrote may keep a row that has no facts, so
         // NON EMPTY is drawn with stored measures only.
         nonEmpty = random.nextInt(4) == 0;
+        usable =
+            nonEmpty && cube.getKind() == Kind.SPARSE
+                // The original engine looks for non-empty members in one table,
+                // and may lose those that only have facts in the other.
+                ? EnumSet.complementOf(Measure.OF_GOALS).toArray(new Measure[0])
+                : cube.measures();
         if (nonEmpty) {
-            measures.add(pick(cube.measures()));
+            measures.add(pick(usable));
         } else {
-            measures.addAll(Arrays.asList(cube.measures()));
-            formula = drawFormula(3);
+            measures.addAll(Arrays.asList(usable));
+            formulas.add(drawFormula(3));
+            formulas.add(drawOperation(1));
         }
         if (random.nextInt(3) == 0) {
             filter = drawCondition(2);
         }
         if (random.nextInt(2) == 0) {
-            key = drawFormula(2);
+            key = drawFormula(random.nextInt(3));
+            keyIsMember = random.nextBoolean();
             top = random.nextBoolean();
             limit = 1 + random.nextInt(8);
         }
+    }
+
+    /** Whether to ask what the original engine gets wrong. */
+    private boolean isIrregular() {
+        return cube.getKind() == Kind.IRREGULAR;
     }
 
     private <T> T pick(T... values) {
@@ -158,15 +175,20 @@ final class Question {
         }
         slicer = drawGroup(
             null,
-            dimensions.size() == 2 && !cube.isDense() && random.nextBoolean()
+            dimensions.size() == 2 && isIrregular() && random.nextBoolean()
                 ? dimensions
                 : dimensions.subList(0, 1),
             size);
+        if (!isIrregular() && slicer.isWholeDimension(cube)) {
+            // For the original engine, it is the "all" member, where goals are
+            // known.
+            slicer = null;
+        }
     }
 
     /**
-     * Draws some members or tuples. Except in a dense cube, they may have facts
-     * in common: the first one may be there twice, or the others are made of
+     * Draws some members or tuples. In an irregular cube, they may have facts in
+     * common: the first one may be there twice, or the others are made of
      * members that contain its members, or are below them. The original engine
      * counts such facts once or twice, depending on the others.
      */
@@ -174,7 +196,7 @@ final class Question {
         Dimension owner, List<Dimension> dimensions, int size)
     {
         final List<Level> levels = drawLevels(dimensions);
-        final boolean related = !cube.isDense() && random.nextBoolean();
+        final boolean related = isIrregular() && random.nextBoolean();
         List<Member> first = null;
         final Set<List<Member>> tuples = new LinkedHashSet<List<Member>>();
         for (int i = 0; i < size; i++) {
@@ -193,7 +215,7 @@ final class Question {
             tuples.add(tuple);
         }
         final List<List<Member>> list = new ArrayList<List<Member>>(tuples);
-        if (size > 1 && !cube.isDense() && random.nextInt(4) == 0) {
+        if (size > 1 && isIrregular() && random.nextInt(4) == 0) {
             list.add(list.get(0));
         }
         return new Group(owner, new ArrayList<Dimension>(dimensions), list);
@@ -228,12 +250,12 @@ final class Question {
         if (depth == 0 || random.nextInt(4) == 0) {
             return random.nextInt(4) == 0
                 ? Formula.constant(pick(-3, 0, 1, 2, 5))
-                : Formula.measure(pick(cube.measures()));
+                : Formula.measure(pick(usable));
         }
         switch (random.nextInt(9)) {
         case 8:
             return Formula.total(
-                pick(cube.measures()), pick(Dimension.TIME, Dimension.PRODUCT));
+                pick(usable), pick(Dimension.TIME, Dimension.PRODUCT));
         case 0:
             return Formula.iif(
                 drawCondition(depth - 1),
@@ -247,22 +269,25 @@ final class Question {
                 drawLevel(sets.get(0).members.get(0).level.dimension),
                 drawFormula(depth - 1));
         default:
-            final char operator = pick('+', '-', '*', '/');
-            return Formula.operation(
-                operator,
-                drawFormula(depth - 1),
-                // Without divisions by zero, no value of a dense cube is
-                // undefined.
-                operator == '/' && cube.isDense()
-                    ? Formula.measure(pick(cube.measures()))
-                    : drawFormula(depth - 1));
+            return drawOperation(depth);
         }
+    }
+
+    private Formula drawOperation(int depth) {
+        final char operator = pick('+', '-', '*', '/');
+        return Formula.operation(
+            operator,
+            drawFormula(depth - 1),
+            // Without divisions by zero, no value of a dense cube is undefined.
+            operator == '/' && cube.getKind() == Kind.DENSE
+                ? Formula.measure(pick(usable))
+                : drawFormula(depth - 1));
     }
 
     private Condition drawCondition(int depth) {
         if (depth == 0 || random.nextInt(2) == 0) {
             return random.nextInt(5) == 0
-                ? Condition.isEmpty(pick(cube.measures()))
+                ? Condition.isEmpty(pick(usable))
                 : Condition.compare(
                     pick("=", "<>", "<", "<=", ">", ">="),
                     drawFormula(1),
@@ -282,9 +307,11 @@ final class Question {
         for (Measure measure : measures) {
             values.add(measure.toMdx());
         }
-        if (formula != null) {
-            values.add(FORMULA);
-            with.append("  MEMBER ").append(FORMULA).append(" AS ")
+        for (Formula formula : formulas) {
+            final String name =
+                "[Measures].[Formula " + (formulas.indexOf(formula) + 1) + "]";
+            values.add(name);
+            with.append("  MEMBER ").append(name).append(" AS ")
                 .append(formula.toMdx()).append("\n");
         }
         String set = sets.size() == 1
@@ -294,10 +321,12 @@ final class Question {
             set = "Filter(" + set + ", " + filter.toMdx() + ")";
         }
         if (key != null) {
-            with.append("  MEMBER ").append(KEY).append(" AS ")
-                .append(key.toMdx()).append("\n");
+            if (keyIsMember) {
+                with.append("  MEMBER ").append(KEY).append(" AS ")
+                    .append(key.toMdx()).append("\n");
+            }
             set = (top ? "TopCount(" : "BottomCount(") + set + ", " + limit
-                + ", " + KEY + ")";
+                + ", " + (keyIsMember ? KEY : key.toMdx()) + ")";
         }
         if (columns != null) {
             with.append(columns.with);
@@ -369,7 +398,10 @@ final class Question {
             certain &= truth != Truth.UNKNOWN;
             if (truth != Truth.TRUE
                 || calculator.makes(Mistake.MEMBERS_WITHOUT_FACTS_LEFT_OUT)
-                && !calculator.hasFacts(row.context))
+                && !calculator.hasFacts(row.context)
+                || nonEmpty && key != null
+                && !calculator.applies(Change.MEMBERS_WITHOUT_FACTS)
+                && isEmpty(calculator, row))
             {
                 it.remove();
             }
@@ -392,6 +424,7 @@ final class Question {
                 new Comparator<Row>() {
                     public int compare(Row row0, Row row1) {
                         return compareKeys(
+                            calculator,
                             key.evaluate(calculator, row0.context),
                             key.evaluate(calculator, row1.context));
                     }
@@ -402,28 +435,41 @@ final class Question {
         final Answer answer = new Answer();
         for (Row row : rows) {
             final List<Value> values = new ArrayList<Value>();
-            boolean empty = true;
             for (Group group : columnGroups()) {
                 final Context cellContext = group == null
                     ? row.context
                     : with(calculator, row.context, group);
                 for (Measure measure : measures) {
-                    empty &= !calculator.hasFacts(measure, cellContext);
                     values.add(calculator.read(measure, cellContext));
                 }
-                if (formula != null) {
+                for (Formula formula : formulas) {
                     values.add(
                         group != null
                         && calculator.makes(Mistake.FORMULA_ADDED_UP)
-                            ? addUp(calculator, row.context, group)
+                            ? addUp(calculator, formula, row.context, group)
                             : formula.evaluate(calculator, cellContext));
                 }
             }
-            if (!(nonEmpty && empty)) {
+            if (!(nonEmpty && isEmpty(calculator, row))) {
                 answer.add(row.names, values);
             }
         }
         return answer;
+    }
+
+    /** Whether no stored measure has facts in a row. */
+    private boolean isEmpty(Calculator calculator, Row row) {
+        for (Group group : columnGroups()) {
+            final Context context = group == null
+                ? row.context
+                : with(calculator, row.context, group);
+            for (Measure measure : measures) {
+                if (calculator.hasFacts(measure, context)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private List<Group> columnGroups() {
@@ -441,8 +487,10 @@ final class Question {
                 : group);
     }
 
-    /** Adds up the formula for each element of a group, which is wrong. */
-    private Value addUp(Calculator calculator, Context context, Group group) {
+    /** Adds up a formula for each element of a group, which is wrong. */
+    private Value addUp(
+        Calculator calculator, Formula formula, Context context, Group group)
+    {
         double sum = 0;
         for (List<Member> tuple : group.tuples) {
             final Value value =
@@ -460,12 +508,32 @@ final class Question {
         return Value.of(sum);
     }
 
-    private int compareKeys(Value value0, Value value1) {
+    private int compareKeys(
+        Calculator calculator, Value value0, Value value1)
+    {
         if (!value0.isDefined() || !value1.isDefined()) {
             return Boolean.compare(!value0.isDefined(), !value1.isDefined());
         }
-        final int c = Double.compare(value0.number + 0d, value1.number + 0d);
+        int c = Integer.compare(
+            placeOf(calculator, value0), placeOf(calculator, value1));
+        if (c == 0) {
+            c = Double.compare(value0.number + 0d, value1.number + 0d);
+        }
         return top ? -c : c;
+    }
+
+    /** Where the original engine sorts a value that is no ordinary number. */
+    private static int placeOf(Calculator calculator, Value value) {
+        return value.isEmpty() && !calculator.applies(Change.EMPTY_IS_ZERO) ? 0
+            : value.number == Double.NEGATIVE_INFINITY ? 1
+            : Double.isNaN(value.number) ? 3
+            : value.number == Double.POSITIVE_INFINITY ? 4
+            : 2;
+    }
+
+    /** Whether the members that have facts are looked for in a ranking. */
+    boolean ranksNonEmpty() {
+        return nonEmpty && key != null;
     }
 
     /** Position of the axis, and what its cells are about. */

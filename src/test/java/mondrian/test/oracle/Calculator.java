@@ -16,12 +16,15 @@ import java.util.*;
  * Answers a question by reading all facts for every value. It knows nothing of
  * the engine: neither its code, nor SQL, nor the way it loads cells.
  *
+ * <p>It also answers as the original engine does, or as if only some of the
+ * rules had changed since: see {@link Change}.
+ *
  * <p>These are the rules:<ul>
  * <li>a sum or a count of no facts is zero; an average, a minimum or a maximum
  *     of no facts has no value, nor has a division by zero, whatever is
  *     divided;
- * <li>a goal is for a month, a category and a city; it is unknown for a day, a
- *     product or a store;
+ * <li>a goal is unknown at a level that is finer than that of the goals, see
+ *     {@link SmallCube.Kind};
  * <li>a stored measure of a group of elements is computed from the facts of all
  *     of them: a sum or a count takes a fact that is in two elements into
  *     account twice, an average does not;
@@ -44,6 +47,32 @@ import java.util.*;
  * </ul>
  */
 final class Calculator {
+    /**
+     * Rules that differ from those of the original engine. Every difference
+     * between the two engines has to come from one of them.
+     */
+    enum Change {
+        /**
+         * An empty value counts as zero in a comparison, an order, a division
+         * or a statistic. In the original engine, a comparison with it is
+         * false, it comes before any number, nothing divided by a number is
+         * nothing, and a statistic leaves it out.
+         */
+        EMPTY_IS_ZERO,
+        /**
+         * An expression is undefined if it reads a measure where it is not
+         * known, if it averages nothing or if it divides by zero. In the
+         * original engine, it is empty, infinite or not a number.
+         */
+        UNDEFINED,
+        /**
+         * Members that have no facts take part in a ranking. In the original
+         * engine, a NON EMPTY axis leaves out some of them, or all, before it
+         * ranks the others.
+         */
+        MEMBERS_WITHOUT_FACTS
+    }
+
     /** Mistake to make on purpose, to check that a test would notice it. */
     enum Mistake {
         NONE,
@@ -66,11 +95,35 @@ final class Calculator {
     }
 
     private final SmallCube cube;
+    private final Set<Change> changes;
     private final Mistake mistake;
 
+    /** Creates a calculator that knows the rules. */
+    Calculator(SmallCube cube) {
+        this(cube, EnumSet.allOf(Change.class));
+    }
+
+    /** Creates a calculator that makes a mistake. */
     Calculator(SmallCube cube, Mistake mistake) {
+        this(cube, EnumSet.allOf(Change.class), mistake);
+    }
+
+    /**
+     * Creates a calculator for which only some rules have changed since the
+     * original engine.
+     */
+    Calculator(SmallCube cube, Set<Change> changes) {
+        this(cube, changes, Mistake.NONE);
+    }
+
+    private Calculator(SmallCube cube, Set<Change> changes, Mistake mistake) {
         this.cube = cube;
+        this.changes = changes;
         this.mistake = mistake;
+    }
+
+    boolean applies(Change change) {
+        return changes.contains(change);
     }
 
     boolean makes(Mistake mistake) {
@@ -106,6 +159,22 @@ final class Calculator {
             }
             return new Group(
                 dimension, Collections.singletonList(dimension), tuples);
+        }
+
+        /** Whether a group of members of one dimension has all its facts. */
+        boolean isWholeDimension(SmallCube cube) {
+            final Set<Integer> leaves = new HashSet<Integer>();
+            for (List<Member> tuple : tuples) {
+                leaves.addAll(tuple.get(0).leaves);
+            }
+            for (Member member
+                : cube.members(dimensions.get(0).levels().get(0)))
+            {
+                if (!leaves.containsAll(member.leaves)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /** What is left if a member of a given dimension is chosen instead. */
@@ -298,23 +367,22 @@ final class Calculator {
             return true;
         }
 
-        private boolean hasGoals() {
+        /** Whether goals are known here. */
+        private boolean hasGoals(SmallCube cube) {
             for (Member member : members.values()) {
-                if (member.level.compareTo(member.level.dimension.goalLevel())
-                    > 0)
-                {
+                if (!cube.hasGoals(member.level)) {
                     return false;
                 }
             }
             return true;
         }
 
-        private boolean contains(Goal goal) {
+        private boolean contains(SmallCube cube, Goal goal) {
             for (Member member : members.values()) {
                 final Dimension dimension = member.level.dimension;
                 boolean found = false;
                 for (int leaf : member.leaves) {
-                    found |= dimension.goalLevel().keyOf(leaf)
+                    found |= cube.goalLevel(dimension).keyOf(leaf)
                         == goal.key(dimension);
                 }
                 if (!found) {
@@ -335,8 +403,8 @@ final class Calculator {
             for (Context alternative : element) {
                 if (Measure.OF_GOALS.contains(measure)) {
                     for (Goal goal : cube.goals) {
-                        if (alternative.hasGoals()
-                            && alternative.contains(goal))
+                        if (alternative.hasGoals(cube)
+                            && alternative.contains(cube, goal))
                         {
                             return true;
                         }
@@ -357,22 +425,25 @@ final class Calculator {
 
     /** Reads a stored measure. */
     Value read(Measure measure, Context context) {
-        return Measure.OF_GOALS.contains(measure)
+        final Value value = Measure.OF_GOALS.contains(measure)
             ? readGoal(measure, context)
             : readSale(measure, context);
+        return value.isDefined() || applies(Change.UNDEFINED)
+            ? value
+            : Value.NO_FACTS;
     }
 
     private Value readGoal(Measure measure, Context context) {
         final List<Double> amounts = new ArrayList<Double>();
         for (List<Context> element : elements(context)) {
             for (Context alternative : element) {
-                if (!alternative.hasGoals()) {
+                if (!alternative.hasGoals(cube)) {
                     return Value.UNKNOWN;
                 }
             }
             for (Goal goal : cube.goals) {
                 for (Context alternative : element) {
-                    if (alternative.contains(goal)) {
+                    if (alternative.contains(cube, goal)) {
                         amounts.add(goal.amount);
                         break;
                     }

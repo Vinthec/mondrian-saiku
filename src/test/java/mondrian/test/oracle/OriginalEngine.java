@@ -9,6 +9,7 @@
 package mondrian.test.oracle;
 
 import org.olap4j.OlapConnection;
+import org.olap4j.OlapException;
 
 import java.io.*;
 import java.net.URL;
@@ -51,7 +52,8 @@ final class OriginalEngine {
         driver = inside(
             new Action<Driver>() {
                 public Driver run() throws Exception {
-                    // It fails to write a count of rows in SQL.
+                    // It writes SQL that is not valid for a count of rows, and
+                    // for a dimension that has no facts.
                     final Properties properties = (Properties) classLoader
                         .loadClass("mondrian.olap.MondrianProperties")
                         .getMethod("instance").invoke(null);
@@ -59,6 +61,12 @@ final class OriginalEngine {
                         "mondrian.native.filter.enable", "false");
                     properties.setProperty(
                         "mondrian.native.topcount.enable", "false");
+                    properties.setProperty(
+                        "mondrian.native.crossjoin.enable", "false");
+                    // Its cache does not support several threads, and it takes
+                    // a maximum of zero that it rolls up for empty.
+                    properties.setProperty(
+                        "mondrian.rolap.star.disableCaching", "true");
                     return (Driver) classLoader
                         .loadClass("mondrian.olap4j.MondrianOlap4jDriver")
                         .getConstructor().newInstance();
@@ -89,9 +97,13 @@ final class OriginalEngine {
     }
 
     static Answer ask(Connection connection, String mdx) throws SQLException {
-        return Answer.of(
-            connection.unwrap(OlapConnection.class).createStatement()
-                .executeOlapQuery(mdx));
+        try {
+            return Answer.of(
+                connection.unwrap(OlapConnection.class).createStatement()
+                    .executeOlapQuery(mdx));
+        } catch (OlapException e) {
+            return Answer.failure(e);
+        }
     }
 
     private interface Action<T> {
