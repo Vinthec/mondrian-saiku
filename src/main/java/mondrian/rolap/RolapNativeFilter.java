@@ -225,9 +225,7 @@ public class RolapNativeFilter extends RolapNativeSet {
         if (filterExprStr == null) {
             return null;
         }
-        if (evaluator.root.distinguishUndefined
-            && !EmptyInSql.canFilter(filterExpr))
-        {
+        if (!EmptyInSql.canFilter(filterExpr)) {
             return null;
         }
 

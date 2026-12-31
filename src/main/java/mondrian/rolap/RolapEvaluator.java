@@ -299,12 +299,10 @@ public class RolapEvaluator implements Evaluator {
         if (measureGroup.ignoreUnrelatedDimensions) {
             return false;
         }
-        if (root.distinguishUndefined) {
-            for (Member member : members) {
-                if (!measureGroup.isDefinedAt((RolapMember) member)) {
-                    setUndefined(Undefined.UNKNOWN);
-                    return true;
-                }
+        for (Member member : members) {
+            if (!measureGroup.isDefinedAt((RolapMember) member)) {
+                setUndefined(Undefined.UNKNOWN);
+                return true;
             }
         }
         return measureGroup
@@ -318,9 +316,7 @@ public class RolapEvaluator implements Evaluator {
     }
 
     public final void setUndefined(Undefined reason) {
-        if (root.distinguishUndefined) {
-            root.undefined = Undefined.combine(root.undefined, reason);
-        }
+        root.undefined = Undefined.combine(root.undefined, reason);
     }
 
     public final void setUndefined() {
@@ -463,9 +459,6 @@ public class RolapEvaluator implements Evaluator {
     }
 
     private Object evaluateValue(Supplier<Object> expression) {
-        if (!root.distinguishUndefined) {
-            return expression.get();
-        }
         final Evaluation evaluation = evaluate(expression);
         root.emptyCounted |= evaluation.emptyCounted;
         return evaluation.undefined != null
@@ -1052,12 +1045,11 @@ public class RolapEvaluator implements Evaluator {
         RolapCalculation maxSolveMember;
         switch (calculationCount) {
         case 0:
-            if (root.distinguishUndefined && isStoredMeasureUnknown()) {
+            if (isStoredMeasureUnknown()) {
                 setUndefined(Undefined.UNKNOWN);
                 return null;
             }
-            final boolean groupUnknown =
-                root.distinguishUndefined && isGroupUnknown();
+            final boolean groupUnknown = isGroupUnknown();
             if (groupUnknown) {
                 setUndefined(Undefined.UNKNOWN);
                 if (root.factSearch == null) {

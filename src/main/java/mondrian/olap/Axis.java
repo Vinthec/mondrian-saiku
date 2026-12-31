@@ -32,9 +32,6 @@ public interface Axis {
      * fulfills <code>[Target] &gt; 5</code> for certain. So an axis that
      * filters the days is empty; but it is uncertain, because it does not tell
      * that there is no such day.
-     *
-     * <p>Always false unless
-     * {@link MondrianProperties#DistinguishUndefinedCells} is set.
      */
     default boolean isUncertain() {
         return false;

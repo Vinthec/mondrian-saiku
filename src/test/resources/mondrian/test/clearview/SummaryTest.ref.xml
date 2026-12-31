@@ -59,13 +59,13 @@ Axis #2:
 {[Product].[Products].[Non-Consumable], [Customer].[Education Level].[Partial College]}
 {[Product].[Products].[Non-Consumable], [Customer].[Education Level].[Partial High School]}
 Row #0: 266,773
-Row #0: 
+Row #0: 0.00%
 Row #1: 24,597
-Row #1: 
+Row #1: 0.00%
 Row #2: 191,940
-Row #2: 
+Row #2: 0.00%
 Row #3: 50,236
-Row #3: 
+Row #3: 0.00%
 Row #4: 6,423
 Row #4: 2.41%
 Row #5: 1,325
@@ -153,13 +153,13 @@ Axis #2:
 {[Product].[Products].[Non-Consumable], [Customer].[Education Level].[Partial College]}
 {[Product].[Products].[Non-Consumable], [Customer].[Education Level].[Partial High School]}
 Row #0: 266,773
-Row #0: 
+Row #0: 0.00%
 Row #1: 24,597
-Row #1: 
+Row #1: 0.00%
 Row #2: 191,940
-Row #2: 
+Row #2: 0.00%
 Row #3: 50,236
-Row #3: 
+Row #3: 0.00%
 Row #4: 6,423
 Row #4: 26.11%
 Row #5: 1,325

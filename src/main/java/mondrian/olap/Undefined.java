@@ -19,7 +19,6 @@ package mondrian.olap;
  * result, whatever the value of the unknown one.
  *
  * @see Evaluator#setUndefined(Undefined)
- * @see MondrianProperties#DistinguishUndefinedCells
  */
 public enum Undefined {
     /**

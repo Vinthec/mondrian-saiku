@@ -21,10 +21,8 @@ import java.util.function.Supplier;
  * returns nothing uncertain if one of its operands is
  * {@link Evaluator#setUndefined(Undefined) undefined}.
  *
- * <p>All function calls go through this class if
- * {@link MondrianProperties#DistinguishUndefinedCells} is set. So a function
- * does not need to know that values may be undefined. If the call is
- * undefined:<ul>
+ * <p>All function calls go through this class. So a function does not need to
+ * know that values may be undefined. If the call is undefined:<ul>
  *
  * <li>it returns no member, tuple or string, and an empty set, because those
  * that the function has computed might be wrong. The exception is a set

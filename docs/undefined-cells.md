@@ -1,10 +1,8 @@
 # Undefined cells — reference
 
 A null cell may mean three things: there are no facts, the value is not known,
-or there is no value at all. By default Mondrian treats them alike, which makes
-some results wrong without telling. This page describes the setting that tells
-them apart, `mondrian.olap.DistinguishUndefinedCells`, how it works, and what to
-look at when the code is rebased or a function is added.
+or there is no value at all. This page describes how Mondrian tells them apart,
+how that works, and what to look at when a function is added.
 
 Audience: people who read or display cells, authors of MDX functions, and
 Mondrian developers.
@@ -13,17 +11,19 @@ Mondrian developers.
 
 ## TL;DR
 
-| Situation | Off (default) | On |
-| --- | --- | --- |
-| No fact rows for `[Sales]` | null | empty; counts as zero |
-| Monthly `[Target]`, at a day | null | undefined: **unknown** |
-| `1 / 0`, average of no facts | null, or infinity | undefined: **no value** |
-| `[Sales] - [Target]`, at a day | same as `[Sales]` | unknown |
-| `Filter(days, [Target] > 5)` | no days | no days, and the axis tells that it is *uncertain* |
+| Situation | Result |
+| --- | --- |
+| No fact rows for `[Sales]` | empty; counts as zero |
+| Monthly `[Target]`, at a day | undefined: **unknown** |
+| `1 / 0`, average of no facts | undefined: **no value** |
+| `[Sales] - [Target]`, at a day | unknown |
+| `Filter(days, [Target] > 5)` | no days, and the axis tells that it is *uncertain* |
 
-With the setting off, nothing changes. With it on, the rule is: **what is given
-as certain is certain; when in doubt, the result is unknown.** There are a few
-[known limits](#known-limits).
+The rule is: **what is given as certain is certain; when in doubt, the result is
+unknown.** There are a few [known limits](#known-limits).
+
+No setting changes this. See [what differs](#coming-from-mondrian-48) from
+Mondrian 4.8.
 
 ---
 
@@ -38,10 +38,11 @@ Sales are known by day, targets by month:
         granularityAttribute='Month'/>
 ```
 
-At June 4, `[Target]` is null. So `[Sales] - [Target]` equals `[Sales]`, as if
-the target were zero; `Sum(June.Children, [Target])` is null although June has a
-target; and `Filter(June.Children, [Target] > 5)` returns no day, as if it were
-known that no day has such a target. None of these results looks wrong.
+If `[Target]` were just null at June 4, then `[Sales] - [Target]` would equal
+`[Sales]`, as if the target were zero; `Sum(June.Children, [Target])` would be
+null although June has a target; and `Filter(June.Children, [Target] > 5)` would
+return no day, as if it were known that no day has such a target. None of these
+results would look wrong.
 
 `granularityAttribute` is the finest attribute at which the facts are known. It
 defaults to the attribute that the foreign key references, if several rows of
@@ -62,6 +63,13 @@ If the table of targets has a month instead of the key of a row, link it with
 | **Unknown** (`Undefined.UNKNOWN`) | target of a day | the result is unknown | the result is unknown |
 | **No value** (`Undefined.NO_VALUE`) | average price of a closed day | the result has no value | the element is ignored |
 
+- An empty value counts as zero in an addition, a comparison, an order, a
+  numerator, and in `Avg`, `Min` and the like. `[Sales] = 0` is true where there
+  are no sales. Among strings, it counts as the empty string.
+- There is no value if a denominator is empty or zero, if an average, minimum,
+  maximum, median or variance is that of nothing, or if the result of a function
+  is infinite, is not a number, or fails for an arithmetic reason, such as
+  `Mod(4, 0)`. But the sum of nothing is empty.
 - If one operand has no value and the other is unknown, there is no value.
 - An operand might be enough: `FALSE AND x` is false and `TRUE OR x` is true,
   whatever `x` is.
@@ -110,8 +118,8 @@ cells are undefined or are errors. With targets by month and sales by day:
 | `[Sales] - [Target]` | the month, and the days that have sales |
 | `[Target]` | the month: no target belongs to a day |
 
-It also stays, facts or not, if the author of a formula wrote a value for it, as
-with the setting off. What never keeps a position is the zero that stands for
+It also stays, facts or not, if the author of a formula wrote a value for it.
+What never keeps a position is the zero that stands for
 "no facts" in a computation. On a day without sales:
 
 | Cell | Value | The day |
@@ -123,8 +131,7 @@ with the setting off. What never keeps a position is the zero that stands for
 | `null` | empty | goes: the author wrote an empty cell |
 
 `NonEmptyCrossJoin` looks for facts of the stored measures that the query uses,
-not at the values of formulas: `[Sales] + 1` keeps no tuple without sales, with
-the setting on or off.
+not at the values of formulas: `[Sales] + 1` keeps no tuple without sales.
 
 The axis is uncertain if it is not known which facts count: another axis is
 uncertain, or a formula did not read all that it might, because a condition is
@@ -137,6 +144,23 @@ unknown.
 - **Recursive formulas.** One that reads an unknown value and never ends is
   unknown, instead of failing with "Infinite loop".
 
+### Coming from Mondrian 4.8
+
+Up to version 4.8.1.34, Mondrian did not tell the three cases apart. Every
+difference is one of these:
+
+| What differs | Example | Before | Now |
+| --- | --- | --- | --- |
+| Empty counts as zero | `Avg` of 5 and empty | 5 | 2.5 |
+| | `[Sales] < 1`, no sales | false | true |
+| | `[Sales] / 10`, no sales | empty | 0 |
+| What was empty, infinite or `NaN` is undefined | `1 / 0` | infinity | no value |
+| | `[Sales] - [Target]`, at a day | same as `[Sales]` | unknown |
+| Members without facts take part | `NON EMPTY BottomCount(days, 3, [Sales])` | the three days that sold least | none, if three days sold nothing: they are the lowest, and `NON EMPTY` leaves them out |
+
+The property `mondrian.olap.NullDenominatorProducesNull` does not exist any
+more, since a division by an empty value has no value.
+
 ---
 
 ## How it works
@@ -147,7 +171,7 @@ undefined so far (`Evaluator.setUndefined`, `getUndefined`). A function is an
 enclosing one when it ends.
 
 **One place for all functions.** `ResolvedFunCall` wraps every compiled call in
-`OperationCalc`, if the setting is on. If the call is undefined, then
+`OperationCalc`. If the call is undefined, then
 
 - a member, tuple, string, level, etc. is null;
 - a set is empty, unless the function declares that its elements are certain;
@@ -160,8 +184,8 @@ result. At worst it returns less than it could.
 
 **Loading.** Mondrian evaluates an expression several times: the first passes
 find out which cells to load. As long as cells are missing, `getUndefined()`
-returns null, therefore a pass goes through the whole expression as it does with
-the setting off. This is what keeps the number of SQL queries the same.
+returns null, therefore a pass goes through the whole expression, as if nothing
+were undefined. So an undefined operand does not add SQL queries.
 
 **Facts.** `Evaluator.haveData` evaluates the expression again and notes which
 rows the stored measures find facts for.
@@ -195,11 +219,10 @@ Do not declare a function that depends on positions or on totals: `Head`,
 
 ---
 
-## Existing files that change
+## Where the code is
 
 | File | Why |
 | --- | --- |
-| `MondrianProperties.xml` | the setting |
 | `MondrianSchema.xml`, `mondrian.xsd`, `RolapSchemaLoader`, `M4CubeBuilder`, `M4CubeIngester` | `granularityAttribute` |
 | `RolapMeasureGroup`, `RolapCube` | whether a measure is known at a member |
 | `Evaluator`, `RolapEvaluator`, `RolapEvaluatorRoot`, `RolapDependencyTestingEvaluator` | state of the evaluation, search for facts |
@@ -207,7 +230,7 @@ Do not declare a function that depends on positions or on totals: `Head`,
 | `ResolvedFunCall`, `TupleValueCalc`, `RolapProfilingEvaluator` | wrap function calls; see through the wrapper |
 | `FunDef`, and the functions of the table above | `returnsOnlyCertainElements()` |
 | `FunUtil` | aggregates, sorts and `AND`/`OR`: elements without value, unknown ones, empty ones |
-| `BuiltinFunTable`, `ComparisonFunDef` (new) | arithmetic, division, comparisons with an empty value |
+| `BuiltinFunTable`, `ComparisonFunDef` | arithmetic, division, comparisons with an empty value |
 | `CaseTestFunDef`, `CaseMatchFunDef`, `IifFunDef`, `CoalesceEmptyFunDef`, `IsEmptyFunDef` | do not choose if the condition is undefined |
 | `TopBottomCountFunDef`, `TopBottomPercentSumFunDef`, `DrilldownLevelTopBottomFunDef`, `RankFunDef`, `OrderFunDef` | ranks with unknown keys; elements without facts take part |
 | `AggregateFunDef`, `AbstractAggregateFunDef`, `LinReg`, `GenerateFunDef`, `JavaFunDef`, `LastNonEmptyUdf`, `CrossJoinFunDef` | elements without value, results that are not a number, facts |
@@ -223,16 +246,16 @@ Do not declare a function that depends on positions or on totals: `Head`,
 | `UndefinedCellTest` | each rule on an example; SQL and memory give the same sets, with and without NON EMPTY; the number of SQL queries |
 | `UndefinedCellTableTest` | thousands of formulas: the unknown value is replaced by several known ones; a cell that is given as certain has to be the same for all of them, and an element of an axis has to be there for all of them |
 | `UndefinedFunctionTableTest` | the same for each function of the function table, each argument in turn being uncertain |
+| `RandomQuestionTest`, `RandomGroupTest` | random questions, compared with a program that reads all facts for each value |
 | `GranularityAttributeYamlRoundTripTest` | `granularity_attribute` |
 
 `UndefinedFunctionTableTest` reads the function table, so it calls a new
 function without any change to the test. It fails if it has no argument that suits the
 function: add one to `ARGUMENTS`, or a call to `SPECIAL_CALLS`.
 
-## After a rebase
+## When adding code
 
-1. Run the three `Undefined*` tests, then the whole suite with the setting off:
-   it has to give the same results as without this change.
+1. Run the three `Undefined*` tests.
 2. A new function needs nothing, unless it has to return more than an empty set.
 3. If a function builds its result out of a `Calc` that it recognizes by class
    (`instanceof X.CalcImpl`), use `isWrapperFor` and `unwrap` instead: the call
@@ -243,6 +266,3 @@ function: add one to `ARGUMENTS`, or a call to `SPECIAL_CALLS`.
    a set* has to go through `FunUtil.evaluateElement`, otherwise an element
    without value makes the whole set undefined. That is over-cautious, not
    wrong.
-6. Look at conflicts in `FunUtil`, `RolapEvaluator.evaluateCurrent` and
-   `RolapResult.executeStripe` with care: most of the change to existing code is
-   there.

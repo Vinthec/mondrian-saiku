@@ -1049,16 +1049,8 @@ public class VirtualCubeTest extends BatchTestCase {
             null,
             null);
 
-        // This test case does not actually reject the dimension constraint from
-        // an unrelated base cube. The reason is that the constraint contains an
-        // AllLevel member. Even though semantically constraining Cells using an
-        // non-existent dimension perhaps does not make sense; however, in the
-        // case where the constraint contains AllLevel member, the constraint
-        // can be considered "always true".
-        //
-        // See the next test case for a constraint that does not contain
-        // AllLevel member and hence cannot be satisfied. The cell should be
-        // empty.
+        // Customers have nothing to do with warehouses. Their count is known
+        // for all of these, but unknown for each, therefore for the group.
         testContext.assertQueryReturns(
             "with member [Warehouse].[x] as 'Aggregate([Warehouse].members)'\n"
             + "member [Measures].[foo] AS '([Warehouse].[x],[Measures].[Customer Count])'\n"
@@ -1067,7 +1059,7 @@ public class VirtualCubeTest extends BatchTestCase {
             + "{}\n"
             + "Axis #1:\n"
             + "{[Measures].[foo]}\n"
-            + "Row #0: 5,581\n");
+            + "Row #0: \n");
     }
 
     public void testBugMondrian322a() {

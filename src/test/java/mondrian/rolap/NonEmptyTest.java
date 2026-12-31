@@ -540,24 +540,27 @@ public class NonEmptyTest extends BatchTestCase {
             + "{[Store].[Stores].[USA].[WA].[Seattle].[Store 15]}\n"
             + "{[Store].[Stores].[USA].[WA].[Spokane].[Store 16]}\n"
             + "{[Store].[Stores].[USA].[WA].[Tacoma].[Store 17]}\n"
+            + "{[Store].[Stores].[USA].[WA].[Yakima].[Store 23]}\n"
             + "Row #0: 45,750.24\n"
-            + "Row #0: 43,479.86\n"
+            + "Row #0: 22,609.53\n"
             + "Row #1: 54,545.28\n"
-            + "Row #1: 43,479.86\n"
+            + "Row #1: 22,609.53\n"
             + "Row #2: 54,431.14\n"
-            + "Row #2: 43,479.86\n"
+            + "Row #2: 22,609.53\n"
             + "Row #3: 55,058.79\n"
-            + "Row #3: 43,479.86\n"
+            + "Row #3: 22,609.53\n"
             + "Row #4: 87,218.28\n"
-            + "Row #4: 43,479.86\n"
+            + "Row #4: 22,609.53\n"
             + "Row #5: 52,896.30\n"
-            + "Row #5: 43,479.86\n"
+            + "Row #5: 22,609.53\n"
             + "Row #6: 52,644.07\n"
-            + "Row #6: 43,479.86\n"
+            + "Row #6: 22,609.53\n"
             + "Row #7: 49,634.46\n"
-            + "Row #7: 43,479.86\n"
+            + "Row #7: 22,609.53\n"
             + "Row #8: 74,843.96\n"
-            + "Row #8: 43,479.86\n");
+            + "Row #8: 22,609.53\n"
+            + "Row #9: 24,329.23\n"
+            + "Row #9: 22,609.53\n");
     }
 
     public void testTopCountWithCalcMemberInSlicer() {
@@ -1357,7 +1360,7 @@ public class NonEmptyTest extends BatchTestCase {
             "select {[Measures].[Store Sales]} on columns,"
             + "  NON EMPTY TopCount("
             + "        CrossJoin([Customers].[All Customers].[USA].children, [Promotions].[Promotion Name].Members), "
-            + "        3, (3 * [Measures].[Store Sales]) - 100) ON ROWS"
+            + "        3, [Measures].[Store Sales]) ON ROWS"
             + " from [Sales] where ("
             + "  [Store].[All Stores].[USA].[CA].[San Francisco].[Store 14],"
             + "  [Time].[1997].[Q1].[1])";
@@ -1372,30 +1375,54 @@ public class NonEmptyTest extends BatchTestCase {
     }
 
     /**
-     * Checks that TopCount is executed natively with calculated member.
+     * Checks that TopCount is not executed natively with a calculated member,
+     * since SQL and MDX differ where one of the measures is empty, and that it
+     * returns the same members as if it were.
      */
-    public void testCmNativeTopCount() {
+    public void testCmTopCountIsNotNative() {
         final TestContext testContext = getTestContext();
-        switch (testContext.getDialect().getDatabaseProduct()) {
-        case INFOBRIGHT:
-            // Hits same Infobright bug as NamedSetTest.testNamedSetOnMember.
-            return;
-        }
-        String query =
+        propSaver.set(propSaver.props.EnableNativeTopCount, true);
+        checkNotNative(
+            testContext,
+            3,
             "with member [Measures].[Store Profit Rate] as '([Measures].[Store Sales]-[Measures].[Store Cost])/[Measures].[Store Cost]', format = '#.00%' "
             + "select {[Measures].[Store Sales]} on columns,"
             + "  NON EMPTY TopCount("
             + "        [Customers].[All Customers].[USA].children, "
             + "        3, [Measures].[Store Profit Rate] / 2) ON ROWS"
-            + " from [Sales]";
-
-        propSaver.set(propSaver.props.EnableNativeTopCount, true);
-
-        // Get a fresh connection; Otherwise the mondrian property setting
-        // is not refreshed for this parameter.
-        boolean requestFreshConnection = true;
-        checkNative(
-            testContext, 3, 3, query, null, requestFreshConnection);
+            + " from [Sales]",
+            "Axis #0:\n"
+            + "{}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Store Sales]}\n"
+            + "Axis #2:\n"
+            + "{[Customer].[Customers].[USA].[OR]}\n"
+            + "{[Customer].[Customers].[USA].[CA]}\n"
+            + "{[Customer].[Customers].[USA].[WA]}\n"
+            + "Row #0: 142,277.07\n"
+            + "Row #1: 159,167.84\n"
+            + "Row #2: 263,793.22\n");
+        checkNotNative(
+            testContext,
+            3,
+            "select {[Measures].[Store Sales]} on columns,"
+            + "  NON EMPTY TopCount("
+            + "        CrossJoin([Customers].[All Customers].[USA].children, [Promotions].[Promotion Name].Members), "
+            + "        3, (3 * [Measures].[Store Sales]) - 100) ON ROWS"
+            + " from [Sales] where ("
+            + "  [Store].[All Stores].[USA].[CA].[San Francisco].[Store 14],"
+            + "  [Time].[1997].[Q1].[1])",
+            "Axis #0:\n"
+            + "{[Store].[Stores].[USA].[CA].[San Francisco].[Store 14], [Time].[Time].[1997].[Q1].[1]}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Store Sales]}\n"
+            + "Axis #2:\n"
+            + "{[Customer].[Customers].[USA].[CA], [Promotion].[Promotions].[No Promotion]}\n"
+            + "{[Customer].[Customers].[USA].[CA], [Promotion].[Promotions].[Tip Top Savings]}\n"
+            + "{[Customer].[Customers].[USA].[CA], [Promotion].[Promotions].[Shelf Emptiers]}\n"
+            + "Row #0: 108.40\n"
+            + "Row #1: 66.34\n"
+            + "Row #2: 42.87\n");
     }
 
     public void testMeasureAndAggregateInSlicer() {
@@ -3788,24 +3815,27 @@ public class NonEmptyTest extends BatchTestCase {
             + "{[Store].[Stores].[USA].[WA].[Seattle].[Store 15]}\n"
             + "{[Store].[Stores].[USA].[WA].[Spokane].[Store 16]}\n"
             + "{[Store].[Stores].[USA].[WA].[Tacoma].[Store 17]}\n"
+            + "{[Store].[Stores].[USA].[WA].[Yakima].[Store 23]}\n"
             + "Row #0: 45,750.24\n"
-            + "Row #0: 43,479.86\n"
+            + "Row #0: 22,609.53\n"
             + "Row #1: 54,545.28\n"
-            + "Row #1: 43,479.86\n"
+            + "Row #1: 22,609.53\n"
             + "Row #2: 54,431.14\n"
-            + "Row #2: 43,479.86\n"
+            + "Row #2: 22,609.53\n"
             + "Row #3: 55,058.79\n"
-            + "Row #3: 43,479.86\n"
+            + "Row #3: 22,609.53\n"
             + "Row #4: 87,218.28\n"
-            + "Row #4: 43,479.86\n"
+            + "Row #4: 22,609.53\n"
             + "Row #5: 52,896.30\n"
-            + "Row #5: 43,479.86\n"
+            + "Row #5: 22,609.53\n"
             + "Row #6: 52,644.07\n"
-            + "Row #6: 43,479.86\n"
+            + "Row #6: 22,609.53\n"
             + "Row #7: 49,634.46\n"
-            + "Row #7: 43,479.86\n"
+            + "Row #7: 22,609.53\n"
             + "Row #8: 74,843.96\n"
-            + "Row #8: 43,479.86\n");
+            + "Row #8: 22,609.53\n"
+            + "Row #9: 24,329.23\n"
+            + "Row #9: 22,609.53\n");
     }
 
     public void testNonEmptyOnVirtualCubeWithNonJoiningDimension() {
@@ -3913,6 +3943,7 @@ public class NonEmptyTest extends BatchTestCase {
             + "Row #1: 266,773\n");
     }
 
+    /** Unit sales have facts, whatever the warehouse is. */
     public void testCrossjoinWithTwoDimensionsJoiningToOppositeBaseCubes() {
         assertQueryReturns(
             "with member [Measures].[vm] as 'ValidMeasure([Measures].[Unit Sales])'\n"
@@ -3922,9 +3953,87 @@ public class NonEmptyTest extends BatchTestCase {
             "Axis #0:\n"
             + "{}\n"
             + "Axis #1:\n"
+            + "{[Warehouse].[Warehouses].[USA].[CA].[Beverly Hills].[Big  Quality Warehouse], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[CA].[Beverly Hills].[Big  Quality Warehouse], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[CA].[Los Angeles].[Artesia Warehousing, Inc.], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[CA].[Los Angeles].[Artesia Warehousing, Inc.], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[CA].[San Diego].[Jorgensen Service Storage], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[CA].[San Diego].[Jorgensen Service Storage], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[CA].[San Francisco].[Food Service Storage, Inc.], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[CA].[San Francisco].[Food Service Storage, Inc.], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[OR].[Portland].[Quality Distribution, Inc.], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[OR].[Portland].[Quality Distribution, Inc.], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[OR].[Salem].[Treehouse Distribution], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[OR].[Salem].[Treehouse Distribution], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Bellingham].[Foster Products], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Bellingham].[Foster Products], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Bremerton].[Destination, Inc.], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Bremerton].[Destination, Inc.], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Seattle].[Quality Warehousing and Trucking], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Seattle].[Quality Warehousing and Trucking], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Spokane].[Jones International], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Spokane].[Jones International], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Tacoma].[Jorge Garcia, Inc.], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Tacoma].[Jorge Garcia, Inc.], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Walla Walla].[Valdez Warehousing], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Walla Walla].[Valdez Warehousing], [Customer].[Gender].[M]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Yakima].[Maddock Stored Foods], [Customer].[Gender].[F]}\n"
+            + "{[Warehouse].[Warehouses].[USA].[WA].[Yakima].[Maddock Stored Foods], [Customer].[Gender].[M]}\n"
             + "Axis #2:\n"
             + "{[Measures].[Units Shipped]}\n"
-            + "{[Measures].[vm]}\n");
+            + "{[Measures].[vm]}\n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #0: \n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n"
+            + "Row #1: 131,558\n"
+            + "Row #1: 135,215\n");
     }
 
     public void testCrossjoinWithOneDimensionThatDoesNotJoinToBothBaseCubes() {

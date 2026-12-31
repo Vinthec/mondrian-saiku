@@ -1380,85 +1380,29 @@ public class BuiltinFunTable extends FunTableImpl {
                 final DoubleCalc calc0 = compiler.compileDouble(call.getArg(0));
                 final DoubleCalc calc1 = compiler.compileDouble(call.getArg(1));
 
-                // If undefined cells are distinguished, a division by zero is
-                // undefined, whatever the numerator and the property
-                // NullDenominatorProducesNull; and null in the denominator
-                // counts as zero, as it does in an addition.
-                if (MondrianProperties.instance().DistinguishUndefinedCells
-                    .get())
-                {
-                    return new AbstractDoubleCalc(
-                        call, new Calc[] {calc0, calc1})
-                    {
-                        public double evaluateDouble(Evaluator evaluator) {
-                            // The denominator first: if it is zero then there
-                            // is no value, even if the numerator is unknown.
-                            final double v1 = calc1.evaluateDouble(evaluator);
-                            final boolean zero = v1 == DoubleNull || v1 == 0;
-                            if (zero) {
-                                evaluator.setUndefined();
-                            }
-                            final double v0 = calc0.evaluateDouble(evaluator);
-                            if (zero) {
-                                return DoubleNull;
-                            } else if (v0 == DoubleNull) {
-                                evaluator.setEmptyCounted();
-                                return 0;
-                            } else {
-                                return v0 / v1;
-                            }
+                // A division by zero is undefined, whatever the numerator; and
+                // null in the denominator counts as zero, as it does in an
+                // addition.
+                return new AbstractDoubleCalc(call, new Calc[] {calc0, calc1}) {
+                    public double evaluateDouble(Evaluator evaluator) {
+                        // The denominator first: if it is zero then there is no
+                        // value, even if the numerator is unknown.
+                        final double v1 = calc1.evaluateDouble(evaluator);
+                        final boolean zero = v1 == DoubleNull || v1 == 0;
+                        if (zero) {
+                            evaluator.setUndefined();
                         }
-                    };
-                }
-
-                final boolean isNullDenominatorProducesNull =
-                    MondrianProperties.instance().NullDenominatorProducesNull
-                        .get();
-
-                // If the mondrian property
-                //   mondrian.olap.NullOrZeroDenominatorProducesNull
-                // is false(default), Null in denominator with numeric numerator
-                // returns infinity. This is consistent with MSAS.
-                //
-                // If this property is true, Null or zero in denominator returns
-                // Null. This is only used by certain applications and does not
-                // conform to MSAS behavior.
-                if (!isNullDenominatorProducesNull) {
-                    return new AbstractDoubleCalc(
-                        call, new Calc[] {calc0, calc1})
-                    {
-                        public double evaluateDouble(Evaluator evaluator) {
-                            final double v0 = calc0.evaluateDouble(evaluator);
-                            final double v1 = calc1.evaluateDouble(evaluator);
-                            // Null in numerator always returns DoubleNull.
-                            //
-                            if (v0 == DoubleNull) {
-                                return DoubleNull;
-                            } else if (v1 == DoubleNull) {
-                                // Null only in denominator returns Infinity.
-                                return Double.POSITIVE_INFINITY;
-                            } else {
-                                return v0 / v1;
-                            }
+                        final double v0 = calc0.evaluateDouble(evaluator);
+                        if (zero) {
+                            return DoubleNull;
+                        } else if (v0 == DoubleNull) {
+                            evaluator.setEmptyCounted();
+                            return 0;
+                        } else {
+                            return v0 / v1;
                         }
-                    };
-                } else {
-                    return new AbstractDoubleCalc(
-                        call, new Calc[] {calc0, calc1})
-                    {
-                        public double evaluateDouble(Evaluator evaluator) {
-                            final double v0 = calc0.evaluateDouble(evaluator);
-                            final double v1 = calc1.evaluateDouble(evaluator);
-                            // Null in numerator or denominator returns
-                            // DoubleNull.
-                            if (v0 == DoubleNull || v1 == DoubleNull) {
-                                return DoubleNull;
-                            } else {
-                                return v0 / v1;
-                            }
-                        }
-                    };
-                }
+                    }
+                };
             }
         });
 

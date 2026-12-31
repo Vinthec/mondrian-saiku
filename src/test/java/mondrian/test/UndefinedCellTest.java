@@ -32,7 +32,7 @@ import java.util.*;
 /**
  * Test case for undefined cells, that is, cells that use a stored measure where
  * it has no meaning, or an operation that has no mathematical result. See
- * {@link mondrian.olap.MondrianProperties#DistinguishUndefinedCells}.
+ * {@link mondrian.olap.Undefined}.
  *
  * <p>In the cube of this test, [Unit Sales] is known by day and by customer,
  * whereas [Target] is known by month, and not by customer. [Balance] and [Large
@@ -221,11 +221,6 @@ public class UndefinedCellTest extends FoodMartTestCase {
 
     /** Dialect to use instead of that of the database, or null. */
     private Class<? extends Dialect> dialect;
-
-    protected void setUp() throws Exception {
-        super.setUp();
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, true);
-    }
 
     public TestContext getTestContext() {
         final TestContext testContext = getTestContext("", MONTHLY);
@@ -440,89 +435,34 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertEquals("", result.getCell(new int[] {1, 0}).getFormattedValue());
     }
 
-    /** If the property is not set, nothing changes. */
-    public void testPropertyNotSet() {
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, false);
-        final Cell cell = getTestContext().executeExprRaw(at(TARGET, DAY));
-        assertFalse(cell.isUndefined());
-        assertFalse(cell.isNull());
-        assertEmpty(at(TARGET, WOMEN));
-        assertSame(
-            at(SALES, DAY, WOMEN) + " - " + at(TARGET, DAY, WOMEN),
-            at(SALES, DAY, WOMEN));
-        assertSet(
-            "BottomCount({[Customer].[Gender].Members}, 1, " + TARGET + ")",
-            "F");
-
-        final String empty = at(SALES, CLOSED_DAY);
-        assertEmpty(empty + " / 1000");
-        assertEmpty(empty + " / 0");
-        assertEmpty("Avg({" + CLOSED_DAY + "}, " + SALES + ")");
-        assertEmpty(at("[Measures].[Average Units]", CLOSED_DAY));
-        final Object infinity =
-            getTestContext().executeExprRaw("1 / " + empty).getValue();
-        assertEquals(Double.POSITIVE_INFINITY, infinity);
-
-        // A comparison with an empty cell is false, whatever the operator.
-        for (String operator
-            : new String[] {"=", "<>", "<", "<=", ">", ">="})
-        {
-            for (String other : new String[] {"0", "5", empty}) {
-                assertValue(
-                    "Iif(" + empty + " " + operator + " " + other + ", 1, 2)",
-                    "2");
-            }
-        }
-
-        // An empty cell comes below all values.
-        final String days =
-            "{" + day(24) + ", " + day(8) + ", " + day(1) + "}";
-        assertSet("Order(" + days + ", " + BALANCE + ", BASC)", "8", "24", "1");
-        assertSet("Order(" + days + ", " + BALANCE + ", BDESC)", "1", "24", "8");
-        assertSet("BottomCount(" + days + ", 1, " + BALANCE + ")", "8");
-        assertValue("Rank(" + day(8) + ", " + days + ", " + BALANCE + ")", "3");
-        assertEquals(
-            join(POSITIVE_BALANCE, NEGATIVE_BALANCE),
-            names("TopCount(" + JUNE + ", 30, " + BALANCE + ")"));
-        assertEmpty("Mod(4, " + empty + ")");
-        assertEmpty("Log(" + empty + ")");
-    }
-
     // ~ Operations that have no result ---------------------------------------
 
     public void testDivision() {
         final String zero = "(" + at(SALES, DAY) + " - " + at(SALES, DAY) + ")";
         final String empty = at(SALES, CLOSED_DAY);
-        for (boolean nullDenominatorProducesNull
-            : new boolean[] {false, true})
-        {
-            propSaver.set(
-                propSaver.props.NullDenominatorProducesNull,
-                nullDenominatorProducesNull);
-            for (String numerator : new String[] {"5", "-5", zero, empty}) {
-                for (String denominator : new String[] {"0", zero, empty}) {
-                    assertNoValue(numerator + " / " + denominator);
-                }
+        for (String numerator : new String[] {"5", "-5", zero, empty}) {
+            for (String denominator : new String[] {"0", zero, empty}) {
+                assertNoValue(numerator + " / " + denominator);
             }
-            assertNoValue("1 + 5 / " + zero);
-            assertNoValue("Iif(5 / " + zero + " > 0, 1, 2)");
-            assertNoValue("Iif(NOT 5 / " + zero + " > 0, 1, 2)");
-            assertValue("CoalesceEmpty(5 / " + zero + ", 7)", "7");
-            assertValue("Iif(" + zero + " = 0, 7, 5 / " + zero + ")", "7");
-
-            // An empty numerator counts as zero.
-            assertValue(empty + " / 1000", "0");
-            assertValue(empty + " / " + at(SALES, DAY), "0");
-            assertValue("Iif(IsEmpty(" + empty + " / 1000), 1, 2)", "2");
-            assertValue(zero + " / 1000", "0");
-            assertUnknown(at(TARGET, DAY) + " / 1000");
-            // There is no result, whatever the target is;
-            assertNoValue(at(TARGET, DAY) + " / 0");
-            assertNoValue(at(TARGET, DAY) + " + 5 / 0");
-            assertNoValue("5 / 0 + " + at(TARGET, DAY));
-            // but it might be zero.
-            assertUnknown("5 / " + at(TARGET, DAY));
         }
+        assertNoValue("1 + 5 / " + zero);
+        assertNoValue("Iif(5 / " + zero + " > 0, 1, 2)");
+        assertNoValue("Iif(NOT 5 / " + zero + " > 0, 1, 2)");
+        assertValue("CoalesceEmpty(5 / " + zero + ", 7)", "7");
+        assertValue("Iif(" + zero + " = 0, 7, 5 / " + zero + ")", "7");
+
+        // An empty numerator counts as zero.
+        assertValue(empty + " / 1000", "0");
+        assertValue(empty + " / " + at(SALES, DAY), "0");
+        assertValue("Iif(IsEmpty(" + empty + " / 1000), 1, 2)", "2");
+        assertValue(zero + " / 1000", "0");
+        assertUnknown(at(TARGET, DAY) + " / 1000");
+        // There is no result, whatever the target is;
+        assertNoValue(at(TARGET, DAY) + " / 0");
+        assertNoValue(at(TARGET, DAY) + " + 5 / 0");
+        assertNoValue("5 / 0 + " + at(TARGET, DAY));
+        // but it might be zero.
+        assertUnknown("5 / " + at(TARGET, DAY));
     }
 
     public void testRateAndAverage() {
@@ -2136,13 +2076,8 @@ public class UndefinedCellTest extends FoodMartTestCase {
                 "with set [S] as Filter({" + DAY + "}, " + expression
                 + " > 1) select [S] on 0"})
             {
-                final int[] counts = new int[2];
-                for (int i = 0; i < 2; i++) {
-                    propSaver.set(
-                        propSaver.props.DistinguishUndefinedCells, i == 1);
-                    counts[i] = countSql(query + " from [Sales and Targets]");
-                }
-                assertEquals(query, counts[0], counts[1]);
+                assertEquals(
+                    query, 1, countSql(query + " from [Sales and Targets]"));
             }
         }
     }
@@ -2302,13 +2237,6 @@ public class UndefinedCellTest extends FoodMartTestCase {
             assertPercent(oneOpen, "1", SALES, "24", "8, 9, 24");
             assertPercent(closed, "0", SALES, "", "");
         }
-        // As before if the property is not set: an empty value is a tiny
-        // number, and 0 / 0 is less than any percentage.
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, false);
-        assertPercent(closed, "1", SALES, "8", "8");
-        assertPercent(closed, "50", SALES, "8, 9", "8, 9");
-        assertPercent(
-            "{" + day(1) + ", " + day(24) + "}", "1", zero, "1, 24", "1, 24");
     }
 
     /** Checks TopPercent and BottomPercent, with and without NON EMPTY. */
@@ -2387,7 +2315,7 @@ public class UndefinedCellTest extends FoodMartTestCase {
     // ~ Unrelated dimensions -------------------------------------------------
 
     /** The author of the schema may say that unrelated dimensions do not
-     * matter. This has the same effect as before. */
+     * matter. */
     public void testIgnoreUnrelatedDimensions() {
         final TestContext context =
             getTestContext("ignoreUnrelatedDimensions='true'", MONTHLY);
@@ -2395,22 +2323,18 @@ public class UndefinedCellTest extends FoodMartTestCase {
             propSaver.set(
                 propSaver.props.IgnoreMeasureForNonJoiningDimension,
                 ignoreMeasure);
-            for (String expression : new String[] {
-                at(TARGET, WOMEN),
-                "Aggregate({[Customer].[Gender].[Gender].Members}, "
-                + TARGET + ")"})
-            {
-                // same as if undefined cells were not distinguished
-                propSaver.set(
-                    propSaver.props.DistinguishUndefinedCells, false);
-                final Object expected =
-                    context.executeExprRaw(expression).getValue();
-                propSaver.set(
-                    propSaver.props.DistinguishUndefinedCells, true);
-                final Cell cell = context.executeExprRaw(expression);
-                assertFalse(expression, cell.isUndefined());
-                assertEquals(expression, expected, cell.getValue());
-            }
+            final Object target = context.executeExprRaw(TARGET).getValue();
+            final Cell ofWomen = context.executeExprRaw(at(TARGET, WOMEN));
+            assertFalse(ofWomen.isUndefined());
+            // No fact is attached to a gender, unless the property tells to
+            // look at the facts of all customers.
+            assertEquals(ignoreMeasure ? target : null, ofWomen.getValue());
+            final Cell ofGenders =
+                context.executeExprRaw(
+                    "Aggregate({[Customer].[Gender].[Gender].Members}, "
+                    + TARGET + ")");
+            assertFalse(ofGenders.isUndefined());
+            assertEquals(target, ofGenders.getValue());
             // The time dimension is related, but not at this level.
             assertTrue(
                 context.executeExprRaw(at(TARGET, DAY)).isUndefined());
@@ -2425,17 +2349,14 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertUnknown("Sum({" + WOMEN + "}, " + TARGET + ")");
         assertUnknown(at(TARGET, DAY));
 
-        // Where nothing is undefined, same as if undefined cells were not
-        // distinguished.
-        final String expression =
-            "Aggregate({[Customer].[Gender].[All Gender]}, " + TARGET + ")";
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, false);
-        final Object expected =
-            getTestContext().executeExprRaw(expression).getValue();
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, true);
-        final Cell cell = getTestContext().executeExprRaw(expression);
+        // The target is known for all genders. The property leaves out members of
+        // a dimension that it does not depend on, this one included.
+        final Cell cell =
+            getTestContext().executeExprRaw(
+                "Aggregate({[Customer].[Gender].[All Gender]}, " + TARGET
+                + ")");
         assertFalse(cell.isUndefined());
-        assertEquals(expected, cell.getValue());
+        assertNull(cell.getValue());
     }
 
     /** ValidMeasure moves unrelated dimensions of the context, and no other, to

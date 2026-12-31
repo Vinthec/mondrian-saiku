@@ -282,7 +282,7 @@ public class IgnoreUnrelatedDimensionsTest extends FoodMartTestCase {
             + "{[Education Level].[Education Level].[High School Degree], [Warehouse].[Warehouse].[USA].[CA]}\n"
             + "Axis #1:\n"
             + "{[Measures].[bothCubes]}\n"
-            + "Row #0: 157,936\n");
+            + "Row #0: \n");
     }
 
     public void testNonJoiningDimWithMeasureInCompoundSlicer() {

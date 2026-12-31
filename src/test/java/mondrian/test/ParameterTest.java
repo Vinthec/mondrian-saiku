@@ -154,7 +154,7 @@ public class ParameterTest extends FoodMartTestCase {
             "foo", null);
         getTestContext().assertParameterizedExprReturns(
             "Parameter('foo', STRING, 'default') = ''",
-            "false",
+            "true",
             "foo", null);
     }
 

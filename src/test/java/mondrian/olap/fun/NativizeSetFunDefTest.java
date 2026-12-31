@@ -1331,8 +1331,9 @@ public class NativizeSetFunDefTest extends BatchTestCase {
             + ")) on 0 from sales");
     }
 
-    public void testLeafMembersOfParentChildDimensionAreNativelyEvaluated() {
-        checkNative(
+    /** The salary is not known for a store, see {@link Undefined}. */
+    public void testLeafMembersOfParentChildDimensionAreNotNativelyEvaluated() {
+        checkNotNative(
             "SELECT"
             + " NON EMPTY "
             + "NativizeSet(Crossjoin("

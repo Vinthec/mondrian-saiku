@@ -74,9 +74,6 @@ public interface Cell {
      * as is an empty cell; but a cell where there are merely no fact rows is
      * not undefined.
      *
-     * <p>Always null unless
-     * {@link MondrianProperties#DistinguishUndefinedCells} is set.
-     *
      * @return Reason, or null if the cell is not undefined
      */
     default Undefined getUndefined() {

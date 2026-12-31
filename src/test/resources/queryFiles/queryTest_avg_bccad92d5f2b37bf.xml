@@ -79,12 +79,12 @@ FROM [Sales]</mdxQuery>
             <drow>
                 <cell>#Missing</cell>
                 <cell>#Missing</cell>
-                <cell>#Missing</cell>
+                <cell>0.0</cell>
             </drow>
             <drow>
                 <cell>#Missing</cell>
                 <cell>#Missing</cell>
-                <cell>#Missing</cell>
+                <cell>0.0</cell>
             </drow>
             <drow>
                 <cell>901.0</cell>

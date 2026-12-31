@@ -392,9 +392,7 @@ public abstract class LinReg extends FunDefBase {
         }
         SetWrapper[] sws;
         try {
-            sws =
-                evaluateSet(
-                    evaluator, members, new DoubleCalc[] {yCalc, xCalc});
+            sws = evaluatePairs(evaluator, members, yCalc, xCalc);
         } finally {
             evaluator.restore(savepoint);
         }
@@ -434,17 +432,8 @@ public abstract class LinReg extends FunDefBase {
         Iterator ityf = yfs.iterator();
         while (ity.hasNext()) {
             // Get next data point
-            Double dy = (Double) ity.next();
-            if (dy == null) {
-                continue;
-            }
-            Double dyf = (Double) ityf.next();
-            if (dyf == null) {
-                continue;
-            }
-
-            double y = dy.doubleValue();
-            double yf = dyf.doubleValue();
+            double y = (Double) ity.next();
+            double yf = (Double) ityf.next();
 
             // Calculate error in forecast, and update sums appropriately
 
@@ -490,17 +479,8 @@ public abstract class LinReg extends FunDefBase {
         ityf = yfs.iterator();
         while (ity.hasNext()) {
             // Get next data point
-            Double dy = (Double) ity.next();
-            if (dy == null) {
-                continue;
-            }
-            Double dyf = (Double) ityf.next();
-            if (dyf == null) {
-                continue;
-            }
-
-            double y = dy.doubleValue();
-            double yf = dyf.doubleValue();
+            double y = (Double) ity.next();
+            double yf = (Double) ityf.next();
 
             double error = yf - y;
             SSE += (error - MSE) * (error - MSE);
@@ -518,7 +498,7 @@ public abstract class LinReg extends FunDefBase {
 
     public static LinReg.Value linearReg(List xlist, List ylist) {
         // y and x have same number of points
-        int size = ylist.size();
+        int n = ylist.size();
         double sumX = 0.0;
         double sumY = 0.0;
         double sumXX = 0.0;
@@ -526,16 +506,9 @@ public abstract class LinReg extends FunDefBase {
 
         debug("LinReg.linearReg", "ylist.size()=" + ylist.size());
         debug("LinReg.linearReg", "xlist.size()=" + xlist.size());
-        int n = 0;
-        for (int i = 0; i < size; i++) {
-            Object yo = ylist.get(i);
-            Object xo = xlist.get(i);
-            if ((yo == null) || (xo == null)) {
-                continue;
-            }
-            n++;
-            double y = ((Double) yo).doubleValue();
-            double x = ((Double) xo).doubleValue();
+        for (int i = 0; i < n; i++) {
+            double y = (Double) ylist.get(i);
+            double x = (Double) xlist.get(i);
 
             debug("LinReg.linearReg", " " + i + " (" + x + "," + y + ")");
             sumX += x;
@@ -569,17 +542,9 @@ public abstract class LinReg extends FunDefBase {
 
         Iterator it = value.xs.iterator();
         while (it.hasNext()) {
-            Double d = (Double) it.next();
-            // If the value is missing we still must put a place
-            // holder in the y axis, otherwise there is a discontinuity
-            // between the data and the fit.
-            if (d == null) {
-                yfs.add(null);
-            } else {
-                double x = d.doubleValue();
-                double yf = value.intercept + value.slope * x;
-                yfs.add(new Double(yf));
-            }
+            double x = (Double) it.next();
+            double yf = value.intercept + value.slope * x;
+            yfs.add(new Double(yf));
         }
 
         return yfs;

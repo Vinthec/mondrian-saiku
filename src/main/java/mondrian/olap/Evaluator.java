@@ -473,9 +473,6 @@ public interface Evaluator {
      * {@link #evaluateApart(Supplier)}. The expression still returns something,
      * null for instance, but that does not matter.
      *
-     * <p>Has no effect unless
-     * {@link MondrianProperties#DistinguishUndefinedCells} is set.
-     *
      * @param reason Why the expression is undefined; combined with the reasons
      *   recorded so far
      */
@@ -498,9 +495,8 @@ public interface Evaluator {
      * Returns why the expression being evaluated is undefined.
      *
      * <p>As long as cells have to be loaded, no expression is undefined,
-     * because the values are not the actual ones. The evaluation goes on, as it
-     * would if {@link MondrianProperties#DistinguishUndefinedCells} were not
-     * set, in order to find all cells to load.
+     * because the values are not the actual ones. The evaluation goes on, in
+     * order to find all cells to load.
      *
      * @return Reason, or null if the expression is defined so far
      */

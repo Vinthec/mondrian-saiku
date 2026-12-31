@@ -691,18 +691,15 @@ public class FilterTest extends BatchTestCase {
     }
 
     /**
-     * Executes a Filter() whose condition contains a calculated member.
+     * Executes a Filter() whose condition contains a calculated member. A
+     * division has no value if it is by zero, which SQL does not tell.
      */
-    public void testCmNativeFilter() {
+    public void testCmFilterIsNotNative() {
         propSaver.set(propSaver.props.ExpandNonNative, false);
         propSaver.set(propSaver.props.EnableNativeFilter, true);
 
-        // Get a fresh connection; Otherwise the mondrian property setting
-        // is not refreshed for this parameter.
-        boolean requestFreshConnection = true;
-        checkNative(
+        checkNotNative(
             getTestContext(),
-            0,
             8,
             "with member [Measures].[Rendite] as '([Measures].[Store Sales] - [Measures].[Store Cost]) / [Measures].[Store Cost]' "
             + "select NON EMPTY {[Measures].[Unit Sales], [Measures].[Store Cost], [Measures].[Rendite], [Measures].[Store Sales]} ON COLUMNS, "
@@ -756,8 +753,7 @@ public class FilterTest extends BatchTestCase {
             + "Row #7: 46\n"
             + "Row #7: 28.34\n"
             + "Row #7: 1.81\n"
-            + "Row #7: 79.58\n",
-            requestFreshConnection);
+            + "Row #7: 79.58\n");
     }
 
     public void testNonNativeFilterWithNullMeasure() {
@@ -914,7 +910,6 @@ public class FilterTest extends BatchTestCase {
         propSaver.set(propSaver.props.DisableCaching, false);
         propSaver.set(propSaver.props.EnableNativeNonEmpty, true);
         propSaver.set(propSaver.props.CompareSiblingsByOrderKey, true);
-        propSaver.set(propSaver.props.NullDenominatorProducesNull, true);
         propSaver.set(propSaver.props.ExpandNonNative, true);
         propSaver.set(propSaver.props.EnableNativeFilter, true);
         // With bug MONDRIAN-706, would generate

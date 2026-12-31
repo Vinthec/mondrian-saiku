@@ -61,17 +61,13 @@ public class RolapNativeRegistry extends RolapNative {
 
         // SQL has no notion of an undefined cell. If the function may encounter
         // one, evaluate it in memory.
-        if (evaluator.root.distinguishUndefined
-            && rn.dependsOnValues()
-            && mightBeUndefinedOperation(args))
-        {
+        if (rn.dependsOnValues() && mightBeUndefinedOperation(args)) {
             return null;
         }
 
         NativeEvaluator ne = rn.createEvaluator(evaluator, fun, args);
 
         if (ne != null
-            && evaluator.root.distinguishUndefined
             && mightReadUndefinedCell(
                 evaluator, args,
                 ((RolapNativeSet.SetEvaluator) ne).getLevels()))

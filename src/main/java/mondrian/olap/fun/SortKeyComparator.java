@@ -21,14 +21,12 @@ import java.util.Comparator;
  * <p>Undefined values come last, whether the order is ascending or descending:
  * an undefined value has no rank, and must not precede one that has.
  *
- * <p>If {@link MondrianProperties#DistinguishUndefinedCells} is set, an empty
- * value counts as zero or as the empty string, as it does in a comparison. So
- * it comes after negative values and before positive ones, and ties with zero:
- * whatever breaks a tie applies, and both have the same rank.
+ * <p>An empty value counts as zero or as the empty string, as it does in a
+ * comparison. So it comes after negative values and before positive ones, and
+ * ties with zero: whatever breaks a tie applies, and both have the same rank.
  */
 class SortKeyComparator implements Comparator<Object> {
     private final boolean desc;
-    private final boolean emptyCounts = ComparisonFunDef.isEmptyCounted();
 
     /**
      * Creates a SortKeyComparator.
@@ -45,14 +43,8 @@ class SortKeyComparator implements Comparator<Object> {
         if (undefined0 || undefined1) {
             return Boolean.compare(undefined0, undefined1);
         }
-        final Object v0 =
-            emptyCounts
-                ? ComparisonFunDef.countEmpty(value0, value1)
-                : value0;
-        final Object v1 =
-            emptyCounts
-                ? ComparisonFunDef.countEmpty(value1, value0)
-                : value1;
+        final Object v0 = ComparisonFunDef.countEmpty(value0, value1);
+        final Object v1 = ComparisonFunDef.countEmpty(value1, value0);
         return desc
             ? FunUtil.compareValues(v1, v0)
             : FunUtil.compareValues(v0, v1);

@@ -172,8 +172,6 @@ public abstract class RolapAggregator
      * Returns whether the aggregate of no facts has no value: there is no
      * average, minimum, maximum or median of nothing, whereas the sum or the
      * count of nothing is zero.
-     *
-     * @see mondrian.olap.MondrianProperties#DistinguishUndefinedCells
      */
     public boolean isUndefinedIfNoValue() {
         return this == Avg

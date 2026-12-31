@@ -19,10 +19,8 @@ import mondrian.olap.*;
  * comparison, in <code>CASE</code>, and in a sort (see
  * {@link SortKeyComparator}).
  *
- * <p>If {@link MondrianProperties#DistinguishUndefinedCells} is set, an empty
- * operand counts as zero if operands are numbers, and as the empty string if
- * they are strings; two empty operands are equal. If the property is not set, a
- * comparison is false if an operand is empty.
+ * <p>An empty operand counts as zero if operands are numbers, and as the empty
+ * string if they are strings; two empty operands are equal.
  */
 public class ComparisonFunDef extends FunDefBase {
     /** What an empty value counts as among numbers. */
@@ -70,7 +68,6 @@ public class ComparisonFunDef extends FunDefBase {
         private final Operator operator;
         private final DoubleCalc calc0;
         private final DoubleCalc calc1;
-        private final boolean emptyCounts = isEmptyCounted();
 
         NumberComparisonCalc(
             Exp exp, Operator operator, DoubleCalc calc0, DoubleCalc calc1)
@@ -88,8 +85,7 @@ public class ComparisonFunDef extends FunDefBase {
         public boolean evaluateBoolean(Evaluator evaluator) {
             return operator.holds(
                 calc0.evaluateDouble(evaluator),
-                calc1.evaluateDouble(evaluator),
-                emptyCounts);
+                calc1.evaluateDouble(evaluator));
         }
     }
 
@@ -98,7 +94,6 @@ public class ComparisonFunDef extends FunDefBase {
         private final Operator operator;
         private final StringCalc calc0;
         private final StringCalc calc1;
-        private final boolean emptyCounts = isEmptyCounted();
 
         StringComparisonCalc(
             Exp exp, Operator operator, StringCalc calc0, StringCalc calc1)
@@ -116,17 +111,8 @@ public class ComparisonFunDef extends FunDefBase {
         public boolean evaluateBoolean(Evaluator evaluator) {
             return operator.holds(
                 calc0.evaluateString(evaluator),
-                calc1.evaluateString(evaluator),
-                emptyCounts);
+                calc1.evaluateString(evaluator));
         }
-    }
-
-    /**
-     * Returns whether an empty operand counts as zero or as the empty string,
-     * as opposed to making any comparison false.
-     */
-    static boolean isEmptyCounted() {
-        return MondrianProperties.instance().DistinguishUndefinedCells.get();
     }
 
     /**
@@ -153,8 +139,7 @@ public class ComparisonFunDef extends FunDefBase {
     }
 
     /**
-     * Returns whether two values are equal in the sense of the "=" operator,
-     * when empty values count.
+     * Returns whether two values are equal in the sense of the "=" operator.
      *
      * @param value0 First value; null if empty
      * @param value1 Second value; null if empty
@@ -165,7 +150,7 @@ public class ComparisonFunDef extends FunDefBase {
         final Object v1 = countEmpty(value1, value0);
         if (v0 instanceof Number && v1 instanceof Number) {
             return Operator.EQ.holds(
-                ((Number) v0).doubleValue(), ((Number) v1).doubleValue(), true);
+                ((Number) v0).doubleValue(), ((Number) v1).doubleValue());
         }
         return !Util.isNull(v0) && v0.equals(v1);
     }
@@ -246,20 +231,14 @@ public class ComparisonFunDef extends FunDefBase {
          *
          * @param v0 First operand; {@link FunUtil#DoubleNull} if empty
          * @param v1 Second operand; {@link FunUtil#DoubleNull} if empty
-         * @param emptyCounts Whether an empty operand counts as zero
          * @return Whether the operator holds
          */
-        public boolean holds(double v0, double v1, boolean emptyCounts) {
+        public boolean holds(double v0, double v1) {
             if (Double.isNaN(v0) || Double.isNaN(v1)) {
                 return BooleanNull;
             }
-            if (v0 == DoubleNull || v1 == DoubleNull) {
-                if (!emptyCounts) {
-                    return BooleanNull;
-                }
-                v0 = v0 == DoubleNull ? EMPTY_NUMBER : v0;
-                v1 = v1 == DoubleNull ? EMPTY_NUMBER : v1;
-            }
+            v0 = v0 == DoubleNull ? EMPTY_NUMBER : v0;
+            v1 = v1 == DoubleNull ? EMPTY_NUMBER : v1;
             // Not Double.compare, which tells -0 from 0.
             return accepts(v0 < v1 ? -1 : v0 > v1 ? 1 : 0);
         }
@@ -269,17 +248,11 @@ public class ComparisonFunDef extends FunDefBase {
          *
          * @param s0 First operand; null if empty
          * @param s1 Second operand; null if empty
-         * @param emptyCounts Whether an empty operand counts as the empty string
          * @return Whether the operator holds
          */
-        boolean holds(String s0, String s1, boolean emptyCounts) {
-            if (s0 == null || s1 == null) {
-                if (!emptyCounts) {
-                    return BooleanNull;
-                }
-                s0 = s0 == null ? EMPTY_STRING : s0;
-                s1 = s1 == null ? EMPTY_STRING : s1;
-            }
+        boolean holds(String s0, String s1) {
+            s0 = s0 == null ? EMPTY_STRING : s0;
+            s1 = s1 == null ? EMPTY_STRING : s1;
             return accepts(s0.compareTo(s1));
         }
     }

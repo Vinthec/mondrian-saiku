@@ -52,11 +52,6 @@ public class UndefinedCellTableTest extends FoodMartTestCase {
 
     private final UndefinedCellTest cube = new UndefinedCellTest();
 
-    protected void setUp() throws Exception {
-        super.setUp();
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, true);
-    }
-
     public TestContext getTestContext() {
         return cube.getTestContext();
     }

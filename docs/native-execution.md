@@ -23,7 +23,7 @@ fallbacks.
 | `NonEmptyCrossJoin(S1, S2)` | yes | `mondrian.native.crossjoin.enable` |
 | `CrossJoin(S1, S2)` under `NON EMPTY` | yes | `mondrian.native.crossjoin.enable` |
 | `Filter(S, expr)` | yes | `mondrian.native.filter.enable` |
-| `TopCount(S, n, key)` / `BottomCount(...)` | yes | `mondrian.native.topcount.enable` |
+| `TopCount(S, n, key)` | yes, if `key` is a stored measure | `mondrian.native.topcount.enable` |
 | `NON EMPTY level.Members` / `NON EMPTY member.Children` | yes | `mondrian.native.nonempty.enable` |
 | `Hierarchize(...)` | **no** | (interpreted) |
 | `Order(...)` (without limit) | **no** | (interpreted) |
@@ -84,8 +84,11 @@ Filter([Customer].[State].Members, [Measures].[Unit Sales] > 1000)
 **Engages when:**
 
 - the set argument translates to a valid level/hierarchy crossjoin args, AND
-- the filter expression compiles to SQL via `RolapNativeSql` (measures,
-  numeric / boolean comparisons, basic arithmetic), AND
+- the filter expression compiles to SQL via `RolapNativeSql`: comparisons of a
+  stored measure with a number, `NOT IsEmpty`, `MATCHES`, `AND`, `OR`, `NOT`, AND
+- the condition is false where the measure is empty, that is, zero. SQL returns
+  no row there: `[Unit Sales] < 10` has to keep the members without facts, which
+  only memory is able to do (see [Undefined cells](undefined-cells.md)), AND
 - the evaluator context has no calculated members, AND
 - valid fact-table join path.
 
@@ -107,19 +110,26 @@ the `HAVING` clause Mondrian emitted, this is the first place to look.
 
 ```mdx
 TopCount([Product].[Product Family].Members, 3, [Measures].[Store Sales])
-BottomCount([Product].[Product Family].Members, 3, [Measures].[Store Sales])
 ```
 
 **Engages when:**
 
-- exactly 2 or 3 arguments, AND
+- exactly 3 arguments, AND
 - the count is a **literal integer** (not a calculated expression), AND
-- the order-by expression (if any) compiles to SQL.
+- the order-by expression is a numeric stored measure, not a formula.
+
+The statement returns the members whose value is positive. If there are fewer
+than `n`, those without facts, which count as zero, are part of the result, and
+the set is evaluated in memory.
 
 **Bails out when:**
 
 - count is non-literal (e.g. `TopCount(set, [Measures].[N], ...)`), or
-- order-by references something not rewritable to SQL.
+- order-by is a formula: `[Store Sales] - [Store Cost]` is NULL in SQL if either
+  is empty, but not in MDX.
+
+`BottomCount` is always evaluated in memory: members without facts might come
+first.
 
 **Disable:** `mondrian.native.topcount.enable=false`
 
@@ -195,7 +205,7 @@ Set in `mondrian.properties` or via `-D...` JVM args.
 | --- | --- | --- |
 | `mondrian.native.crossjoin.enable` | `true` | `NonEmptyCrossJoin`, `CrossJoin` under `NON EMPTY` |
 | `mondrian.native.filter.enable` | `true` | `Filter(...)` |
-| `mondrian.native.topcount.enable` | `true` | `TopCount`, `BottomCount` |
+| `mondrian.native.topcount.enable` | `true` | `TopCount` |
 | `mondrian.native.nonempty.enable` | `true` | `NON EMPTY level.Members`, `member.Children`, `member.Descendants` |
 | `mondrian.native.ExpandNonNative` | `false` | When `true`, expands nested natives even if one child fails — useful for debugging when one bail-out is killing the whole chain. |
 | `mondrian.native.unsupported.alert` | `OFF` | `WARN` or `ERROR` to surface bail-outs in the log. |

@@ -372,7 +372,7 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             + "{[Measures].[Customer Count]}\n"
             + "Axis #2:\n"
             + "{[Warehouse].[Warehouse].[X]}\n"
-            + "Row #0: 5,581\n");
+            + "Row #0: \n");
     }
 
     public void testCrossJoinOfJoiningAndNonJoiningDimensionWithAllMember() {
@@ -388,7 +388,7 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             + "{[Measures].[Customer Count]}\n"
             + "Axis #2:\n"
             + "{[Warehouse].[Warehouse].[X]}\n"
-            + "Row #0: 5,581\n");
+            + "Row #0: \n");
 
         assertQueryReturns(
             "WITH MEMBER WAREHOUSE.X AS "

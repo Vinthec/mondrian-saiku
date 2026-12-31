@@ -47,7 +47,7 @@ public class IgnoreMeasureForNonJoiningDimensionInAggregationTest
             + "{[Measures].[Total Sales]}\n"
             + "Axis #2:\n"
             + "{[Product].[Products].[x]}\n"
-            + "Row #0: 7,913,333.82\n");
+            + "Row #0: \n");
     }
 
     public void testNonJoiningDimsWhenAggFunctionIsUsedOrNotUsed() {
@@ -275,7 +275,10 @@ public class IgnoreMeasureForNonJoiningDimensionInAggregationTest
             "Axis #0:\n"
             + "{}\n"
             + "Axis #1:\n"
-            + "Axis #2:\n");
+            + "{[Measures].[Warehouse Sales]}\n"
+            + "Axis #2:\n"
+            + "{[Product].[Products].[x]}\n"
+            + "Row #0: \n");
     }
 
     public void testShouldTotalAMeasureWithAllJoiningDimensions() {
@@ -305,7 +308,10 @@ public class IgnoreMeasureForNonJoiningDimensionInAggregationTest
             "Axis #0:\n"
             + "{}\n"
             + "Axis #1:\n"
-            + "Axis #2:\n");
+            + "{[Measures].[Warehouse Sales]}\n"
+            + "Axis #2:\n"
+            + "{[Customer].[Gender].[x]}\n"
+            + "Row #0: \n");
     }
 
     // base cube is null for calc measure

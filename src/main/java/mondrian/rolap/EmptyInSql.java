@@ -14,9 +14,9 @@ import mondrian.olap.fun.ComparisonFunDef;
  * Decides whether an expression that {@link RolapNativeSql} can translate means
  * the same in SQL where measures are empty.
  *
- * <p>In MDX, if {@link MondrianProperties#DistinguishUndefinedCells} is set, an
- * empty measure counts as zero in a comparison and in a sort. In SQL, it is
- * NULL; and a member that has no facts is not even a row of the query.
+ * <p>In MDX, an empty measure counts as zero in a comparison and in a sort. In
+ * SQL, it is NULL; and a member that has no facts is not even a row of the
+ * query.
  *
  * <p>Errs on the side of caution: an expression that is not recognized has to
  * be evaluated in memory.
@@ -143,8 +143,7 @@ class EmptyInSql {
             final boolean holds =
                 operator.holds(
                     number0 ? toDouble(exp0) : 0d,
-                    number1 ? toDouble(exp1) : 0d,
-                    true);
+                    number1 ? toDouble(exp1) : 0d);
             return holds == negated ? Outcome.SAME : Outcome.MIGHT_DIFFER;
         }
         // For example, if one of two measures is empty then the outcome

@@ -61,7 +61,6 @@ class CaseMatchFunDef extends FunDefBase {
             : ConstantCalc.constantNull(call.getType());
         calcList.add(defaultCalc);
         final Calc[] calcs = calcList.toArray(new Calc[calcList.size()]);
-        final boolean emptyCounts = ComparisonFunDef.isEmptyCounted();
 
         return new GenericCalc(call) {
             public Object evaluate(Evaluator evaluator) {
@@ -74,10 +73,7 @@ class CaseMatchFunDef extends FunDefBase {
                     if (evaluator.getUndefined() != null) {
                         return null;
                     }
-                    if (emptyCounts
-                        ? ComparisonFunDef.areEqual(match, value)
-                        : match.equals(value))
-                    {
+                    if (ComparisonFunDef.areEqual(match, value)) {
                         return exprCalcs[i].evaluate(evaluator);
                     }
                 }

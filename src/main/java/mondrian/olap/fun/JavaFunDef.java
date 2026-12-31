@@ -329,7 +329,6 @@ public class JavaFunDef extends FunDefBase {
     private static class JavaMethodCalc extends GenericCalc {
         private final Method method;
         private final Object[] args;
-        private final boolean distinguishUndefined;
         /** What each argument counts as if it is empty; null if nothing. */
         private final Object[] zeros;
 
@@ -346,8 +345,6 @@ public class JavaFunDef extends FunDefBase {
             super(call, calcs);
             this.method = method;
             this.args = new Object[calcs.length];
-            this.distinguishUndefined =
-                MondrianProperties.instance().DistinguishUndefinedCells.get();
             this.zeros = new Object[calcs.length];
             for (int i = 0; i < zeros.length; i++) {
                 zeros[i] = zero(method.getParameterTypes()[i], call.getArg(i));
@@ -385,26 +382,21 @@ public class JavaFunDef extends FunDefBase {
         /**
          * {@inheritDoc}
          *
-         * <p>A function of an empty argument is empty. But if undefined cells
-         * are distinguished, it is undefined if it has no mathematical result
-         * when empty arguments count as zero: like "4 / 0" and "4 / NULL",
-         * "Mod(4, 0)" and "Mod(4, NULL)" are undefined.
+         * <p>A function of an empty argument is empty. But it is undefined if it
+         * has no mathematical result when empty arguments count as zero: like
+         * "4 / 0" and "4 / NULL", "Mod(4, 0)" and "Mod(4, NULL)" are undefined.
          */
         public Object evaluate(Evaluator evaluator) {
             final Calc[] calcs = getCalcs();
             boolean empty = false;
             boolean canInvoke = true;
             for (int i = 0; i < args.length; i++) {
+                // Evaluate all arguments: the next may be undefined.
                 args[i] = calcs[i].evaluate(evaluator);
-                if (distinguishUndefined) {
-                    // Evaluate all arguments: the next may be undefined.
-                    if (Util.isNull(args[i])) {
-                        empty = true;
-                        args[i] = zeros[i];
-                        canInvoke &= args[i] != null;
-                    }
-                } else if (args[i] == null) {
-                    return nullValue;
+                if (Util.isNull(args[i])) {
+                    empty = true;
+                    args[i] = zeros[i];
+                    canInvoke &= args[i] != null;
                 }
             }
             if (!canInvoke) {
@@ -417,9 +409,7 @@ public class JavaFunDef extends FunDefBase {
             } catch (IllegalAccessException e) {
                 throw newEvalException(e);
             } catch (InvocationTargetException e) {
-                if (distinguishUndefined
-                    && e.getCause() instanceof ArithmeticException)
-                {
+                if (e.getCause() instanceof ArithmeticException) {
                     // no mathematical result, for example "Mod(4, 0)"
                     evaluator.setUndefined();
                     return nullValue;

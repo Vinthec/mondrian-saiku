@@ -38,11 +38,6 @@ public class OriginalEngineTest {
         original = new OriginalEngine();
     }
 
-    @BeforeEach
-    public void setUp() {
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, true);
-    }
-
     @AfterEach
     public void tearDown() {
         propSaver.reset();

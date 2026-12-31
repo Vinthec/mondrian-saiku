@@ -4238,12 +4238,11 @@ PARENT&#160;&#160;&#160;&#160;CHILD&#160;&#160;&#160;&#160;DISTANCE<br/>
                 granularity attribute is 'Month'.</p>
 
                 <p>It does not affect how tables are joined. It tells where the
-                measures are undefined, if the property
-                'mondrian.olap.DistinguishUndefinedCells' is set: at every
-                attribute that cannot be deduced from this one. An attribute can
-                be deduced from another if it is above it in a hierarchy, if it
-                is one of its properties, or if its key columns are part of the
-                other's key.</p>
+                measures are undefined: at every attribute that cannot be
+                deduced from this one. An attribute can be deduced from another
+                if it is above it in a hierarchy, if it is one of its
+                properties, or if its key columns are part of the other's
+                key.</p>
             </Doc>
         </Attribute>
         <Object name="foreignKey" type="ForeignKey" required="false">

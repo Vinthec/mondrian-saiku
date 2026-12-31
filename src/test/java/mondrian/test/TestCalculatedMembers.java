@@ -522,12 +522,12 @@ public class TestCalculatedMembers extends BatchTestCase {
             + "{[Store].[Stores].[USA].[WA].[Tacoma]}\n"
             + "{[Store].[Stores].[USA].[WA].[Walla Walla]}\n"
             + "{[Store].[Stores].[USA].[WA].[Yakima]}\n"
-            + "Row #0: Infinity\n"
-            + "Row #0: Infinity\n"
+            + "Row #0: \n"
+            + "Row #0: \n"
             + "Row #0: 0.5\n"
-            + "Row #0: Infinity\n"
+            + "Row #0: \n"
             + "Row #0: |0.1|style=red\n"
-            + "Row #0: Infinity\n"
+            + "Row #0: \n"
             + "Row #0: |0.3|style=red\n");
     }
 
@@ -1724,7 +1724,7 @@ public class TestCalculatedMembers extends BatchTestCase {
             + "{[Measures].[Unit Sales]}\n"
             + "{[Measures].[Tom1]}\n"
             + "Row #0: 21628.0, 20957.0, 23706.0, 20179.0\n"
-            + "Row #1: #ERR: mondrian.olap.fun.MondrianEvaluationException: Expected value of type NUMERIC; got value '45539.69, 44058.79, 50029.87, 42878.25' (STRING)\n");
+            + "Row #1: #ERR: mondrian.olap.fun.MondrianEvaluationException: Expected value of type NUMERIC; got value '21628.0, 20957.0, 23706.0, 20179.0' (STRING)\n");
 
         // Solve orders to achieve what Tom intended.
         assertQueryReturns(

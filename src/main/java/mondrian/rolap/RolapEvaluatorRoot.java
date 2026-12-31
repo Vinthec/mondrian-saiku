@@ -67,12 +67,6 @@ class RolapEvaluatorRoot {
     final Set<Exp> activeNativeExpansions = new HashSet<Exp>();
 
     /**
-     * Whether to distinguish undefined cells from empty cells.
-     */
-    final boolean distinguishUndefined =
-        MondrianProperties.instance().DistinguishUndefinedCells.get();
-
-    /**
      * Why the expression being evaluated is undefined, or null if it is defined
      * so far. See {@link mondrian.olap.Evaluator#setUndefined(Undefined)}.
      */

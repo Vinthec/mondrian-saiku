@@ -42,7 +42,6 @@ public class RandomQuestionTest {
     public void setUp() {
         System.out.println(
             "Random questions: seed " + SEED + ", count " + COUNT);
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, true);
         // A question may have more nested conditions than the default allows.
         propSaver.set(propSaver.props.MaxEvalDepth, 30);
     }

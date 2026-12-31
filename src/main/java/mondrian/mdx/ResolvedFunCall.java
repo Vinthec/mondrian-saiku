@@ -149,10 +149,7 @@ public final class ResolvedFunCall extends ExpBase implements FunCall {
     }
 
     public Calc accept(ExpCompiler compiler) {
-        final Calc calc = funDef.compileCall(this, compiler);
-        return MondrianProperties.instance().DistinguishUndefinedCells.get()
-            ? OperationCalc.wrap(this, calc)
-            : calc;
+        return OperationCalc.wrap(this, funDef.compileCall(this, compiler));
     }
 
     public Object accept(MdxVisitor visitor) {

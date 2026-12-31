@@ -34,8 +34,9 @@ public class NullValueTest extends FoodMartTestCase {
         String s = executeExpr(" NullValue()/NullValue() ");
         assertEquals("", s);
 
+        // Nothing divided by nothing has no value, so nor has the comparison.
         s = executeExpr(" NullValue()/NullValue() = NULL ");
-        assertEquals("false", s);
+        assertEquals("", s);
 
         boolean hasException = false;
         try {
@@ -50,12 +51,6 @@ public class NullValueTest extends FoodMartTestCase {
         s = executeExpr(" IsEmpty(NullValue()) ");
         assertEquals("false", s);
 
-        // NullValue()/NullValue() evaluates to DoubleNull
-        // but DoubleNull evaluates to null, so this seems
-        // to be broken??
-        // s = executeExpr(" IsEmpty(NullValue()/NullValue()) ");
-        // assertEquals("false", s);
-
         s = executeExpr(" 4 + NullValue() ");
         assertEquals("4", s);
 
@@ -69,10 +64,10 @@ public class NullValueTest extends FoodMartTestCase {
         assertEquals("", s);
 
         s = executeExpr(" 4/NullValue() ");
-        assertEquals("Infinity", s);
+        assertEquals("", s);
 
         s = executeExpr(" NullValue()/4 ");
-        assertEquals("", s);
+        assertEquals("0", s);
 /*
 */
     }

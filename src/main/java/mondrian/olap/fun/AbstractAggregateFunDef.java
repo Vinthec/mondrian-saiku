@@ -220,9 +220,9 @@ public class AbstractAggregateFunDef extends FunDefBase {
      * If a non joining dimension exists in the aggregation list then return
      * an empty list else return the original list.
      *
-     * <p>If undefined cells are distinguished, and the measure is undefined at
-     * a member of the list, return the original list: evaluating the measure
-     * tells that the aggregate is undefined.
+     * <p>If the measure is undefined at a member of the list, return the
+     * original list: evaluating the measure tells that the aggregate is
+     * undefined.
      *
      * @param tuplesForAggregation List of members or tuples used in
      *     computing the aggregate
@@ -236,8 +236,7 @@ public class AbstractAggregateFunDef extends FunDefBase {
         Iterable<RolapCubeDimension> nonJoiningDimensions =
             nonJoiningDimensions(measureGroup, tuplesForAggregation);
         if (nonJoiningDimensions.iterator().hasNext()
-            && !(MondrianProperties.instance().DistinguishUndefinedCells.get()
-                && isUndefinedAtAny(measureGroup, tuplesForAggregation)))
+            && !isUndefinedAtAny(measureGroup, tuplesForAggregation))
         {
             return TupleCollections.emptyList(tuplesForAggregation.getArity());
         }

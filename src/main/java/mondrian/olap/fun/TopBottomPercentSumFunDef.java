@@ -141,16 +141,16 @@ class TopBottomPercentSumFunDef extends FunDefBase {
             }
             if (percent) {
                 final double total = total(list, mapMemberToValue);
-                if (total == 0 && ComparisonFunDef.isEmptyCounted()) {
+                if (total == 0) {
                     // There are no percentages of zero. The first element
-                    // stands for the whole, unless nothing is asked for.
+                    // stands for the whole, unless nothing is asked for: MSAS
+                    // returns one element too if no element has a value.
                     return list.subList(0, target > 0 ? 1 : 0);
                 }
                 toPercent(list, mapMemberToValue, total);
             }
             double runningTotal = 0;
             int memberCount = list.size();
-            int nullCount = 0;
             for (int i = 0; i < memberCount; i++) {
                 if (runningTotal >= target) {
                     list = list.subList(0, i);
@@ -158,25 +158,14 @@ class TopBottomPercentSumFunDef extends FunDefBase {
                 }
                 final List<Member> key = list.get(i);
                 final Object o = mapMemberToValue.get(key);
-                if (o == Util.nullValue || o instanceof Undefined) {
-                    nullCount++;
-                } else if (o instanceof Number) {
+                if (o instanceof Number) {
                     runningTotal += ((Number) o).doubleValue();
-                } else if (o instanceof Exception) {
-                    // ignore the error
+                } else if (o instanceof Undefined || o instanceof Exception) {
+                    // There is nothing to add; or ignore the error.
                 } else {
                     throw Util.newInternal(
                         "got " + o + " when expecting Number");
                 }
-            }
-
-            // MSAS exhibits the following behavior. If the value of all members
-            // is null, then the first (or last) member of the set is returned
-            // for percent operations.
-            if (memberCount > 0 && percent && nullCount == memberCount) {
-                return top
-                    ? list.subList(0, 1)
-                    : list.subList(memberCount - 1, memberCount);
             }
             return list;
         }

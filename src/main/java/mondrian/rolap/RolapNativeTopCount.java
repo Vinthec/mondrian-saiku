@@ -22,7 +22,8 @@ import java.util.*;
 import javax.sql.DataSource;
 
 /**
- * Computes a TopCount in SQL.
+ * Computes a TopCount in SQL, if the members that have no facts, which SQL does
+ * not see, are not part of the result. See {@link TopPositiveEvaluator}.
  *
  * @author av
  * @since Nov 21, 2005
@@ -37,11 +38,13 @@ public class RolapNativeTopCount extends RolapNativeSet {
             MondrianProperties.instance().EnableNativeTopCount.get());
     }
 
+    /**
+     * Constraint that keeps the members whose sort key is positive, the largest
+     * first.
+     */
     public static class TopCountConstraint extends SetConstraint {
         Exp orderByExpr;
-        boolean ascending;
         Integer topCount;
-        private final boolean positiveOnly;
 
         /** Exposed for the Calcite backend translator; the field is
          *  otherwise private to this compilation unit. File is scheduled
@@ -51,22 +54,8 @@ public class RolapNativeTopCount extends RolapNativeSet {
         }
 
         /** @see #getOrderByExpr() */
-        public boolean isAscending() {
-            return ascending;
-        }
-
-        /** @see #getOrderByExpr() */
         public int getTopCount() {
             return topCount;
-        }
-
-        /**
-         * Returns whether to discard members whose sort key is not positive.
-         *
-         * @see TopPositiveEvaluator
-         */
-        public boolean isPositiveOnly() {
-            return positiveOnly;
         }
 
         /**
@@ -76,26 +65,19 @@ public class RolapNativeTopCount extends RolapNativeSet {
          * @param args Cross-join args
          * @param evaluator Evaluator
          * @param measureGroupList List of measure groups to join to
-         * @param orderByExpr Expression to order by
-         * @param ascending Whether ascending
-         * @param positiveOnly Whether to discard members whose sort key is not
-         *   positive
+         * @param orderByExpr Sort key
          */
         public TopCountConstraint(
             int count,
             CrossJoinArg[] args,
             RolapEvaluator evaluator,
             List<RolapMeasureGroup> measureGroupList,
-            Exp orderByExpr,
-            boolean ascending,
-            boolean positiveOnly)
+            Exp orderByExpr)
         {
             super(
                 args, evaluator, measureGroupList, getLevels(args), true);
             this.orderByExpr = orderByExpr;
-            this.ascending = ascending;
             this.topCount = count;
-            this.positiveOnly = positiveOnly;
         }
 
         /**
@@ -112,29 +94,25 @@ public class RolapNativeTopCount extends RolapNativeSet {
             SqlQueryBuilder queryBuilder,
             RolapStarSet starSet)
         {
-            if (orderByExpr != null) {
-                final SqlQuery sqlQuery = queryBuilder.sqlQuery;
-                RolapNativeSql sql =
-                    new RolapNativeSql(
-                        sqlQuery, starSet.getAggStar(),
-                        getEvaluator(), null);
-                final String orderBySql =
-                    sql.generateTopCountOrderBy(orderByExpr);
-                boolean nullable =
-                    deduceNullability(orderByExpr);
-                final String orderByAlias =
-                    sqlQuery.addSelect(orderBySql, null);
-                sqlQuery.addOrderBy(
-                    orderBySql,
-                    orderByAlias,
-                    ascending,
-                    true,
-                    nullable,
-                    true);
-                if (positiveOnly) {
-                    sqlQuery.addHaving("(" + orderBySql + " > 0)");
-                }
-            }
+            final SqlQuery sqlQuery = queryBuilder.sqlQuery;
+            RolapNativeSql sql =
+                new RolapNativeSql(
+                    sqlQuery, starSet.getAggStar(),
+                    getEvaluator(), null);
+            final String orderBySql =
+                sql.generateTopCountOrderBy(orderByExpr);
+            boolean nullable =
+                deduceNullability(orderByExpr);
+            final String orderByAlias =
+                sqlQuery.addSelect(orderBySql, null);
+            sqlQuery.addOrderBy(
+                orderBySql,
+                orderByAlias,
+                false,
+                true,
+                nullable,
+                true);
+            sqlQuery.addHaving("(" + orderBySql + " > 0)");
             super.addConstraint(queryBuilder, starSet);
         }
 
@@ -155,19 +133,15 @@ public class RolapNativeTopCount extends RolapNativeSet {
             List<Object> key = new ArrayList<Object>();
             key.add(super.getCacheKey());
             // Note: need to use string in order for caching to work
-            if (orderByExpr != null) {
-                key.add(orderByExpr.toString());
-            }
-            key.add(ascending);
+            key.add(orderByExpr.toString());
             key.add(topCount);
-            key.add(positiveOnly);
             return key;
         }
     }
 
     /**
-     * Evaluator of <code>TopCount</code> if members that have no facts count as
-     * zero (see {@link MondrianProperties#DistinguishUndefinedCells}).
+     * Evaluator of <code>TopCount</code>, where members that have no facts count
+     * as zero.
      *
      * <p>SQL does not see these members. But they do not matter if there are
      * enough members whose sort key is positive, since they come after. So, SQL
@@ -241,17 +215,10 @@ public class RolapNativeTopCount extends RolapNativeSet {
             return null;
         }
 
-        // is this "TopCount(<set>, <count>, [<numeric expr>])"
-        String funName = fun.getName();
-        boolean ascending;
-        if ("TopCount".equalsIgnoreCase(funName)) {
-            ascending = false;
-        } else if ("BottomCount".equalsIgnoreCase(funName)) {
-            ascending = true;
-        } else {
-            return null;
-        }
-        if (args.length < 2 || args.length > 3) {
+        // Is this "TopCount(<set>, <count>, <numeric expr>)"? Without a sort
+        // key, or in ascending order, members that have no facts might come
+        // first.
+        if (!"TopCount".equalsIgnoreCase(fun.getName()) || args.length != 3) {
             return null;
         }
 
@@ -291,25 +258,11 @@ public class RolapNativeTopCount extends RolapNativeSet {
         RolapNativeSql sql =
             new RolapNativeSql(
                 sqlQuery, null, evaluator, null);
-        Exp orderByExpr = null;
-        if (args.length == 3) {
-            orderByExpr = args[2];
-            String orderBySql = sql.generateTopCountOrderBy(args[2]);
-            if (orderBySql == null) {
-                return null;
-            }
-        }
-
-        final boolean emptyCounts = evaluator.root.distinguishUndefined;
-        if (emptyCounts
-            && (ascending
-                || orderByExpr == null
-                || !EmptyInSql.canSort(orderByExpr)
-                || !isNaturalOrder(cjArgs)))
+        final Exp orderByExpr = args[2];
+        if (sql.generateTopCountOrderBy(orderByExpr) == null
+            || !EmptyInSql.canSort(orderByExpr)
+            || !isNaturalOrder(cjArgs))
         {
-            // Members that have no facts are certainly, or might be, part of
-            // the result: the first ones if there is no sort key; those that
-            // come before positive values if ascending.
             return null;
         }
         LOGGER.debug("using native topcount");
@@ -335,12 +288,10 @@ public class RolapNativeTopCount extends RolapNativeSet {
                 new TopCountConstraint(
                     count, combinedArgs, evaluator,
                     sql.getMeasureGroupList(measureGroupList),
-                    orderByExpr, ascending, emptyCounts);
+                    orderByExpr);
             SetEvaluator sev =
-                emptyCounts
-                    ? new TopPositiveEvaluator(
-                        cjArgs, schemaReader, constraint, count)
-                    : new SetEvaluator(cjArgs, schemaReader, constraint);
+                new TopPositiveEvaluator(
+                    cjArgs, schemaReader, constraint, count);
             sev.setMaxRows(count);
             return sev;
         } finally {

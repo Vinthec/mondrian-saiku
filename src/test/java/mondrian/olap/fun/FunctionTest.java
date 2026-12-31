@@ -3403,19 +3403,19 @@ public class FunctionTest extends FoodMartTestCase {
             + "Row #1: 39,917.05\n"
             + "Row #1: 2,546.37\n"
             + "Row #1: 11,838.34\n"
-            + "Row #2: 4,577.35\n"
-            + "Row #2: 5,211.38\n"
-            + "Row #2: 4,722.87\n"
-            + "Row #2: 398.24\n"
-            + "Row #2: 5,039.50\n"
-            + "Row #2: 7,374.59\n"
-            + "Row #2: 410.22\n"
-            + "Row #2: 4,924.04\n"
-            + "Row #2: 4,569.13\n"
-            + "Row #2: 4,511.68\n"
-            + "Row #2: 6,630.91\n"
-            + "Row #2: 419.51\n"
-            + "Row #2: 2,169.48\n");
+            + "Row #2: 1,314.55\n"
+            + "Row #2: 1,698.00\n"
+            + "Row #2: 1,723.29\n"
+            + "Row #2: 108.81\n"
+            + "Row #2: 1,905.42\n"
+            + "Row #2: 2,267.58\n"
+            + "Row #2: 145.06\n"
+            + "Row #2: 1,705.41\n"
+            + "Row #2: 1,765.61\n"
+            + "Row #2: 1,622.44\n"
+            + "Row #2: 2,527.02\n"
+            + "Row #2: 142.52\n"
+            + "Row #2: 688.26\n");
     }
 
     public void testPercentile() {
@@ -6394,30 +6394,28 @@ public class FunctionTest extends FoodMartTestCase {
 
     public void testDivide() {
         assertExprReturns("10 / 5", "2");
-        assertExprReturns(NullNumericExpr + " / - 2", "");
-        assertExprReturns(NullNumericExpr + " / " + NullNumericExpr, "");
+        // Null counts as zero.
+        assertExprReturns(NullNumericExpr + " / - 2", "0");
+        assertExprReturns("NULL/1", "0");
 
-        // default behavior
-        propSaver.set(propSaver.props.NullDenominatorProducesNull, false);
+        // A division by zero has no value.
+        for (String division : new String[] {
+            NullNumericExpr + " / " + NullNumericExpr,
+            "-2 / " + NullNumericExpr,
+            "0 / 0",
+            "-3 / (2 - 2)",
+            "NULL/NULL",
+            "1/NULL"})
+        {
+            assertHasNoValue(division);
+        }
+    }
 
-        assertExprReturns("-2 / " + NullNumericExpr, "Infinity");
-        assertExprReturns("0 / 0", "NaN");
-        assertExprReturns("-3 / (2 - 2)", "-Infinity");
-
-        assertExprReturns("NULL/1", "");
-        assertExprReturns("NULL/NULL", "");
-        assertExprReturns("1/NULL", "Infinity");
-
-        // when NullOrZeroDenominatorProducesNull is set to true
-        propSaver.set(propSaver.props.NullDenominatorProducesNull, true);
-
-        assertExprReturns("-2 / " + NullNumericExpr, "");
-        assertExprReturns("0 / 0", "NaN");
-        assertExprReturns("-3 / (2 - 2)", "-Infinity");
-
-        assertExprReturns("NULL/1", "");
-        assertExprReturns("NULL/NULL", "");
-        assertExprReturns("1/NULL", "");
+    private void assertHasNoValue(String expression) {
+        assertEquals(
+            expression,
+            Undefined.NO_VALUE,
+            getTestContext().executeExprRaw(expression).getUndefined());
     }
 
     public void testDividePrecedence() {
@@ -6441,12 +6439,8 @@ public class FunctionTest extends FoodMartTestCase {
         assertExprReturns("mod(3, -2)", "-1");
         assertExprReturns("mod(-3, -2)", "-1");
 
-        assertExprThrows(
-            "mod(4, 0)",
-            "java.lang.ArithmeticException: / by zero");
-        assertExprThrows(
-            "mod(0, 0)",
-            "java.lang.ArithmeticException: / by zero");
+        assertHasNoValue("mod(4, 0)");
+        assertHasNoValue("mod(0, 0)");
     }
 
     public void testUnaryMinus() {
@@ -6731,7 +6725,7 @@ public class FunctionTest extends FoodMartTestCase {
 
         assertBooleanExprReturns(
             "[Product].CurrentMember.Level.Ordinal = 2.0", false);
-        checkNullOp("=");
+        checkNullOp("=", true);
     }
 
     public void testStringNe() {
@@ -6740,39 +6734,40 @@ public class FunctionTest extends FoodMartTestCase {
 
     public void testNe() {
         assertBooleanExprReturns(" 2 <> 1.0 + 1.0 ", false);
-        checkNullOp("<>");
+        checkNullOp("<>", false);
     }
 
     public void testNeInfinity() {
-        // Infinity does not equal itself
-        assertBooleanExprReturns("(1 / 0) <> (1 / 0)", false);
+        // Neither has a value, so nor has the comparison.
+        assertHasNoValue("(1 / 0) <> (1 / 0)");
     }
 
     public void testLt() {
         assertBooleanExprReturns(" 2 < 1.0 + 1.0 ", false);
-        checkNullOp("<");
+        checkNullOp("<", false);
     }
 
     public void testLe() {
         assertBooleanExprReturns(" 2 <= 1.0 + 1.0 ", true);
-        checkNullOp("<=");
+        checkNullOp("<=", true);
     }
 
     public void testGt() {
         assertBooleanExprReturns(" 2 > 1.0 + 1.0 ", false);
-        checkNullOp(">");
+        checkNullOp(">", false);
     }
 
     public void testGe() {
         assertBooleanExprReturns(" 2 > 1.0 + 1.0 ", false);
-        checkNullOp(">=");
+        checkNullOp(">=", true);
     }
 
-    private void checkNullOp(final String op) {
-        assertBooleanExprReturns(" 0 " + op + " " + NullNumericExpr, false);
-        assertBooleanExprReturns(NullNumericExpr + " " + op + " 0", false);
+    /** Checks that null compares as zero does. */
+    private void checkNullOp(final String op, boolean expected) {
+        assertBooleanExprReturns(" 0 " + op + " " + NullNumericExpr, expected);
+        assertBooleanExprReturns(NullNumericExpr + " " + op + " 0", expected);
         assertBooleanExprReturns(
-            NullNumericExpr + " " + op + " " + NullNumericExpr, false);
+            NullNumericExpr + " " + op + " " + NullNumericExpr, expected);
     }
 
     public void testDistinctTwoMembers() {
@@ -10115,8 +10110,9 @@ public class FunctionTest extends FoodMartTestCase {
         assertExprReturns(
             "LinRegIntercept([Time].[Month].members,"
             + " [Measures].[Unit Sales], [Measures].[Store Sales])",
-            -126.65,
-            0.50);
+            // 1998 has no sales: each of its months is a point at zero.
+            -1.07,
+            0.005);
 
 // -1#IND missing data
 //
@@ -11792,7 +11788,7 @@ public class FunctionTest extends FoodMartTestCase {
 
     public void testExcelPower() {
         assertExprReturns("Power(8, 0.333333)", 2.0, 0.01);
-        assertExprReturns("Power(-2, 0.5)", Double.NaN, 0.001);
+        assertHasNoValue("Power(-2, 0.5)");
     }
 
     // Comment from the bug: the reason for this is that in AbstractExpCompiler

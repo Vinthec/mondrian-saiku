@@ -651,13 +651,18 @@ public class CalciteParityFuzzTest {
 
     /**
      * Corpus labels permitted to reach correct results via a legacy
-     * fallback rather than native Calcite translation. Empty: the whole
-     * corpus translates natively (cross-measure-group UNION, unrelated
-     * dimensions, and parent-child hierarchies all landed). Add a label
+     * fallback rather than native Calcite translation. Add a label
      * only when introducing a genuinely unsupported shape to the corpus.
+     *
+     * <p>The measure is not known at the members of one of the two dimensions,
+     * so the crossjoin is evaluated in memory. Then the members of each
+     * dimension are read apart, restricted by the other one, which Calcite does
+     * not support if that one is not linked to the facts.
      */
     private static final java.util.Set<String> FALLBACK_ALLOWED =
-        new java.util.HashSet<>();
+        java.util.Set.of(
+            "wh+sales/cj/ne/country-x-warehouse/unit-sales",
+            "wh+sales/cj/ne/family-x-promotion/wh-sales");
 
     /**
      * Documented Calcite parity gaps (issue #90), each a label from

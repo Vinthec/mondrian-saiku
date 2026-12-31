@@ -1146,24 +1146,6 @@ will never be applied.</p>
         <Default>0</Default>
     </PropertyDefinition>
     <PropertyDefinition>
-        <Name>NullDenominatorProducesNull</Name>
-        <Path>mondrian.olap.NullDenominatorProducesNull</Path>
-        <Description>
-<p>Property that defines
-the behavior of division if the denominator evaluates to zero.</p>
-
-<p>If false (the default), if a division has a non-null numerator and
-a null denominator, it evaluates to "Infinity", which conforms to MSAS
-behavior.</p>
-
-<p>If true, the result is null if the denominator is null. Setting to
-true enables the old semantics of evaluating this to null; this does
-not conform to MSAS, but is useful in some applications.</p>
-        </Description>
-        <Type>boolean</Type>
-        <Default>false</Default>
-    </PropertyDefinition>
-    <PropertyDefinition>
         <Name>EnableGroupingSets</Name>
         <Path>mondrian.rolap.groupingsets.enable</Path>
         <Category>SQL generation</Category>
@@ -1182,127 +1164,23 @@ construct yet, and a query that needs it is an error.</p>
         <Default>false</Default>
     </PropertyDefinition>
     <PropertyDefinition>
-        <Name>DistinguishUndefinedCells</Name>
-        <Path>mondrian.olap.DistinguishUndefinedCells</Path>
-        <Description>
-<p>Property that defines whether to distinguish a cell that is <em>undefined</em>
-from a cell that is merely empty.</p>
-
-<p>If true, a cell where there are no fact rows is empty and counts as zero,
-whereas a cell is undefined for one of two reasons (see
-{@link mondrian.olap.Undefined}).</p>
-
-<p>First, its value is <em>unknown</em>: a stored measure has no value where
-the facts do not tell, at a member of a dimension that is not linked to the
-measure group (unless the measure group has
-<code>ignoreUnrelatedDimensions="true"</code>), or at a member of a level that
-is finer than the granularity at which the dimension is linked (see the
-<code>granularityAttribute</code> and <code>attribute</code> attributes of
-<code>ForeignKeyLink</code>). For example, if targets are known by month and
-sales by day, <code>[Sales] - [Target]</code> is unknown at a day, instead of
-being equal to <code>[Sales]</code>.</p>
-
-<p>Second, there is <em>no value</em>, because the operation has no
-mathematical result: a division whose denominator is empty or zero, whatever
-its numerator and {@link #NullDenominatorProducesNull}; an average, minimum,
-maximum, median or variance of an empty set, or the average, minimum or maximum
-of a stored measure where there are no fact rows; and any function whose result
-is infinite or not a number, or that fails for an arithmetic reason, such as
-the logarithm of zero or <code>Mod(4, 0)</code>, also if zero stands for an
-empty argument.</p>
-
-<p>An expression that uses an undefined value is undefined too. It has no value
-if one of its operands has none, otherwise it is unknown. But the other operand
-might be enough: <code>FALSE AND x</code> is false and <code>TRUE OR x</code>
-is true whatever <code>x</code> is. For that reason, <code>AND</code> and
-<code>OR</code> are unknown if either condition is.</p>
-
-<p>In a set, the two differ. An element that has no value is ignored, thus the
-average of a set of ratios is that of the ratios that exist. Whereas if the
-value of an element is unknown, then so are the sum, the average and any other
-aggregate.</p>
-
-<p>An empty value counts as zero in an addition, a comparison, a sort or a
-statistic such as <code>Avg</code> and <code>Min</code> (and as the empty
-string among strings). For example, <code>[Sales] = 0</code> is true where
-there are no sales, whereas it is always false there if this property is not
-set; and <code>TopCount</code> ranks an empty value after positive values and
-before negative ones. An empty numerator divided by a denominator that is
-neither empty nor zero is zero. The sum of an empty set is empty.</p>
-
-<p>An undefined value comes last in any order. <code>Filter</code> does not
-keep an element if its condition is undefined. If the condition is unknown,
-though, or if <code>TopCount</code> meets an unknown sort key, then the element
-might belong to the set. The set only has the elements that belong there for
-certain, and any computation on it is unknown. If it is an axis, the axis tells
-that it is uncertain; see {@link mondrian.olap.Axis#isUncertain()}. If it is the
-<code>WHERE</code> clause, it is not known what the query is about: all axes are
-empty and uncertain, and the cell of a query without axes is unknown.</p>
-
-<p>So a function returns nothing that might be wrong. Unless it declares that
-{@link mondrian.olap.FunDef#returnsOnlyCertainElements() its elements are
-certain}, a set function returns an empty set if one of its arguments is
-undefined; and a function that returns a member, a tuple or a string returns
-none. For example, <code>TopSum</code> with an unknown sort key and
-<code>StrToMember</code> of an unknown string are empty and uncertain.</p>
-
-<p>A position of a <code>NON EMPTY</code> axis is kept if there are fact rows
-for a measure that its cells use, even if the cells are undefined. It is also
-kept if the author of a formula wrote a value for it, such as <code>1</code>,
-<code>[Sales] + 1</code> or <code>CoalesceEmpty([Sales], 0)</code>, but not if
-the value is <code>null</code>, nor because of the zero that stands for the
-absence of facts, as in <code>[Sales] * 2</code>.
-<code>NonEmptyCrossJoin</code> only looks for fact rows. So if targets are known
-by month, no target belongs to a day, and a day is empty if its cells only use
-targets. If it is not known which fact rows count, because another axis is
-uncertain, or the condition of a formula is unknown, then the axis is
-uncertain.</p>
-
-<p>An undefined cell looks like an empty cell to clients that do not know the
-difference; see {@link mondrian.olap.Cell#getUndefined()}.</p>
-
-<p>Known limits: the tabular format of XMLA does not tell that an axis is
-uncertain; and an endless recursive formula that reads an unknown value is
-unknown instead of failing.</p>
-
-<p>If false, the default, there is no difference between the two.</p>
-        </Description>
-        <Type>boolean</Type>
-        <Default>false</Default>
-    </PropertyDefinition>
-    <PropertyDefinition>
         <Name>IgnoreMeasureForNonJoiningDimension</Name>
         <Path>mondrian.olap.agg.IgnoreMeasureForNonJoiningDimension</Path>
         <Description>
-<p>Property that defines whether to ignore measure when non joining
-dimension is in the tuple during aggregation.</p>
+<p>Property that defines whether to ignore a measure when a dimension that it is
+not linked to is in the tuple during aggregation.</p>
 
-<p>If there are unrelated dimensions to a measure in context during
-aggregation, the measure is ignored in the evaluation context. This
-behaviour kicks in only if the cubeusage for this measure has
-IgnoreUnrelatedDimensions attribute set to false.</p>
+<p>For example, Gender is not linked to [Warehouse Sales]. The sales of a gender
+are unknown, and so is any aggregate that contains one, whatever this property
+is; see {@link mondrian.olap.Undefined}. But they are known for the 'all' member
+of Gender. If this property is false,
+<code>Aggregate({[Gender].[All Gender]}, [Warehouse Sales])</code> is the value
+of all facts. If it is true, the measure is ignored, thus the result is
+empty.</p>
 
-<p>For example, Gender doesn't join with [Warehouse Sales] measure.</p>
-
-<p>With mondrian.olap.agg.IgnoreMeasureForNonJoiningDimension=true
-Warehouse Sales gets eliminated and is ignored in the aggregate
-value.</p>
-
-<blockquote><code>                                    [Store Sales] + [Warehouse Sales]
-SUM({Product.members * Gender.members})    7,913,333.82</code></blockquote>
-
-<p>With mondrian.olap.agg.IgnoreMeasureForNonJoiningDimension=false
-Warehouse Sales with Gender All level member contributes to the aggregate
-value.</p>
-
-<blockquote><code>                                     [Store Sales] + [Warehouse Sales]
-SUM({Product.members * Gender.members})    9,290,730.03</code></blockquote>
-
-<p>On a report where Gender M, F and All members exist a user will see a
-large aggregated value compared to the aggregated value that can be
-arrived at by suming up values against Gender M and F. This can be
-confusing to the user. This feature can be used to eliminate such a
-situation.</p>
+<p>If the measure group has <code>ignoreUnrelatedDimensions="true"</code>, no
+aggregate ignores the measure. Its value at a gender is empty if this property is
+false, and that of all facts if it is true.</p>
         </Description>
         <Type>boolean</Type>
         <Default>false</Default>

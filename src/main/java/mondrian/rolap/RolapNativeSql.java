@@ -341,10 +341,7 @@ public class RolapNativeSql {
                 final Object pattern =
                     evaluator.getCachedResult(
                         new ExpCacheDescriptor(arg1, evaluator));
-                if (((RolapEvaluator) evaluator).root
-                        .distinguishUndefined
-                    && (Util.isNull(pattern) || pattern instanceof Throwable))
-                {
+                if (Util.isNull(pattern) || pattern instanceof Throwable) {
                     // Whether a name matches is for the function to tell.
                     return null;
                 }

@@ -451,8 +451,8 @@ public class FunUtil extends Util {
 
     /**
      * For each tuple in a list, evaluates an expression and creates a map
-     * from tuples to values, in order to sort and to add them. If undefined
-     * cells are distinguished, an empty value counts as zero.
+     * from tuples to values, in order to sort and to add them. An empty value
+     * counts as zero.
      *
      * @param evaluator Evaluation context
      * @param exp Expression to evaluate
@@ -470,20 +470,15 @@ public class FunUtil extends Util {
 
         try {
             assert exp.getType() instanceof ScalarType;
-            final boolean emptyCounts = ComparisonFunDef.isEmptyCounted();
             final Map<List<Member>, Object> mapMemberToValue =
                     new HashMap<List<Member>, Object>();
             for (int i = 0, count = tuples.size(); i < count; i++) {
                 List<Member> tuple = tuples.get(i);
                 evaluator.setContext(tuple);
-                Object result = evaluateElement(exp, evaluator);
-                if (emptyCounts) {
-                    result = ComparisonFunDef.countEmpty(result, null);
-                }
-                if (result == null) {
-                    result = Util.nullValue;
-                }
-                mapMemberToValue.put(tuple, result);
+                mapMemberToValue.put(
+                    tuple,
+                    ComparisonFunDef.countEmpty(
+                        evaluateElement(exp, evaluator), null));
             }
             return mapMemberToValue;
         } finally {
@@ -974,8 +969,8 @@ public class FunUtil extends Util {
     }
 
     /**
-     * Evaluates the list that a function ranks. If empty values count as zero,
-     * the elements that have no facts take part in the ranking.
+     * Evaluates the list that a function ranks. The elements that have no facts
+     * take part in the ranking, because empty values count as zero.
      *
      * @param calc List
      * @param evaluator Evaluator
@@ -984,9 +979,7 @@ public class FunUtil extends Util {
     static TupleList evaluateRankedList(ListCalc calc, Evaluator evaluator) {
         final int savepoint = evaluator.savepoint();
         try {
-            if (ComparisonFunDef.isEmptyCounted()) {
-                evaluator.setNonEmpty(false);
-            }
+            evaluator.setNonEmpty(false);
             return calc.evaluateList(evaluator);
         } finally {
             evaluator.restore(savepoint);
@@ -1673,8 +1666,8 @@ public class FunUtil extends Util {
 
     /**
      * Evaluates two expressions over a set, for a function that relates one to
-     * the other. If undefined cells are distinguished, an empty value counts as
-     * zero, and an element where either expression has no value is ignored.
+     * the other. An empty value counts as zero, and an element where either
+     * expression has no value is ignored.
      *
      * @param evaluator Evaluator
      * @param members Set
@@ -1682,7 +1675,7 @@ public class FunUtil extends Util {
      * @param calc1 Second expression
      * @return Values of each expression
      */
-    private static SetWrapper[] evaluatePairs(
+    static SetWrapper[] evaluatePairs(
         Evaluator evaluator,
         TupleList members,
         Calc calc0,
@@ -1690,13 +1683,6 @@ public class FunUtil extends Util {
     {
         final int savepoint = evaluator.savepoint();
         try {
-            if (!ComparisonFunDef.isEmptyCounted()) {
-                final SetWrapper sw0 =
-                    evaluateSet(evaluator, members, calc0, false);
-                evaluator.restore(savepoint);
-                return new SetWrapper[] {
-                    sw0, evaluateSet(evaluator, members, calc1, false)};
-            }
             final SetWrapper sw0 = new SetWrapper();
             final SetWrapper sw1 = new SetWrapper();
             final TupleCursor cursor = members.tupleCursor();
@@ -1728,8 +1714,8 @@ public class FunUtil extends Util {
     }
 
     /**
-     * Evaluates an expression over a set, for a statistic of its values. If
-     * undefined cells are distinguished, an empty value counts as zero.
+     * Evaluates an expression over a set, for a statistic of its values. An
+     * empty value counts as zero.
      *
      * @param evaluator Evaluator
      * @param members Set
@@ -1741,8 +1727,7 @@ public class FunUtil extends Util {
         TupleIterable members,
         Calc calc)
     {
-        return evaluateSet(
-            evaluator, members, calc, ComparisonFunDef.isEmptyCounted());
+        return evaluateSet(evaluator, members, calc, true);
     }
 
     /**
@@ -1796,56 +1781,6 @@ public class FunUtil extends Util {
             evaluator.setEmptyCounted();
         }
         return retval;
-    }
-
-    /**
-     * Evaluates one or more expressions against the member list returning
-     * a SetWrapper array. Where this differs very significantly from the
-     * above evaluateSet methods is how it count null values and Throwables;
-     * this method adds nulls to the SetWrapper Vector rather than not adding
-     * anything - as the above method does. The impact of this is that if, for
-     * example, one was creating a list of x,y values then each list will have
-     * the same number of values (though some might be null) - this allows
-     * higher level code to determine how to handle the lack of data rather than
-     * having a non-equal number (if one is plotting x,y values it helps to
-     * have the same number and know where a potential gap is the data is.
-     */
-    static SetWrapper[] evaluateSet(
-        Evaluator evaluator,
-        TupleList list,
-        DoubleCalc[] calcs)
-    {
-        Util.assertPrecondition(calcs != null, "calcs != null");
-
-        if (ComparisonFunDef.isEmptyCounted()) {
-            assert calcs.length == 2;
-            return evaluatePairs(evaluator, list, calcs[0], calcs[1]);
-        }
-        // todo: treat constant exps as evaluateMembers() does
-        SetWrapper[] retvals = new SetWrapper[calcs.length];
-        for (int i = 0; i < calcs.length; i++) {
-            retvals[i] = new SetWrapper();
-        }
-        final TupleCursor cursor = list.tupleCursor();
-        while (cursor.forward()) {
-            cursor.setContext(evaluator);
-            for (int i = 0; i < calcs.length; i++) {
-                DoubleCalc calc = calcs[i];
-                SetWrapper retval = retvals[i];
-                double o = calc.evaluateDouble(evaluator);
-                if (o == FunUtil.DoubleNull) {
-                    retval.nullCount++;
-                    retval.v.add(null);
-                } else {
-                    retval.v.add(o);
-                }
-                // TODO: If the expression yielded an error, carry on
-                // summing, so that if we are running in a
-                // BatchingCellReader, we find out all the dependent cells
-                // we need
-            }
-        }
-        return retvals;
     }
 
     static List<Member> periodsToDate(

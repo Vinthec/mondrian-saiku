@@ -224,7 +224,6 @@ public class RandomGroupTest {
         connection =
             java.sql.DriverManager.getConnection(jdbcUrl, database.user, "");
         load();
-        propSaver.set(propSaver.props.DistinguishUndefinedCells, true);
         RolapUtil.setHook(
             new RolapUtil.ExecuteQueryHook() {
                 public void onExecuteQuery(String sql) {
