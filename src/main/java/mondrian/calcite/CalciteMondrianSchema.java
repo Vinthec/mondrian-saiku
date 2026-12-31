@@ -213,8 +213,8 @@ public final class CalciteMondrianSchema {
      * of the database — see issue #30 for the symptoms (H2 FoodMart
      * AI-schema-only-Time-dimension plus {@code RelBuilder.field()} empty
      * input-fields stack traces). Callers (notably
-     * {@link CalcitePlannerCache}) catch this exception, skip caching,
-     * and let the next call retry — by which point the underlying
+     * {@link CalcitePlannerCache}) let this exception through and cache
+     * nothing, so the next call retries — by which point the underlying
      * database is typically ready.
      *
      * <p>System tables (information_schema / pg_catalog / sys / sqlite_*)
@@ -260,12 +260,22 @@ public final class CalciteMondrianSchema {
             // (HSQLDB SYSTEM_*, H2/INFORMATION_SCHEMA, Postgres pg_*),
             // and we shouldn't treat them as evidence that the user
             // schema is ready.
-            Schema.TableType type = t.getJdbcTableType();
-            if (type == Schema.TableType.SYSTEM_TABLE
-                || type == Schema.TableType.SYSTEM_VIEW
-                || type == Schema.TableType.SYSTEM_INDEX)
-            {
+            // Neither do indexes and sequences, which some drivers list too,
+            // and which have no columns.
+            switch (t.getJdbcTableType()) {
+            case SYSTEM_TABLE:
+            case SYSTEM_VIEW:
+            case SYSTEM_INDEX:
+            case SYSTEM_TOAST_TABLE:
+            case SYSTEM_TOAST_INDEX:
+            case INDEX:
+            case TEMPORARY_INDEX:
+            case SEQUENCE:
+            case TEMPORARY_SEQUENCE:
+            case TYPE:
                 continue;
+            default:
+                break;
             }
             RelDataType row;
             try {

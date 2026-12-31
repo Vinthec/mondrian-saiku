@@ -38,7 +38,7 @@ import static mondrian.spi.DataServicesLocator.*;
  */
 public class Aggregation {
 
-    private final List<StarPredicate> compoundPredicateList;
+    private final FactCondition condition;
     private final RolapStar star;
     private final BitKey constrainedColumnsBitKey;
 
@@ -63,7 +63,7 @@ public class Aggregation {
     public Aggregation(
         AggregationKey aggregationKey)
     {
-        this.compoundPredicateList = aggregationKey.getCompoundPredicateList();
+        this.condition = aggregationKey.getCondition();
         this.star = aggregationKey.getStar();
         this.constrainedColumnsBitKey =
             aggregationKey.getConstrainedColumnsBitKey();
@@ -133,7 +133,7 @@ public class Aggregation {
                 cellRequestCount,
                 new ArrayList<GroupingSet>(
                     Collections.singletonList(groupingSet)),
-                compoundPredicateList,
+                condition,
                 segmentFutures);
         }
     }
@@ -157,7 +157,7 @@ public class Aggregation {
                     measure,
                     predicates,
                     Collections.<Segment.ExcludedRegion>emptyList(),
-                    compoundPredicateList);
+                    condition);
             segments.add(segment);
         }
 

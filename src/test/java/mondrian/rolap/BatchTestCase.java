@@ -744,9 +744,7 @@ public abstract class BatchTestCase extends FoodMartTestCase {
                 testContext, cube, measureName, tables, columns, values);
         final RolapStar star = starMeasure.getStar();
 
-        request.addAggregateList(
-            aggConstraint.getBitKey(star),
-            aggConstraint.toPredicate(star, cube, testContext));
+        request.setCondition(aggConstraint.toCondition(star));
 
         return request;
     }
@@ -1218,39 +1216,21 @@ public abstract class BatchTestCase extends FoodMartTestCase {
             this.valueList = valueList;
         }
 
-        BitKey getBitKey(RolapStar star) {
-            return star.getBitKey(tables, columns);
-        }
-
-        StarPredicate toPredicate(
-            RolapStar star, String cubeName, TestContext testContext)
-        {
-            RolapStar.Column starColumn[] = new RolapStar.Column[tables.size()];
+        FactCondition toCondition(RolapStar star) {
+            final List<RolapStar.Column> starColumns =
+                new ArrayList<RolapStar.Column>();
             for (int i = 0; i < tables.size(); i++) {
-                String table = tables.get(i);
-                String column = columns.get(i);
-                starColumn[i] = star.lookupColumn(table, column);
+                starColumns.add(
+                    star.lookupColumn(tables.get(i), columns.get(i)));
             }
-            List<StarPredicate> orPredList = new ArrayList<StarPredicate>();
+            final List<FactCondition> conditions =
+                new ArrayList<FactCondition>();
             for (List<String> values : valueList) {
-                assert values.size() == tables.size();
-                List<StarPredicate> andPredList =
-                    new ArrayList<StarPredicate>();
-                for (int i = 0; i < values.size(); i++) {
-                    andPredList.add(
-                        new ValueColumnPredicate(
-                            new PredicateColumn(
-                                getRouter(
-                                    testContext, cubeName,
-                                    starColumn[i].getExpression().toSql()),
-                                starColumn[i].getExpression()),
-                            values.get(i)));
-                }
-                final StarPredicate predicate = Predicates.and(andPredList);
-                orPredList.add(predicate);
+                conditions.add(
+                    FactCondition.ofKey(
+                        starColumns, new ArrayList<Comparable>(values)));
             }
-
-            return Predicates.or(orPredList);
+            return FactCondition.or(conditions);
         }
     }
 

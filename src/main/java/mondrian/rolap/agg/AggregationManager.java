@@ -236,134 +236,6 @@ public class AggregationManager extends RolapAggregationManager {
     }
 
     /**
-     * Generates the query to retrieve the cells for a list of segments.
-     * Called by Segment.load.
-     *
-     * @return A pair consisting of a SQL statement and a list of suggested
-     *     types of columns
-     */
-    public static Pair<String, List<SqlStatement.Type>> generateSql(
-        GroupingSetsList groupingSetsList,
-        List<StarPredicate> compoundPredicateList)
-    {
-        final RolapStar star = groupingSetsList.getStar();
-        BitKey levelBitKey = groupingSetsList.getDefaultLevelBitKey();
-        BitKey measureBitKey = groupingSetsList.getDefaultMeasureBitKey();
-
-        // Check if using aggregates is enabled.
-        boolean hasCompoundPredicates = false;
-        if (compoundPredicateList != null && compoundPredicateList.size() > 0) {
-            // Do not use Aggregate tables if compound predicates are present.
-            hasCompoundPredicates = true;
-        }
-        if (MondrianProperties.instance().UseAggregates.get()
-             && !hasCompoundPredicates)
-        {
-            final boolean[] rollup = {false};
-
-            // Find an aggregate table. (There aren't any registered anymore, so
-            // this will never find anything.)
-            AggStar aggStar = findAgg(star, levelBitKey, measureBitKey, rollup);
-
-            // #104/#107 (defence-in-depth): aggregate-table substitution is
-            // currently dead (none are registered, so findAgg never matches),
-            // but if it is ever re-enabled: a precomputed aggregate cannot
-            // serve a NON-ROLLUPABLE leaf aggregator (median/percentile
-            // — there is no median-of-medians, #104) nor a FULL-COUNT bridge
-            // measure (whose fact rows fan out and must be de-duplicated, not
-            // re-summed from a coarser pre-aggregate, #107). Refuse the agg
-            // star in those cases and fall through to the fact-table SQL.
-            if (aggStar != null
-                && aggStarBypassesCorrectnessGuard(star, measureBitKey))
-            {
-                aggStar = null;
-            }
-
-            if (aggStar != null) {
-                // Got a match, hot damn
-
-                if (LOGGER.isDebugEnabled()) {
-                    StringBuilder buf = new StringBuilder(256);
-                    buf.append("MATCH: ");
-                    buf.append(star.getFactTable().getAlias());
-                    buf.append(Util.nl);
-                    buf.append("   foreign=");
-                    buf.append(levelBitKey);
-                    buf.append(Util.nl);
-                    buf.append("   measure=");
-                    buf.append(measureBitKey);
-                    buf.append(Util.nl);
-                    buf.append("   aggstar=");
-                    buf.append(aggStar.getBitKey());
-                    buf.append(Util.nl);
-                    buf.append("AggStar=");
-                    buf.append(aggStar.getAggFactTable().getName());
-                    buf.append(Util.nl);
-                    for (AggStar.Table.Column column
-                        : aggStar.getAggFactTable().getColumns())
-                    {
-                        buf.append("   ");
-                        buf.append(column);
-                        buf.append(Util.nl);
-                    }
-                    LOGGER.debug(buf.toString());
-                }
-
-                AggQuerySpec aggQuerySpec =
-                    new AggQuerySpec(
-                        aggStar, rollup[0], groupingSetsList);
-                Pair<String, List<Type>> sql = aggQuerySpec.generateSqlQuery();
-
-                if (LOGGER.isDebugEnabled()) {
-                    LOGGER.debug(
-                        "generateSqlQuery: sql="
-                        + sql.left);
-                }
-
-                return sql;
-            }
-
-            // No match, fall through and use fact table.
-        }
-
-        if (LOGGER.isDebugEnabled()) {
-            StringBuilder sb = new StringBuilder();
-            sb.append("NO MATCH : ");
-            sb.append(star.getFactTable().getAlias());
-            sb.append(Util.nl);
-            sb.append("Foreign columns bit key=");
-            sb.append(levelBitKey);
-            sb.append(Util.nl);
-            sb.append("Measure bit key=        ");
-            sb.append(measureBitKey);
-            sb.append(Util.nl);
-            sb.append("Agg Stars=[");
-            sb.append(Util.nl);
-            for (AggStar aggStar : star.getAggStars()) {
-                sb.append(aggStar.toString());
-            }
-            sb.append(Util.nl);
-            sb.append("]");
-            LOGGER.debug(sb.toString());
-        }
-
-
-        // Fact table query
-        SegmentArrayQuerySpec spec =
-            new SegmentArrayQuerySpec(groupingSetsList, compoundPredicateList);
-
-        Pair<String, List<SqlStatement.Type>> pair =
-            spec.generateSqlQuery("segment array");
-
-        if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug(
-                "generateSqlQuery: sql=" + pair.left);
-        }
-
-        return pair;
-    }
-
-    /**
      * Finds an aggregate table in the given star which has the desired levels
      * and measures. Returns null if no aggregate table is suitable.
      *
@@ -379,40 +251,6 @@ public class AggregationManager extends RolapAggregationManager {
      *   an exact match
      * @return An aggregate, or null if none is suitable.
      */
-    /**
-     * #104/#107: whether serving any measure in {@code measureBitKey} from a
-     * pre-aggregated agg table would bypass a correctness guard — i.e. the
-     * measure uses a non-rollupable leaf aggregator (median/percentile, #104)
-     * or belongs to a full-count {@code <BridgeLink>} measure group whose fact
-     * rows fan out and must be de-duplicated rather than re-summed (#107).
-     * Returns {@code false} for ordinary additive measures, so the (currently
-     * dead) agg-table fast path is unaffected for them.
-     */
-    private static boolean aggStarBypassesCorrectnessGuard(
-        final RolapStar star, final BitKey measureBitKey)
-    {
-        final int columnCount = star.getColumnCount();
-        for (int bit : measureBitKey) {
-            if (bit < 0 || bit >= columnCount) {
-                continue;
-            }
-            final RolapStar.Column col = star.getColumn(bit);
-            if (!(col instanceof RolapStar.Measure)) {
-                continue;
-            }
-            final RolapStar.Measure measure = (RolapStar.Measure) col;
-            // #104: non-rollupable leaf aggregator (no median-of-medians).
-            if (!measure.getAggregator().isRollupable()) {
-                return true;
-            }
-            // #107: full-count bridge measure (fan-out must be de-duplicated).
-            if (RolapMeasureGroup.isFullCountBridgeMeasure(measure, star)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public static AggStar findAgg(
         RolapStar star,
         final BitKey levelBitKey,
@@ -562,8 +400,7 @@ public class AggregationManager extends RolapAggregationManager {
         StarColumnPredicate[] convertPredicateArray(
             StarColumnPredicate[] predicates);
 
-        List<StarPredicate> convertPredicateList(
-            List<StarPredicate> predicateList);
+        FactCondition convertCondition(FactCondition condition);
 
         Set<StarColumnPredicate>[] convertPredicateSets(
             Set<StarColumnPredicate>[] valueSets);

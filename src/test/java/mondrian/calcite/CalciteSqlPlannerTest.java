@@ -534,6 +534,35 @@ public class CalciteSqlPlannerTest {
             hsqlSql, altSql);
     }
 
+    /** The database reads back a text that ISO-8859-1 cannot encode. */
+    @Test
+    public void textLiteralHoldsAnyCharacter() throws Exception {
+        final String text = "\u0153uvre \u20ac \u65e5";
+        PlannerRequest.Column label =
+            new PlannerRequest.Column(
+                null, "label",
+                new PlannerRequest.TierExpr(
+                    new PlannerRequest.Column("sales_fact_1997", "store_id"),
+                    java.util.List.of(
+                        new PlannerRequest.TierBranch(1000, text),
+                        new PlannerRequest.TierBranch(null, "other"))));
+        PlannerRequest req = PlannerRequest.builder("sales_fact_1997")
+            .addGroupBy(label)
+            .addFilter(new PlannerRequest.Filter(label, text))
+            .build();
+        String sql = plannerFor(
+            CalciteDialectMap.forDataSource(
+                FoodMartHsqldbBootstrap.dataSource())).plan(req);
+        try (java.sql.Connection connection =
+                 FoodMartHsqldbBootstrap.dataSource().getConnection();
+             java.sql.Statement statement = connection.createStatement();
+             java.sql.ResultSet rows = statement.executeQuery(sql))
+        {
+            assertTrue(rows.next());
+            org.junit.Assert.assertEquals(text, rows.getString(1));
+        }
+    }
+
     /** Task M: TupleFilter renders as an OR of ANDs across columns. */
     @Test
     public void tupleFilterEmitsOrOfAnds() {

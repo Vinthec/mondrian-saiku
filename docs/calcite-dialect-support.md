@@ -42,14 +42,14 @@ Per-dialect status of Mondrian's Calcite SQL emitter (`-Dmondrian.backend=calcit
 
 ## Observability of fallback rate
 
-When `-Dmondrian.calcite.strict=false` is set (opt-out from default strict mode), every Calcite translator failure that falls back to legacy SQL is now:
+When `-Dmondrian.calcite.strict=false` is set (opt-out from default strict mode), every Calcite translator failure that falls back to legacy SQL while reading a list of members (the values of cells never fall back) is now:
 
 1. **Logged at WARN level** (was DEBUG pre-2026-05-17; #10) — surfaces in production logs without needing debug logging enabled.
 2. **Counted via the OTel metric `mondrian.calcite.fallback`** with attributes:
-   - `mondrian.calcite.fallback.site` — one of `tuple-read`, `segment-load`, `segment-load-worker`
+   - `mondrian.calcite.fallback.site` — `tuple-read`
    - `mondrian.calcite.fallback.exception` — the exception class simple name
 
-Dashboards can break down fallback rate by site to identify which call paths are hitting translator gaps most often. Pairs with the `mondrian.sql.statements` counter (broken down by `mondrian.sql.kind`) for the "what fraction of segment-load SQL is going through Calcite vs legacy" story.
+Dashboards can break down fallback rate by site to identify which call paths are hitting translator gaps most often. Pairs with the `mondrian.sql.statements` counter (broken down by `mondrian.sql.kind`) for the "what fraction of tuple-read SQL is going through Calcite vs legacy" story.
 
 See [`docs/opentelemetry.md`](opentelemetry.md) for OTel setup.
 

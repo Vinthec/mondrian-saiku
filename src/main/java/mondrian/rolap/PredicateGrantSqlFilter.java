@@ -107,8 +107,7 @@ public final class PredicateGrantSqlFilter {
      * Calcite segment path; the legacy drill-through generator has no bridge
      * fan-out join and cannot enforce it, so a secured bridge drill-through would
      * leak raw fact rows for hidden owners. Callers MUST fail closed (refuse the
-     * drill-through) when this returns {@code true}. Mirrors the securing-
-     * hierarchy detection in {@code CalcitePlannerAdapters.isBridgeMemberSecuredLoad}.
+     * drill-through) when this returns {@code true}.
      *
      * @param star the drill-through's star
      * @param measure the drill-through's primary star measure

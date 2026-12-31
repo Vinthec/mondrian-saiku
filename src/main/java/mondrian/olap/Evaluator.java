@@ -401,17 +401,6 @@ public interface Evaluator {
     void setEvalAxes(boolean evalAxes);
 
     /**
-     * Returns a new Aggregator whose aggregation context adds a given list of
-     * tuples, and whose evaluation context is the same as this
-     * Aggregator.
-     *
-     * @param list List of tuples
-     * @return Aggregator with <code>list</code> added to its aggregation
-     *   context
-     */
-    Evaluator pushAggregation(List<List<Member>> list);
-
-    /**
      * Returns whether hierarchies unrelated to the measure in the current
      * context should be forced to their default member (usually, but not
      * always, their 'all' member) during aggregation.

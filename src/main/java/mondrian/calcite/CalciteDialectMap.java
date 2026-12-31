@@ -9,9 +9,11 @@
 */
 package mondrian.calcite;
 
+import org.apache.calcite.sql.SqlAbstractDateTimeLiteral;
 import org.apache.calcite.sql.SqlDialect;
 import org.apache.calcite.sql.SqlDialectFactory;
 import org.apache.calcite.sql.SqlDialectFactoryImpl;
+import org.apache.calcite.sql.SqlWriter;
 import org.apache.calcite.sql.dialect.AnsiSqlDialect;
 import org.apache.calcite.sql.dialect.BigQuerySqlDialect;
 import org.apache.calcite.sql.dialect.H2SqlDialect;
@@ -310,7 +312,9 @@ public final class CalciteDialectMap {
     /**
      * HSQLDB dialect whose {@code identifierNeedsQuote} returns true for
      * every identifier, so unparsed SQL matches the case-sensitive
-     * delimited form used by the FoodMart fixture.
+     * delimited form used by the FoodMart fixture. As
+     * {@link mondrian.spi.impl.HsqldbDialect} says, it accepts '2008-01-23'
+     * but not DATE '2008-01-23'.
      */
     private static final SqlDialect QUOTING_HSQLDB =
         new HsqldbSqlDialect(
@@ -320,6 +324,14 @@ public final class CalciteDialectMap {
             @Override
             protected boolean identifierNeedsQuote(String val) {
                 return true;
+            }
+
+            @Override
+            public void unparseDateTimeLiteral(
+                SqlWriter writer, SqlAbstractDateTimeLiteral literal,
+                int leftPrec, int rightPrec)
+            {
+                writer.literal("'" + literal.toFormattedString() + "'");
             }
         };
 

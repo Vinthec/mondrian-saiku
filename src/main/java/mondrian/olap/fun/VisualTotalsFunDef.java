@@ -121,7 +121,8 @@ public class VisualTotalsFunDef extends FunDefBase {
             final Exp exp = makeExpr(childMemberList);
             final Validator validator = evaluator.getQuery().createValidator();
             final Exp validatedExp = exp.accept(validator);
-            return new VisualTotalMember(member, name, validatedExp);
+            return new VisualTotalMember(
+                member, name, childMemberList, validatedExp);
         }
 
         private List<Member> followingDescendants(
@@ -199,11 +200,13 @@ public class VisualTotalsFunDef extends FunDefBase {
      */
     public static class VisualTotalMember extends RolapMemberBase {
         private final RolapMember member;
-        private Exp exp;
+        private final List<Member> parts;
+        private final Exp exp;
 
         VisualTotalMember(
             RolapMember member,
             String name,
+            List<Member> parts,
             final Exp exp)
         {
             super(
@@ -215,6 +218,7 @@ public class VisualTotalsFunDef extends FunDefBase {
                     member.getParentMember(), member.getLevel(), name, false),
                 Larders.ofName(name));
             this.member = member;
+            this.parts = parts;
             this.exp = exp;
         }
 
@@ -252,34 +256,12 @@ public class VisualTotalsFunDef extends FunDefBase {
             return exp;
         }
 
-        public void setExpression(Exp exp) {
-            this.exp = exp;
-        }
-
-        public void setExpression(
-            Evaluator evaluator,
-            List<Member> childMembers)
-        {
-            final Exp exp = makeExpr(childMembers);
-            final Validator validator = evaluator.getQuery().createValidator();
-            final Exp validatedExp = exp.accept(validator);
-            setExpression(validatedExp);
-        }
-
-        private Exp makeExpr(final List childMemberList) {
-            Exp[] memberExprs = new Exp[childMemberList.size()];
-            for (int i = 0; i < childMemberList.size(); i++) {
-                final Member childMember = (Member) childMemberList.get(i);
-                memberExprs[i] = new MemberExpr(childMember);
-            }
-            return new UnresolvedFunCall(
-                "Aggregate",
-                new Exp[] {
-                    new UnresolvedFunCall(
-                        "{}",
-                        Syntax.Braces,
-                        memberExprs)
-                });
+        /**
+         * Returns the members that this is the total of, which may be visual
+         * totals too.
+         */
+        public List<Member> getParts() {
+            return parts;
         }
 
         public int getOrdinal() {
@@ -292,10 +274,6 @@ public class VisualTotalsFunDef extends FunDefBase {
 
         public String getQualifiedName() {
             throw new UnsupportedOperationException();
-        }
-
-        public RolapMember getMember() {
-            return member;
         }
 
         public Object getPropertyValue(Property property) {

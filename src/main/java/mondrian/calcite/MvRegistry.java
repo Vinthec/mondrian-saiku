@@ -653,7 +653,7 @@ public class MvRegistry {
         FrameworkConfig cfg, ShapeSpec s)
     {
         // ---- queryRel: Aggregate(Join(fact, dim1, ..., dimN)) ----
-        RelBuilder qb = RelBuilder.create(cfg);
+        RelBuilder qb = CalciteSqlPlanner.createBuilder(cfg);
         qb.scan(s.factTable);
         for (DimJoin j : s.joins) {
             qb.scan(j.dimAlias);
@@ -681,7 +681,7 @@ public class MvRegistry {
         // pre-aggregated measures. This produces rows semantically
         // identical to queryRel, which is what SubstitutionVisitor's
         // substitution requires.
-        RelBuilder tb = RelBuilder.create(cfg);
+        RelBuilder tb = CalciteSqlPlanner.createBuilder(cfg);
         tb.scan(s.aggTable);
         // Figure out which dim tables the tableRel must join to
         // resolve non-denormalized group cols, and which agg-side FK

@@ -52,7 +52,7 @@ predicate grant applies but its bound parameter cannot be resolved
 (undeclared / unbound / fails validation), the load **fails closed**:
 
 - Aggregate path: the segment load is forced to zero rows (`universalFalse`),
-  and the legacy backend refuses to serve a predicate-secured load at all.
+  and there is no other SQL generator for the values of cells.
 - Drill-through path: `PredicateGrantSqlFilter` throws a clear
   `MondrianException` rather than returning SQL; an empty `IN` value set renders
   a universally-false predicate (`1 = 0`).

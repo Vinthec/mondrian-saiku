@@ -100,24 +100,8 @@ public class CellRequest {
      */
     private final BitKey constrainedColumnsBitKey;
 
-    /**
-     * Map from BitKey (representing a group of columns that forms a
-     * compound key) to StarPredicate (representing the predicate
-     * defining the compound member).
-     *
-     * <p>We use LinkedHashMap so that the entries occur in deterministic
-     * order; otherwise, successive runs generate different SQL queries.
-     * Another solution worth considering would be to use the inherent ordering
-     * of BitKeys and create a sorted map.
-     *
-     * <p>Creating CellRequests is one of the top hotspots in Mondrian.
-     * Therefore we initialize the map to null, and don't create a map until
-     * we add the first entry.
-     *
-     * <p>The map (when not null) is sorted by key, to allow more rapid
-     * comparison with maps of other requests and with existing segments.</p>
-     */
-    private SortedMap<BitKey, StarPredicate> compoundPredicateMap = null;
+    /** Which facts count, apart from the constrained columns. */
+    private FactCondition condition = FactCondition.ALL;
 
     /**
      * Whether the request is impossible to satisfy. This is set to 'true' if
@@ -209,20 +193,15 @@ public class CellRequest {
     }
 
     /**
-     * Add compound member (formed via aggregate function) constraint to the
-     * Cell.
-     *
-     * @param compoundBitKey Compound bit key
-     * @param compoundPredicate Compound predicate
+     * Sets which facts count. The constrained columns restrict them further.
      */
-    public void addAggregateList(
-        BitKey compoundBitKey,
-        StarPredicate compoundPredicate)
-    {
-        if (compoundPredicateMap == null) {
-            compoundPredicateMap = new TreeMap<BitKey, StarPredicate>();
-        }
-        compoundPredicateMap.put(compoundBitKey, compoundPredicate);
+    public void setCondition(FactCondition condition) {
+        this.condition = condition;
+    }
+
+    /** Returns which facts count, apart from the constrained columns. */
+    public FactCondition getCondition() {
+        return condition;
     }
 
     /**
@@ -249,20 +228,6 @@ public class CellRequest {
      */
     public BitKey getConstrainedColumnsBitKey() {
         return constrainedColumnsBitKey;
-    }
-
-    /**
-     * Returns the map of compound predicates, or null if empty.
-     *
-     * <p>NOTE: It is not generally considered good API design to return null
-     * to represent empty collections, but this collection is very often empty
-     * and the the implementation of Collections.emptyMap().keySet().iterator()
-     * is slow, so we optimize for the common case.
-     *
-     * @return predicate map, or null if empty
-     */
-    SortedMap<BitKey, StarPredicate> getCompoundPredicateMap() {
-        return compoundPredicateMap;
     }
 
     /**

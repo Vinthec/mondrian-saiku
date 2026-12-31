@@ -13,10 +13,8 @@
 package mondrian.rolap;
 
 import mondrian.olap.*;
-import mondrian.olap.fun.VisualTotalsFunDef.VisualTotalMember;
 import mondrian.resource.MondrianResource;
 import mondrian.rolap.agg.*;
-import mondrian.util.Pair;
 
 import java.util.*;
 
@@ -98,17 +96,18 @@ public abstract class RolapAggregationManager {
         RolapEvaluator evaluator)
     {
         final RolapMember[] currentMembers = evaluator.getNonAllMembers();
-        final List<List<List<Member>>> aggregationLists =
-            evaluator.getAggregationLists();
-
         final RolapStoredMeasure measure =
             (RolapStoredMeasure) currentMembers[0];
-        final RolapStar.Measure starMeasure = measure.getStarMeasure();
-        assert starMeasure != null;
-        final RolapStar star = starMeasure.getStar();
-        int starColumnCount = star.getColumnCount();
 
-        CellRequest request =
+        final List<FactCondition> conditions = new ArrayList<FactCondition>();
+        for (FactGroup factGroup : evaluator.getFactGroups()) {
+            conditions.add(factGroup.getCondition(measure.getMeasureGroup()));
+        }
+        final FactCondition condition = FactCondition.and(conditions);
+        if (condition == FactCondition.NONE) {
+            return null;
+        }
+        final CellRequest request =
             makeCellRequest(
                 currentMembers,
                 false,
@@ -116,56 +115,9 @@ public abstract class RolapAggregationManager {
                 null,
                 null,
                 evaluator);
-
-        // Now setting the compound keys.
-        // First find out the columns referenced in the aggregateMemberList.
-        // Each list defines a compound member.
-        if (aggregationLists == null) {
-            return request;
+        if (request != null) {
+            request.setCondition(condition);
         }
-
-        // For each aggregationList, generate the optimal form of
-        // compoundPredicate. These compoundPredicates are AND'ed together when
-        // sql is generated for them.
-        for (List<List<Member>> aggregationList : aggregationLists) {
-            BitKey compoundBitKey = BitKey.Factory.makeBitKey(starColumnCount);
-            Map<BitKey, List<RolapMember[]>> compoundGroupMap =
-                new LinkedHashMap<BitKey, List<RolapMember[]>>();
-
-            // Go through the compound members/tuples once and separate them
-            // into groups.
-            List<List<RolapMember>> rolapAggregationList =
-                new ArrayList<List<RolapMember>>();
-            for (List<Member> members : aggregationList) {
-                // REVIEW: do we need to copy?
-                List<RolapMember> rolapMembers = Util.cast(members);
-                rolapAggregationList.add(rolapMembers);
-            }
-
-            final RolapMeasureGroup measureGroup = measure.getMeasureGroup();
-            boolean unsatisfiable =
-                makeCompoundGroup(
-                    starColumnCount,
-                    measureGroup,
-                    rolapAggregationList,
-                    compoundGroupMap);
-
-            if (unsatisfiable) {
-                return null;
-            }
-            StarPredicate compoundPredicate =
-                makeCompoundPredicate(
-                    compoundGroupMap, measureGroup);
-
-            if (compoundPredicate != null) {
-                // Only add the compound constraint when it is not empty.
-                for (BitKey bitKey : compoundGroupMap.keySet()) {
-                    compoundBitKey = compoundBitKey.or(bitKey);
-                }
-                request.addAggregateList(compoundBitKey, compoundPredicate);
-            }
-        }
-
         return request;
     }
 
@@ -467,296 +419,6 @@ public abstract class RolapAggregationManager {
                     level.getName());
             }
         }
-    }
-
-    /**
-     * Groups members (or tuples) from the same compound (i.e. hierarchy) into
-     * groups that are constrained by the same set of columns.
-     *
-     * <p>For example:</p>
-     *
-     * <pre>
-     * Members
-     *     [USA].[CA],
-     *     [Canada].[BC],
-     *     [USA].[CA].[San Francisco],
-     *     [USA].[OR].[Portland]
-     * </pre>
-     *
-     * will be grouped into
-     *
-     * <pre>
-     * Group 1:
-     *     {[USA].[CA], [Canada].[BC]}
-     * Group 2:
-     *     {[USA].[CA].[San Francisco], [USA].[OR].[Portland]}
-     * </pre>
-     *
-     * <p>This helps with generating optimal form of sql.
-     *
-     * <p>In case of aggregating over a list of tuples, similar logic also
-     * applies.
-     *
-     * <p>For example:</p>
-     *
-     * <pre>
-     * Tuples:
-     *     ([Gender].[M], [Store].[USA].[CA])
-     *     ([Gender].[F], [Store].[USA].[CA])
-     *     ([Gender].[M], [Store].[USA])
-     *     ([Gender].[F], [Store].[Canada])
-     * </pre>
-     *
-     * <p>will be grouped into</p>
-     *
-     * <pre>
-     * Group 1:
-     *     {([Gender].[M], [Store].[USA].[CA]),
-     *      ([Gender].[F], [Store].[USA].[CA])}
-     * Group 2:
-     *     {([Gender].[M], [Store].[USA]),
-     *      ([Gender].[F], [Store].[Canada])}
-     * </pre>
-     *
-     * <p>This function returns a boolean value indicating if any constraint
-     * can be created from the aggregationList. It is possible that only part
-     * of the aggregationList can be applied, which still leads to a (partial)
-     * constraint that is represented by the {@code compoundGroupMap}
-     * parameter.</p>
-     */
-    private static boolean makeCompoundGroup(
-        int starColumnCount,
-        RolapMeasureGroup measureGroup,
-        List<List<RolapMember>> aggregationList,
-        Map<BitKey, List<RolapMember[]>> compoundGroupMap)
-    {
-        // The more generalized aggregation as aggregating over tuples.
-        // The special case is a tuple defined by only one member.
-        int unsatisfiableTupleCount = 0;
-        for (List<RolapMember> aggregation : aggregationList) {
-            if (aggregation.size() == 0) {
-                // not a tuple
-                ++unsatisfiableTupleCount;
-                continue;
-            }
-
-            BitKey bitKey = BitKey.Factory.makeBitKey(starColumnCount);
-            RolapMember[] tuple = new RolapMember[aggregation.size()];
-            int i = 0;
-            for (RolapMember member : aggregation) {
-                if (member instanceof VisualTotalMember) {
-                    tuple[i] = ((VisualTotalMember) member).getMember();
-                } else {
-                    tuple[i] = member;
-                }
-                i++;
-            }
-
-            boolean tupleUnsatisfiable = false;
-            for (RolapMember member : tuple) {
-                // Tuple cannot be constrained if any of the member cannot be.
-                tupleUnsatisfiable =
-                    makeCompoundGroupForMember(
-                        member,
-                        measureGroup,
-                        bitKey);
-                if (tupleUnsatisfiable) {
-                    // If this tuple is unsatisfiable, skip it and try to
-                    // constrain the next tuple.
-                    ++unsatisfiableTupleCount;
-                    break;
-                }
-            }
-
-            if (!tupleUnsatisfiable && !bitKey.isEmpty()) {
-                // Found tuple(columns) to constrain,
-                // now add it to the compoundGroupMap
-                addTupleToCompoundGroupMap(tuple, bitKey, compoundGroupMap);
-            }
-        }
-
-        return unsatisfiableTupleCount == aggregationList.size();
-    }
-
-    private static void addTupleToCompoundGroupMap(
-        RolapMember[] tuple,
-        BitKey bitKey,
-        Map<BitKey, List<RolapMember[]>> compoundGroupMap)
-    {
-        List<RolapMember[]> compoundGroup = compoundGroupMap.get(bitKey);
-        if (compoundGroup == null) {
-            compoundGroup = new ArrayList<RolapMember[]>();
-            compoundGroupMap.put(bitKey, compoundGroup);
-        }
-        compoundGroup.add(tuple);
-    }
-
-    private static boolean makeCompoundGroupForMember(
-        RolapMember member,
-        RolapMeasureGroup measureGroup,
-        BitKey bitKey)
-    {
-        assert measureGroup != null;
-        final RolapCubeLevel level = member.getLevel();
-        for (RolapSchema.PhysColumn key : level.getAttribute().getKeyList()) {
-            final RolapStar.Column column =
-                measureGroup.getRolapStarColumn(
-                    level.getDimension(),
-                    key);
-            if (column == null) {
-                // request is unsatisfiable
-                return true;
-            }
-            bitKey.set(column.getBitPosition());
-        }
-        return false;
-    }
-
-    /**
-     * Translates a Map&lt;BitKey, List&lt;RolapMember&gt;&gt; of the same
-     * compound member into {@link ListPredicate} by traversing a list of
-     * members or tuples.
-     *
-     * <p>1. The example below is for list of tuples
-     *
-     * <blockquote>
-     * group 1: [Gender].[M], [Store].[USA].[CA]<br/>
-     * group 2: [Gender].[F], [Store].[USA].[CA]
-     * </blockquote>
-     *
-     * is translated into
-     *
-     * <blockquote>
-     * (Gender = 'M' AND Store_State = 'CA' AND Store_Country = 'USA')<br/>
-     * OR<br/>
-     * (Gender = 'F' AND Store_State = 'CA' AND Store_Country = 'USA')
-     * </blockquote>
-     *
-     * <p>The caller of this method will translate this representation into
-     * appropriate SQL form as
-     *
-     * <blockquote>
-     * WHERE (gender = 'M'<br/>
-     *        AND Store_State = 'CA'<br/>
-     *        AND Store_Country = 'USA')<br/>
-     *     OR (Gender = 'F'<br/>
-     *         AND Store_State = 'CA'<br/>
-     *         AND Store_Country = 'USA')
-     * </blockquote>
-     *
-     * <p>2. The example below for a list of members
-     *
-     * <blockquote>
-     * group 1: [USA].[CA], [Canada].[BC]<br/>
-     * group 2: [USA].[CA].[San Francisco], [USA].[OR].[Portland]
-     * </blockquote>
-     *
-     * is translated into:
-     *
-     * <blockquote>
-     * (Country = 'USA' AND State = 'CA')<br/>
-     * OR (Country = 'Canada' AND State = 'BC')<br/>
-     * OR (Country = 'USA' AND State = 'CA' AND City = 'San Francisco')<br/>
-     * OR (Country = 'USA' AND State = 'OR' AND City = 'Portland')
-     * </pre>
-     * <p>The caller of this method will translate this representation into
-     * appropriate SQL form. For exmaple, if the underlying DB supports multi
-     * value IN-list, the second group will turn into this predicate:
-     * <pre>
-     * where (country, state, city) IN (('USA', 'CA', 'San Francisco'),
-     *                                      ('USA', 'OR', 'Portland'))
-     * </blockquote>
-     *
-     * or, if the DB does not support multi-value IN list:
-     *
-     * <blockquote>
-     * WHERE country = 'USA' AND<br/>
-     *           ((state = 'CA' AND city = 'San Francisco') OR<br/>
-     *            (state = 'OR' AND city = 'Portland'))
-     * </blockquote>
-     *
-     * @param compoundGroupMap Map from dimensionality to groups
-     * @param measureGroup Measure group
-     * @return compound predicate for a tuple or a member
-     */
-    static StarPredicate makeCompoundPredicate(
-        Map<BitKey, List<RolapMember[]>> compoundGroupMap,
-        RolapMeasureGroup measureGroup)
-    {
-        List<StarPredicate> compoundPredicateList =
-            new ArrayList<StarPredicate>();
-        final List<RolapSchema.PhysRouter> routers =
-            new ArrayList<RolapSchema.PhysRouter>();
-        int count = -1;
-        for (List<RolapMember[]> group : compoundGroupMap.values()) {
-            // e.g.
-            // {[USA].[CA], [Canada].[BC]}
-            // or
-            // {
-            ++count;
-            StarPredicate compoundGroupPredicate = null;
-            for (RolapMember[] tuple : group) {
-                // [USA].[CA]
-                StarPredicate tuplePredicate = null;
-
-                for (int i = 0; i < tuple.length; i++) {
-                    RolapMember member = tuple[i];
-                    final RolapSchema.PhysRouter router;
-                    if (count == 0) {
-                        router = new RolapSchema.CubeRouter(
-                            measureGroup, member.getDimension());
-                        routers.add(router);
-                    } else {
-                        router = routers.get(i);
-                    }
-                    tuplePredicate = makeCompoundPredicateForMember(
-                        router, member, tuplePredicate);
-                }
-                if (tuplePredicate != null) {
-                    if (compoundGroupPredicate == null) {
-                        compoundGroupPredicate = tuplePredicate;
-                    } else {
-                        compoundGroupPredicate =
-                            compoundGroupPredicate.or(tuplePredicate);
-                    }
-                }
-            }
-
-            if (compoundGroupPredicate != null) {
-                // Sometimes the compound member list does not constrain any
-                // columns; for example, if only AllLevel is present.
-                compoundPredicateList.add(compoundGroupPredicate);
-            }
-        }
-
-        return Predicates.or(compoundPredicateList);
-    }
-
-    private static StarPredicate makeCompoundPredicateForMember(
-        RolapSchema.PhysRouter router,
-        RolapMember member,
-        StarPredicate memberPredicate)
-    {
-        final RolapCubeLevel level = member.getLevel();
-        final List<RolapSchema.PhysColumn> keyList =
-            level.attribute.getKeyList();
-        final List<Comparable> valueList = member.getKeyAsList();
-        for (Pair<RolapSchema.PhysColumn, Comparable> pair
-            : Pair.iterate(keyList, valueList))
-        {
-            final ValueColumnPredicate predicate =
-                new ValueColumnPredicate(
-                    new PredicateColumn(
-                        router,
-                        pair.left),
-                    pair.right);
-            if (memberPredicate == null) {
-                memberPredicate = predicate;
-            } else {
-                memberPredicate = memberPredicate.and(predicate);
-            }
-        }
-        return memberPredicate;
     }
 
     /**

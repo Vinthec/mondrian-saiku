@@ -1702,6 +1702,8 @@ public class AccessControlTest extends FoodMartTestCase {
             + "  {[Measures].[Number of Employees]} on columns,\n"
             + "  {[Employees]} on rows\n"
             + "from HR";
+        // Darren Stanz and the four employees below him, whose salaries the
+        // query above adds up.
         testContext.assertQueryReturns(
             mdx2,
             "Axis #0:\n"
@@ -1710,7 +1712,7 @@ public class AccessControlTest extends FoodMartTestCase {
             + "{[Measures].[Number of Employees]}\n"
             + "Axis #2:\n"
             + "{[Employee].[Employees].[All Employees]}\n"
-            + "Row #0: 1\n");
+            + "Row #0: 5\n");
         checkQuery(testContext, mdx2);
     }
 

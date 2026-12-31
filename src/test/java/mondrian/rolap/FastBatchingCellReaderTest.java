@@ -819,7 +819,7 @@ public class FastBatchingCellReaderTest extends BatchTestCase {
                 measureUnitSales,
                 constraint2);
 
-        assertTrue(detailedBatch.canBatch(aggregationBatch));
+        assertFalse(detailedBatch.canBatch(aggregationBatch));
         assertFalse(aggregationBatch.canBatch(detailedBatch));
     }
 

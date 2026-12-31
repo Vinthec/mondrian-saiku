@@ -177,32 +177,4 @@ public class CurrencyConversionH2EndToEndTest {
                 + " FROM [Monthly Revenue]"));
         }, "a CurrencyConversion on a missing measure must fail at load");
     }
-
-    @Test
-    public void legacyBackendRefusesConvertedLoad() {
-        String prior = System.getProperty("mondrian.backend");
-        System.setProperty("mondrian.backend", "legacy");
-        mondrian.rolap.agg.SegmentLoader.clearCalcitePlannerCache();
-        try {
-            Connection c = connect(xmlSchema);
-            // Currency conversion is not security-keyed, so the segment cache
-            // is shared with the Calcite tests above; flush it so the legacy
-            // load actually runs and trips the fail-closed gate.
-            c.getCacheControl(null).flushSchemaCache();
-            final Connection fc = c;
-            assertThrows(RuntimeException.class, () -> fc.execute(fc.parseQuery(
-                "SELECT {[Measures].[Revenue (USD)]} ON COLUMNS"
-                + " FROM [Monthly Revenue]")),
-                "a currency-converted load must fail closed on the legacy"
-                + " backend");
-            c.close();
-        } finally {
-            if (prior == null) {
-                System.clearProperty("mondrian.backend");
-            } else {
-                System.setProperty("mondrian.backend", prior);
-            }
-            mondrian.rolap.agg.SegmentLoader.clearCalcitePlannerCache();
-        }
-    }
 }

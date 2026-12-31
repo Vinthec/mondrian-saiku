@@ -9,6 +9,9 @@
 */
 package mondrian.calcite;
 
+import mondrian.rolap.agg.FactCondition;
+import mondrian.spi.Dialect;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,6 +53,19 @@ public final class PlannerRequest {
     /** #108: marker for a structured computed-column expression carried by
      *  a {@link Column} on the group-by / projection path. */
     public abstract static class ComputedExpr {
+    }
+
+    /** An expression that the schema gives as SQL text with columns in it, such
+     *  as {@code upper("name")}. It is written as it is. */
+    public static final class SqlExpr extends ComputedExpr {
+        /** Texts, and a {@link Column} for each column. */
+        public final List<Object> parts;
+        /** Type, or null if it is not known. */
+        public final Dialect.Datatype datatype;
+        public SqlExpr(List<Object> parts, Dialect.Datatype datatype) {
+            this.parts = List.copyOf(parts);
+            this.datatype = datatype;
+        }
     }
 
     /** #108: one branch of a {@link TierExpr}: rows whose {@code column}
@@ -500,10 +516,11 @@ public final class PlannerRequest {
         }
     }
 
-    /** Join flavour. INNER = equi-join on ({@link Join#factKey},
-     *  {@link Join#dimKey}); CROSS = unconditional cross-join (the key
-     *  fields are ignored). Added for multi-target tuple-read (Task H). */
-    public enum JoinKind { INNER, CROSS, BAND }
+    /** Join flavour. INNER = equi-join on ({@link Join#leftKeys},
+     *  {@link Join#dimKeys}); CROSS = unconditional cross-join (the key
+     *  fields are ignored). Added for multi-target tuple-read (Task H).
+     *  LEFT = equi-join that keeps the rows without a partner. */
+    public enum JoinKind { INNER, CROSS, BAND, LEFT }
 
     public static final class Join {
         /** Alias the renderer uses to refer to this dim's row-set on the
@@ -516,14 +533,18 @@ public final class PlannerRequest {
          *  same shared dim → {@code store}, {@code store_1}, {@code
          *  store_2}) resolve correctly against {@code JdbcSchema}. */
         public final String dimTable;
-        public final String factKey;
-        public final String dimKey;
+        /** Columns of the LHS. A real column is found by its name in
+         *  {@link #leftTable}; an expression names the table of its columns
+         *  itself. */
+        public final List<Column> leftKeys;
+        /** Columns of {@link #dimTable} that they equal, in the same order. */
+        public final List<Column> dimKeys;
         public final JoinKind kind;
         /** Optional LHS of the edge. {@code null} means "the fact table"
          *  (single-hop, back-compat with callers that only expressed
          *  fact→dim joins). When non-null, this identifies an already-
          *  joined table alias on the builder stack so the renderer can
-         *  resolve {@link #factKey} against the correct input of a
+         *  resolve {@link #leftKeys} against the correct input of a
          *  multi-hop snowflake chain (Task I). */
         public final String leftTable;
         /** Optional physical table name. {@code null} means {@link
@@ -563,9 +584,18 @@ public final class PlannerRequest {
             String dimTable, String factKey, String dimKey, JoinKind kind,
             String leftTable, String physName)
         {
+            this(
+                dimTable, List.of(new Column(leftTable, factKey)),
+                List.of(new Column(dimTable, dimKey)), kind, leftTable,
+                physName);
+        }
+        public Join(
+            String dimTable, List<Column> leftKeys, List<Column> dimKeys,
+            JoinKind kind, String leftTable, String physName)
+        {
             this.dimTable = dimTable;
-            this.factKey = factKey;
-            this.dimKey = dimKey;
+            this.leftKeys = List.copyOf(leftKeys);
+            this.dimKeys = List.copyOf(dimKeys);
             this.kind = kind;
             this.leftTable = leftTable;
             this.physName = physName;
@@ -590,8 +620,8 @@ public final class PlannerRequest {
             String rateTypeValue)
         {
             this.dimTable = rateTable;
-            this.factKey = null;
-            this.dimKey = null;
+            this.leftKeys = List.of();
+            this.dimKeys = List.of();
             this.kind = JoinKind.BAND;
             this.leftTable = factAlias;
             this.physName = physName;
@@ -617,13 +647,15 @@ public final class PlannerRequest {
         /** Convenience factory for an unconditional CROSS JOIN. */
         public static Join cross(String dimTable) {
             return new Join(
-                dimTable, null, null, JoinKind.CROSS, null, null);
+                dimTable, List.of(), List.of(), JoinKind.CROSS, null,
+                null);
         }
         /** Cross-join variant carrying a physical table name distinct
          *  from {@code dimAlias}. */
         public static Join cross(String dimAlias, String physName) {
             return new Join(
-                dimAlias, null, null, JoinKind.CROSS, null, physName);
+                dimAlias, List.of(), List.of(), JoinKind.CROSS, null,
+                physName);
         }
         /** Convenience factory for an inner equi-join whose LHS is an
          *  already-joined non-fact table (Task I snowflake multi-hop). */
@@ -660,6 +692,8 @@ public final class PlannerRequest {
     public final List<Column> projections;
     public final List<Filter> filters;
     public final List<TupleFilter> tupleFilters;
+    /** Which rows of the fact table count, apart from the filters. */
+    public final FactCondition condition;
     public final List<Having> havings;
     public final List<ComputedMeasure> computedMeasures;
     public final List<OrderBy> orderBy;
@@ -711,6 +745,7 @@ public final class PlannerRequest {
         this.computedMeasures = List.copyOf(b.computedMeasures);
         this.orderBy = List.copyOf(b.orderBy);
         this.distinct = b.distinct;
+        this.condition = b.condition;
         this.universalFalse = b.universalFalse;
         this.limit = b.limit;
         this.unionArms = List.copyOf(b.unionArms);
@@ -764,6 +799,7 @@ public final class PlannerRequest {
             new ArrayList<>();
         private final List<OrderBy> orderBy = new ArrayList<>();
         private boolean distinct;
+        private FactCondition condition = FactCondition.ALL;
         private boolean universalFalse;
         private int limit;
         private final List<PlannerRequest> unionArms = new ArrayList<>();
@@ -839,6 +875,12 @@ public final class PlannerRequest {
             return this;
         }
         public Builder addFilter(Filter f) { filters.add(f); return this; }
+        /** Sets which rows of the fact table count. Their tables have to be
+         *  joined. */
+        public Builder condition(FactCondition c) {
+            this.condition = c;
+            return this;
+        }
         public Builder addTupleFilter(TupleFilter f) {
             tupleFilters.add(f);
             return this;

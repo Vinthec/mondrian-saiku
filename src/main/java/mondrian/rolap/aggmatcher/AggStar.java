@@ -214,7 +214,7 @@ public class AggStar extends RolapStar {
      * be joined and are not collapsed. If the aggregate table
      * includes an {@link AggLevel} element which is not
      * collapsed, it will appear in that list. We use this
-     * list later on to create the join paths in AggQuerySpec.
+     * list later on to create the join paths.
      */
     private final Map<Integer, AggStar.Table.Column> levelColumnsToJoin;
 
@@ -1298,8 +1298,8 @@ public class AggStar extends RolapStar {
 
             // If we are dealing with a non-collapsed level, we have to
             // modify the bit key of the AggStar and create a column
-            // object for each parent level so that the AggQuerySpec
-            // can correctly link up to the other tables.
+            // object for each parent level, which links it to the other
+            // tables.
             if (!usage.collapsed) {
                 // We must also update the bit key with
                 // the parent levels of any non-collapsed level.
@@ -1320,8 +1320,8 @@ public class AggStar extends RolapStar {
                             "Failed to match non-collapsed aggregate level with a column from the RolapStar.");
                     }
 
-                    // Now we will create the Column object to return to the
-                    // AggQuerySpec. We will use the convertTable() method
+                    // Now we will create the Column object. We will use the
+                    // convertTable() method
                     // because it is convenient and it is capable to convert
                     // our base table into a series of parent-child tables
                     // with their join paths figured out.
@@ -1331,9 +1331,8 @@ public class AggStar extends RolapStar {
                                 .getTable(),
                             null);
 
-                    // Make sure to return the last child table, since
-                    // AggQuerySpec will take care of going up the
-                    // parent-child hierarchy and do all the work for us.
+                    // Make sure to return the last child table. The others
+                    // are its ancestors.
                     while (columnTable.getChildTables().size() > 0) {
                         columnTable = columnTable.getChildTables().get(0);
                     }

@@ -32,6 +32,7 @@ import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.SqlDialect;
 import org.apache.calcite.sql.SqlNode;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.tools.FrameworkConfig;
 import org.apache.calcite.tools.Frameworks;
 import org.apache.calcite.tools.RelBuilder;
@@ -41,6 +42,7 @@ import org.slf4j.LoggerFactory;
 
 import mondrian.olap.Exp;
 import mondrian.olap.Member;
+import mondrian.spi.Dialect;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -409,7 +411,8 @@ public final class CalciteSqlPlanner {
         }
         long tUnparseStart = PROFILE ? System.nanoTime() : 0L;
         SqlNode sqlNode =
-            new RelToSqlConverter(dialect).visitRoot(optimized).asStatement();
+            new RelToSqlConverter(dialect).visitRoot(optimized).asStatement()
+                .accept(TEXT_WITHOUT_CHARSET);
         String out = sqlNode.toSqlString(dialect).getSql();
         if (PROFILE) {
             long now = System.nanoTime();
@@ -701,6 +704,48 @@ public final class CalciteSqlPlanner {
     private static final org.apache.calcite.rel.type.RelDataTypeSystem
         RAGGED_UNION_TYPE_SYSTEM = new RaggedUnionTypeSystem();
 
+    /**
+     * Creates a builder whose text literals may hold any character.
+     *
+     * <p>Calcite encodes a text literal in the default character set of the
+     * type factory, ISO-8859-1, and throws for a character outside it.
+     * {@link #TEXT_WITHOUT_CHARSET} keeps this choice out of the SQL.
+     */
+    static RelBuilder createBuilder(FrameworkConfig cfg) {
+        RelBuilder b = RelBuilder.create(cfg);
+        org.apache.calcite.rel.type.RelDataTypeFactory typeFactory =
+            new org.apache.calcite.jdbc.JavaTypeFactoryImpl(
+                b.getTypeFactory().getTypeSystem())
+            {
+                @Override
+                public java.nio.charset.Charset getDefaultCharset() {
+                    return java.nio.charset.StandardCharsets.UTF_8;
+                }
+            };
+        return SqlRelBuilder.create(
+            org.apache.calcite.plan.RelOptCluster.create(
+                b.getCluster().getPlanner(),
+                new org.apache.calcite.rex.RexBuilder(typeFactory)),
+            b.getRelOptSchema());
+    }
+
+    /**
+     * Removes the character set of the text literals, which Calcite would
+     * write before each of them ({@code _UTF-8'F'}).
+     */
+    private static final org.apache.calcite.sql.util.SqlShuttle
+        TEXT_WITHOUT_CHARSET = new org.apache.calcite.sql.util.SqlShuttle() {
+            @Override
+            public SqlNode visit(org.apache.calcite.sql.SqlLiteral literal) {
+                return literal
+                    instanceof org.apache.calcite.sql.SqlCharStringLiteral
+                    ? org.apache.calcite.sql.SqlLiteral.createCharString(
+                        literal.getValueAs(String.class),
+                        literal.getParserPosition())
+                    : literal;
+            }
+        };
+
     /** Build the Calcite {@link RelNode} (used by plan-snapshot tests). */
     public RelNode planRel(PlannerRequest req) {
         if (req == null) {
@@ -711,7 +756,7 @@ public final class CalciteSqlPlanner {
             .defaultSchema(schema.schema())
             .typeSystem(RAGGED_UNION_TYPE_SYSTEM)
             .build();
-        RelBuilder b = SqlRelBuilder.create(cfg);
+        RelBuilder b = createBuilder(cfg);
         long tBuild = PROFILE ? System.nanoTime() : 0L;
         RelNode out = build(b, req);
         if (PROFILE) {
@@ -849,15 +894,21 @@ public final class CalciteSqlPlanner {
                 // unambiguously resolved against the LHS's named input —
                 // critical when the same column name (e.g. product_class_id)
                 // appears on more than one table in the chain.
-                org.apache.calcite.rex.RexNode lhs;
-                if (j.leftTable == null) {
-                    lhs = b.field(2, 0, j.factKey);
-                } else {
-                    lhs = b.field(2, j.leftTable, j.factKey);
+                final List<RexNode> equal = new ArrayList<>();
+                for (int i = 0; i < j.dimKeys.size(); i++) {
+                    final PlannerRequest.Column key = j.leftKeys.get(i);
+                    equal.add(
+                        b.equals(
+                            key.expr != null ? fieldRef(b, 2, key)
+                            : j.leftTable == null ? b.field(2, 0, key.name)
+                            : b.field(2, j.leftTable, key.name),
+                            fieldRef(b, 2, j.dimKeys.get(i))));
                 }
-                org.apache.calcite.rex.RexNode rhs =
-                    b.field(2, j.dimTable, j.dimKey);
-                b.join(JoinRelType.INNER, b.equals(lhs, rhs));
+                b.join(
+                    j.kind == PlannerRequest.JoinKind.LEFT
+                        ? JoinRelType.LEFT
+                        : JoinRelType.INNER,
+                    b.and(equal));
             }
         }
 
@@ -870,6 +921,8 @@ public final class CalciteSqlPlanner {
             for (PlannerRequest.TupleFilter tf : req.tupleFilters) {
                 b.filter(tupleFilterRex(b, tf));
             }
+            b.filter(
+                req.condition.accept(new ConditionWriter(b)));
         }
 
         if (req.isAggregation()) {
@@ -902,8 +955,9 @@ public final class CalciteSqlPlanner {
                 //   FROM (SELECT DISTINCT k_0..k_n, grain, msrc_0..msrc_m ...)
                 //   GROUP BY k_0..k_n
                 // — so fanned rows are counted once. Only reached for plain
-                // real-column measures (the adapter gates this); HAVING and
-                // computed measures are not combined with it.
+                // real-column measures (the adapter gates this); computed
+                // measures are not combined with it, and a HAVING may only
+                // count rows.
                 emitSymmetricAggregate(b, req, keyNames);
             } else {
                 List<RelBuilder.AggCall> aggs = new ArrayList<>();
@@ -1108,31 +1162,91 @@ public final class CalciteSqlPlanner {
      *  when the same column name appears on more than one scan in the
      *  input (classic example: {@code product_id} on both
      *  {@code sales_fact_1997} and {@code product}). */
-    private static RexNode fieldRef(
+    static RexNode fieldRef(
         RelBuilder b, PlannerRequest.Column c)
+    {
+        return fieldRef(b, 1, c);
+    }
+
+    /**
+     * Refers to a column of the relations that are being built.
+     *
+     * @param inputCount 1, or 2 in the condition of a join
+     */
+    private static RexNode fieldRef(
+        RelBuilder b, int inputCount, PlannerRequest.Column c)
     {
         // #108: a computed column (tier / duration) renders as a structured
         // expression over its embedded source columns, not a plain field.
         if (c.expr != null) {
-            return computedRex(b, c.expr);
+            return computedRex(b, inputCount, c.expr);
         }
         if (c.table == null) {
-            return b.field(c.name);
+            return b.field(inputCount, 0, c.name);
         }
-        return b.field(c.table, c.name);
+        return b.field(inputCount, c.table, c.name);
     }
 
     /** #108: build the Rex for a structured computed-column expression — a
      *  multi-branch tier CASE or a duration {@code TIMESTAMP_DIFF}. */
-    static RexNode computedRex(RelBuilder b, PlannerRequest.ComputedExpr e) {
+    private static RexNode computedRex(
+        RelBuilder b, int inputCount, PlannerRequest.ComputedExpr e)
+    {
         if (e instanceof PlannerRequest.TierExpr) {
-            return tierRex(b, (PlannerRequest.TierExpr) e);
+            return tierRex(b, inputCount, (PlannerRequest.TierExpr) e);
         }
         if (e instanceof PlannerRequest.DurationExpr) {
-            return durationRex(b, (PlannerRequest.DurationExpr) e);
+            return durationRex(b, inputCount, (PlannerRequest.DurationExpr) e);
+        }
+        if (e instanceof PlannerRequest.SqlExpr) {
+            return sqlRex(b, inputCount, (PlannerRequest.SqlExpr) e);
         }
         throw new IllegalStateException(
             "unhandled computed expr: " + e.getClass().getName());
+    }
+
+    /** Builds the Rex for an expression that is given as SQL text. */
+    private static RexNode sqlRex(
+        RelBuilder b, int inputCount, PlannerRequest.SqlExpr e)
+    {
+        final List<String> texts = new ArrayList<>();
+        final List<RexNode> operands = new ArrayList<>();
+        final StringBuilder buf = new StringBuilder();
+        for (Object part : e.parts) {
+            if (part instanceof PlannerRequest.Column) {
+                texts.add(buf.toString());
+                buf.setLength(0);
+                operands.add(
+                    fieldRef(b, inputCount, (PlannerRequest.Column) part));
+            } else {
+                buf.append(part);
+            }
+        }
+        texts.add(buf.toString());
+        return b.call(
+            new SqlTextOperator(texts, typeName(e.datatype)), operands);
+    }
+
+    private static SqlTypeName typeName(Dialect.Datatype datatype) {
+        if (datatype == null) {
+            return SqlTypeName.ANY;
+        }
+        switch (datatype) {
+        case Numeric:
+            return SqlTypeName.DECIMAL;
+        case Integer:
+            return SqlTypeName.INTEGER;
+        case Boolean:
+            return SqlTypeName.BOOLEAN;
+        case Date:
+            return SqlTypeName.DATE;
+        case Time:
+            return SqlTypeName.TIME;
+        case Timestamp:
+            return SqlTypeName.TIMESTAMP;
+        default:
+            return SqlTypeName.VARCHAR;
+        }
     }
 
     /** #108: nested CASE for a tier —
@@ -1140,9 +1254,9 @@ public final class CalciteSqlPlanner {
      *  ELSE lLast END}. RelBuilder's CASE takes
      *  (cond0, then0, cond1, then1, …, else). */
     private static RexNode tierRex(
-        RelBuilder b, PlannerRequest.TierExpr t)
+        RelBuilder b, int inputCount, PlannerRequest.TierExpr t)
     {
-        RexNode col = fieldRef(b, t.column);
+        RexNode col = fieldRef(b, inputCount, t.column);
         List<RexNode> args = new ArrayList<>();
         RexNode elseValue = null;
         for (PlannerRequest.TierBranch branch : t.branches) {
@@ -1168,10 +1282,10 @@ public final class CalciteSqlPlanner {
      *  {@code TIMESTAMP_DIFF}, whose RelToSqlConverter unparses correctly
      *  per dialect. The interval qualifier carries the time unit. */
     private static RexNode durationRex(
-        RelBuilder b, PlannerRequest.DurationExpr d)
+        RelBuilder b, int inputCount, PlannerRequest.DurationExpr d)
     {
-        RexNode start = fieldRef(b, d.startColumn);
-        RexNode end = fieldRef(b, d.endColumn);
+        RexNode start = fieldRef(b, inputCount, d.startColumn);
+        RexNode end = fieldRef(b, inputCount, d.endColumn);
         // TIMESTAMPDIFF(unit, start, end) — Calcite's TIMESTAMP_DIFF takes
         // the time unit as a SYMBOL flag (TimeUnitRange); RelToSqlConverter
         // unparses it as TIMESTAMPDIFF(<UNIT>, start, end) per dialect.
@@ -1288,20 +1402,8 @@ public final class CalciteSqlPlanner {
             List<RexNode> ors = new ArrayList<>(tf.columns.size());
             for (int i = 0; i < tf.columns.size(); i++) {
                 Object v = row.get(i);
-                if (v
-                    == mondrian.calcite.CalcitePlannerAdapters.WILDCARD_VALUE)
-                {
-                    // Unconstrained in this row: it cannot make the row
-                    // differ, so it contributes no disjunct.
-                    continue;
-                }
                 RexNode col = b.field(tf.columns.get(i).name);
                 ors.add(notEqualNullSafe(b, col, v));
-            }
-            if (ors.isEmpty()) {
-                // A row with no constraints matches everything, so excluding
-                // it excludes everything.
-                return b.literal(false);
             }
             ands.add(ors.size() == 1 ? ors.get(0) : b.or(ors));
         }
@@ -1319,7 +1421,7 @@ public final class CalciteSqlPlanner {
         if (literal == null) {
             return b.isNotNull(col);
         }
-        return b.or(b.isNull(col), b.notEquals(col, b.literal(literal)));
+        return b.or(b.isNull(col), b.notEquals(col, keyLiteral(b, literal)));
     }
 
     private static RexNode positiveTupleFilterRex(
@@ -1336,27 +1438,14 @@ public final class CalciteSqlPlanner {
             }
             return ors.size() == 1 ? ors.get(0) : b.or(ors);
         }
-        // Multi-column: OR of ANDs. Row values equal to
-        // CalcitePlannerAdapters.WILDCARD_VALUE skip the column in
-        // this row's AND predicate ("any value" semantics for missing
-        // columns in heterogeneous OrPredicate children).
+        // Multi-column: OR of ANDs.
         List<RexNode> ors = new ArrayList<>(tf.rows.size());
         for (List<Object> row : tf.rows) {
             List<RexNode> ands = new ArrayList<>(tf.columns.size());
             for (int i = 0; i < tf.columns.size(); i++) {
                 Object v = row.get(i);
-                if (v
-                    == mondrian.calcite.CalcitePlannerAdapters.WILDCARD_VALUE)
-                {
-                    continue;
-                }
                 RexNode col = b.field(tf.columns.get(i).name);
                 ands.add(eqOrIsNull(b, col, v));
-            }
-            if (ands.isEmpty()) {
-                // Row had no constraints — matches everything, which
-                // makes the whole OR a tautology. Short-circuit.
-                return b.literal(true);
             }
             ors.add(ands.size() == 1 ? ands.get(0) : b.and(ands));
         }
@@ -1377,7 +1466,29 @@ public final class CalciteSqlPlanner {
         if (literal == null) {
             return b.isNull(col);
         }
-        return b.equals(col, b.literal(literal));
+        return b.equals(col, keyLiteral(b, literal));
+    }
+
+    /**
+     * Returns a literal for a value of a key column, as the JDBC driver gives
+     * it.
+     */
+    static RexNode keyLiteral(RelBuilder b, Object value) {
+        if (value instanceof java.sql.Date) {
+            return b.getRexBuilder().makeDateLiteral(
+                new org.apache.calcite.util.DateString(value.toString()));
+        }
+        if (value instanceof java.sql.Timestamp) {
+            return b.getRexBuilder().makeTimestampLiteral(
+                new org.apache.calcite.util.TimestampString(
+                    value.toString().replaceFirst("\\.?0*$", "")),
+                org.apache.calcite.rel.type.RelDataType
+                    .PRECISION_NOT_SPECIFIED);
+        }
+        if (value instanceof java.util.UUID) {
+            return b.literal(value.toString());
+        }
+        return b.literal(value);
     }
 
     private static RexNode havingRex(
@@ -1530,6 +1641,9 @@ public final class CalciteSqlPlanner {
                 aggOf(b, m.fn, m.distinct, m.alias,
                     b.field(msrcNames.get(mi))));
         }
+        for (PlannerRequest.Having h : req.havings) {
+            aggs.add(aggCall(b, h.measure));
+        }
         b.aggregate(b.groupKey(symKeys), aggs);
     }
 
@@ -1553,7 +1667,7 @@ public final class CalciteSqlPlanner {
                 ? b.literal(null)
                 : b.literal(m.literal);
         } else {
-            ref = b.field(m.column.name);
+            ref = operandField(b, m.column);
         }
         // #107 weighted bridge: scale the operand by the bridge weight,
         // whatever its shape — SUM(operand × weight). Applied here so the
@@ -1565,6 +1679,15 @@ public final class CalciteSqlPlanner {
                 ref, fieldRef(b, m.weightColumn));
         }
         return ref;
+    }
+
+    /** The fact table is the first relation, so its column needs no table. */
+    private static RexNode operandField(
+        RelBuilder b, PlannerRequest.Column column)
+    {
+        return column.expr == null
+            ? b.field(column.name)
+            : fieldRef(b, column);
     }
 
     private static RelBuilder.AggCall aggCall(
@@ -1583,7 +1706,7 @@ public final class CalciteSqlPlanner {
                         .PERCENTILE_CONT,
                     b.literal(
                         java.math.BigDecimal.valueOf(m.percentileFraction)))
-                .sort(b.field(m.column.name))
+                .sort(operandField(b, m.column))
                 .as(m.alias);
         }
         return aggOf(b, m.fn, m.distinct, m.alias, measureRef(b, m));

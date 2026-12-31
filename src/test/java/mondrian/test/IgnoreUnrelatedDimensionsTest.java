@@ -437,7 +437,7 @@ public class IgnoreUnrelatedDimensionsTest extends FoodMartTestCase {
             + "Row #1: 4,868.471\n"
             + "Row #1: 24,597\n"
             + "Row #1: 0.198\n"
-            + "Row #2: 6,925.702\n"
+            + "Row #2: 6,925.703\n"
             + "Row #2: 24,597\n"
             + "Row #2: 0.282\n"
             + "Row #3: 13,726.825\n"
@@ -449,7 +449,7 @@ public class IgnoreUnrelatedDimensionsTest extends FoodMartTestCase {
             + "Row #5: 51,439.517\n"
             + "Row #5: 191,940\n"
             + "Row #5: 0.268\n"
-            + "Row #6: 58,365.22\n"
+            + "Row #6: 58,365.219\n"
             + "Row #6: 216,537\n"
             + "Row #6: 0.27\n");
     }

@@ -11,16 +11,8 @@
 */
 package mondrian.rolap.agg;
 
-import mondrian.calc.TupleCollections;
-import mondrian.calc.TupleList;
-import mondrian.calc.impl.UnaryTupleList;
 import mondrian.olap.*;
-import mondrian.olap.fun.AggregateFunDef;
-import mondrian.olap.fun.CrossJoinFunDef;
 import mondrian.rolap.BatchTestCase;
-import mondrian.rolap.RolapCube;
-import mondrian.server.Execution;
-import mondrian.server.Locus;
 import mondrian.spi.Dialect;
 import mondrian.spi.Dialect.DatabaseProduct;
 import mondrian.test.SqlPattern;
@@ -37,21 +29,6 @@ import java.util.*;
  * @since 19 December, 2007
  */
 public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
-
-    private SchemaReader salesCubeSchemaReader = null;
-    private SchemaReader schemaReader = null;
-    private RolapCube salesCube;
-
-    protected void setUp() throws Exception {
-        schemaReader =
-            getTestContext().getConnection().getSchemaReader().withLocus();
-        salesCube = (RolapCube) cubeByName(
-            getTestContext().getConnection(),
-            cubeNameSales);
-        salesCubeSchemaReader =
-            salesCube.getSchemaReader(
-                getTestContext().getConnection().getRole()).withLocus();
-    }
 
     public TestContext getTestContext() {
         return TestContext.instance().legacy().create(
@@ -458,33 +435,11 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             + "Row #0: 5,581\n");
     }
 
-    public void testAggregationOverLargeListGeneratesError() {
+    /**
+     * The number of members does not matter. They are a list of values.
+     */
+    public void testAggregationOverLargeList() {
         propSaver.set(propSaver.props.MaxConstraints, 7);
-
-        String result;
-        final Dialect dialect = getTestContext().getDialect();
-        if (dialect.getDatabaseProduct() == Dialect.DatabaseProduct.LUCIDDB) {
-            // LucidDB has no limit on the size of IN list
-            result =
-                "Axis #0:\n"
-                + "{}\n"
-                + "Axis #1:\n"
-                + "{[Measures].[Customer Count]}\n"
-                + "Axis #2:\n"
-                + "{[Product].[Product].[X]}\n"
-                + "Row #0: 1,360\n";
-        } else {
-            result =
-                "Axis #0:\n"
-                + "{}\n"
-                + "Axis #1:\n"
-                + "{[Measures].[Customer Count]}\n"
-                + "Axis #2:\n"
-                + "{[Product].[Product].[X]}\n"
-                + "Row #0: #ERR: mondrian.olap.fun.MondrianEvaluationException: "
-                + "Aggregation is not supported over a list with more than 7 predicates (see property mondrian.rolap.maxConstraints)\n";
-        }
-
         assertQueryReturns(
             "WITH MEMBER PRODUCT.X as 'Aggregate({"
             + "[Product].[All Products].[Drink].[Alcoholic Beverages].[Beer and Wine].[Beer].[Good],\n"
@@ -498,7 +453,28 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             + "SELECT PRODUCT.X  ON ROWS, "
             + "{[MEASURES].[CUSTOMER COUNT]} ON COLUMNS\n"
             + "FROM [WAREHOUSE AND SALES2]",
-            result);
+            "Axis #0:\n"
+            + "{}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Customer Count]}\n"
+            + "Axis #2:\n"
+            + "{[Product].[Product].[X]}\n"
+            + "Row #0: 1,360\n");
+    }
+
+    /** Tuples that are not all combinations of some members have a limit. */
+    public void testAggregationOverManyTuples() {
+        final String tuples =
+            "Generate(Head([Customers].[Name].Members, 501),"
+            + " CrossJoin({[Customers].CurrentMember},"
+            + " {[Product].[Product Name].Members.Item("
+            + "Rank([Customers].CurrentMember, [Customers].[Name].Members))}))";
+        assertQueryThrows(
+            "WITH MEMBER [Measures].[X] AS Aggregate(" + tuples
+            + ", [Measures].[Customer Count])\n"
+            + "SELECT {[Measures].[X]} ON COLUMNS FROM [Sales]",
+            "Can not aggregate 501 elements: they need 1002 comparisons in SQL,"
+            + " and the limit is 1000.");
     }
 
     /**
@@ -507,7 +483,7 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
      * "Aggregation is not supported over a list with more than 1000
      * predicates"</a>.
      *
-     * @see #testAggregationOverLargeListGeneratesError
+     * @see #testAggregationOverLargeList
      */
     public void testAggregateMaxConstraints() {
         propSaver.set(propSaver.props.MaxConstraints, 5);
@@ -1112,183 +1088,6 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
         assertQueryReturns(query, expected);
     }
 
-    public void testOptimizeChildrenForTuplesWithLength1() {
-        TupleList memberList =
-            productMembersPotScrubbersPotsAndPans(
-                salesCubeSchemaReader);
-
-        TupleList tuples = optimizeChildren(memberList);
-        assertTrue(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList(
-                        "Product", "All Products", "Non-Consumable",
-                        "Household", "Kitchen Products", "Pot Scrubbers",
-                        "Cormorant"),
-                    salesCubeSchemaReader)));
-        assertFalse(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList(
-                        "Product", "All Products", "Non-Consumable",
-                        "Household", "Kitchen Products", "Pot Scrubbers"),
-                    salesCubeSchemaReader)));
-        assertFalse(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList(
-                        "Product", "All Products", "Non-Consumable",
-                        "Household", "Kitchen Products", "Pots and Pans",
-                        "Cormorant"),
-                    salesCubeSchemaReader)));
-        assertTrue(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList(
-                        "Product", "All Products", "Non-Consumable",
-                        "Household", "Kitchen Products", "Pots and Pans"),
-                    salesCubeSchemaReader)));
-        assertEquals(4, tuples.size());
-    }
-
-    public void testOptimizeChildrenForTuplesWithLength3() {
-        TupleList memberList =
-            CrossJoinFunDef.mutableCrossJoin(
-                genderMembersIncludingAll(
-                    false, salesCubeSchemaReader, salesCube),
-                productMembersPotScrubbersPotsAndPans(salesCubeSchemaReader));
-        memberList =
-            CrossJoinFunDef.mutableCrossJoin(
-                memberList, storeMembersCAAndOR(salesCubeSchemaReader));
-        TupleList tuples = optimizeChildren(memberList);
-        assertFalse(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList(
-                        "Store", "All Stores", "USA", "OR", "Portland"),
-                    salesCubeSchemaReader)));
-        assertTrue(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList("Store", "All Stores", "USA", "OR"),
-                    salesCubeSchemaReader)));
-        assertEquals(16, tuples.size());
-    }
-
-    public void testOptimizeChildrenWhenTuplesAreFormedWithDifferentLevels() {
-        TupleList memberList =
-            CrossJoinFunDef.mutableCrossJoin(
-                genderMembersIncludingAll(
-                    false, salesCubeSchemaReader, salesCube),
-                productMembersPotScrubbersPotsAndPans(salesCubeSchemaReader));
-        TupleList tuples = optimizeChildren(memberList);
-        assertEquals(4, tuples.size());
-
-        assertFalse(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList(
-                        "Product", "All Products", "Non-Consumable",
-                        "Household", "Kitchen Products", "Pots and Pans",
-                        "Cormorant"),
-                salesCubeSchemaReader)));
-        assertTrue(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList(
-                        "Product", "All Products", "Non-Consumable",
-                        "Household", "Kitchen Products", "Pots and Pans"),
-                salesCubeSchemaReader)));
-        assertTrue(
-            tuppleListContains(
-                tuples,
-                member(
-                    Id.Segment.toList(
-                        "Product", "All Products", "Non-Consumable",
-                        "Household", "Kitchen Products", "Pot Scrubbers",
-                        "Cormorant"),
-                salesCubeSchemaReader)));
-    }
-
-    public void testWhetherCJOfChildren() {
-        TupleList memberList =
-            CrossJoinFunDef.mutableCrossJoin(
-                genderMembersIncludingAll(
-                    false, salesCubeSchemaReader, salesCube),
-                storeMembersUsaAndCanada(
-                    false, salesCubeSchemaReader, salesCube));
-
-        List tuples = optimizeChildren(memberList);
-        assertEquals(2, tuples.size());
-    }
-
-    public void testShouldNotRemoveDuplicateTuples() {
-        Member maleChildMember = member(
-            Id.Segment.toList("Gender", "All Gender", "M"),
-            salesCubeSchemaReader);
-        Member femaleChildMember = member(
-            Id.Segment.toList("Gender", "All Gender", "F"),
-            salesCubeSchemaReader);
-
-        List<Member> memberList = new ArrayList<Member>();
-        memberList.add(maleChildMember);
-        memberList.add(maleChildMember);
-        memberList.add(femaleChildMember);
-        TupleList tuples = new UnaryTupleList(memberList);
-        tuples = optimizeChildren(tuples);
-        assertEquals(3, tuples.size());
-    }
-
-    public void testShouldNotRemoveRepeatedChildren() {
-        final Member male = member(
-            Id.Segment.toList("Gender", "All Gender", "M"),
-            salesCubeSchemaReader);
-        final Member female = member(
-            Id.Segment.toList("Gender", "All Gender", "F"),
-            salesCubeSchemaReader);
-        assertEquals(
-            4,
-            optimizeChildren(
-                new UnaryTupleList(Arrays.asList(male, female, male, female)))
-                .size());
-    }
-
-    /**
-     * Each gender and each country occurs once, but there are only two of the
-     * four combinations.
-     */
-    public void testShouldNotOptimizeSomeOfTheCombinations() {
-        final Member male = member(
-            Id.Segment.toList("Gender", "All Gender", "M"),
-            salesCubeSchemaReader);
-        final Member female = member(
-            Id.Segment.toList("Gender", "All Gender", "F"),
-            salesCubeSchemaReader);
-        final Member usa = member(
-            Id.Segment.toList("Store", "All Stores", "USA"),
-            salesCubeSchemaReader);
-        final Member canada = member(
-            Id.Segment.toList("Store", "All Stores", "Canada"),
-            salesCubeSchemaReader);
-        final TupleList tuples = TupleCollections.createList(2);
-        tuples.addTuple(female, usa);
-        tuples.addTuple(male, canada);
-        assertEquals(tuples, optimizeChildren(tuples));
-
-        // as many tuples as combinations, but not each of them
-        tuples.addTuple(male, canada);
-        tuples.addTuple(female, usa);
-        assertEquals(tuples, optimizeChildren(tuples));
-    }
-
     public void testAggregatesAtTheSameLevelForNormalAndDistinctCountMeasure() {
         propSaver.set(propSaver.props.EnableGroupingSets, true);
         assertQueryReturns(
@@ -1368,37 +1167,6 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
                     + "Row #0: 2,865\n"
                     + "Row #0: 1,037\n"
                     + "Row #0: 1,828\n");
-    }
-
-    private boolean tuppleListContains(
-        TupleList tuples,
-        Member memberByUniqueName)
-    {
-        if (tuples.getArity() == 1) {
-            return tuples.contains(
-                Collections.singletonList(memberByUniqueName));
-        }
-        for (List<Member> tuple : tuples) {
-            if (tuple.contains(memberByUniqueName)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private TupleList optimizeChildren(final TupleList memberList) {
-        return Locus.execute(
-            Execution.NONE,
-            "AggregationOnDistinctCountMeasuresTest",
-            new Locus.Action<TupleList>() {
-                public TupleList execute() {
-                    return AggregateFunDef.AggregateCalc.optimizeChildren(
-                        memberList,
-                        schemaReader,
-                        salesCube.getMeasureGroups().get(0));
-                }
-            }
-        );
     }
 
     /**

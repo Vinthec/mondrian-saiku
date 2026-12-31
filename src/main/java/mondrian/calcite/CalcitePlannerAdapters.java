@@ -26,15 +26,12 @@ import mondrian.rolap.RolapProperty;
 import mondrian.rolap.RolapSchema;
 import mondrian.rolap.RolapStar;
 import mondrian.rolap.StarColumnPredicate;
-import mondrian.rolap.StarPredicate;
-import mondrian.rolap.agg.AndPredicate;
+import mondrian.rolap.agg.FactCondition;
 import mondrian.rolap.agg.GroupingSet;
 import mondrian.rolap.agg.GroupingSetsList;
 import mondrian.rolap.agg.ListColumnPredicate;
 import mondrian.rolap.agg.LiteralColumnPredicate;
 import mondrian.rolap.agg.MinusStarPredicate;
-import mondrian.rolap.agg.OrPredicate;
-import mondrian.rolap.agg.PredicateColumn;
 import mondrian.rolap.agg.Segment;
 import mondrian.rolap.agg.ValueColumnPredicate;
 import mondrian.rolap.sql.CrossJoinArg;
@@ -2123,7 +2120,7 @@ public final class CalcitePlannerAdapters {
      * SQL NULL key) into Java {@code null} so Calcite's RexBuilder can
      * emit a NULL literal rather than choking on an unknown class.
      */
-    private static Object unwrapSqlNull(Object v) {
+    static Object unwrapSqlNull(Object v) {
         return v == mondrian.rolap.RolapUtil.sqlNullValue ? null : v;
     }
 
@@ -2826,14 +2823,6 @@ public final class CalcitePlannerAdapters {
      *  cannot be reduced to a single literal value. */
     private static final Object UNRESOLVED_LITERAL = new Object();
 
-    /** Sentinel used in {@link PlannerRequest.TupleFilter} row values
-     *  to mean "no constraint on this column for this row" — emitted
-     *  by the segment-load OrPredicate translator when an AND child
-     *  covers only a subset of the OR's columns. The renderer skips
-     *  columns whose value is this sentinel when building the row's
-     *  AND predicate. */
-    public static final Object WILDCARD_VALUE = new Object();
-
     /**
      * #105: attach the active connection's resolved query-parameter context
      * to a PlannerRequest builder, so parameter-bound filters built into the
@@ -3223,6 +3212,49 @@ public final class CalcitePlannerAdapters {
             + spec.getClass().getName());
     }
 
+    /**
+     * Returns the column of a request for a column of the schema, which may be
+     * an expression.
+     *
+     * @param col Column of the schema
+     * @param tableAlias Alias of the relation that it is a column of
+     * @throws UnsupportedTranslation if the expression has a column of another
+     *     relation, which may not be joined
+     */
+    static PlannerRequest.Column toColumn(
+        RolapSchema.PhysColumn col, String tableAlias)
+    {
+        final RolapSchema.PhysColumn real = unwrapToRealColumn(col);
+        if (real instanceof RolapSchema.PhysRealColumn) {
+            return new PlannerRequest.Column(tableAlias, real.name);
+        }
+        if (col instanceof RolapSchema.PhysComputedColumn) {
+            return new PlannerRequest.Column(
+                tableAlias, col.name,
+                computedExprOf(
+                    (RolapSchema.PhysComputedColumn) col, tableAlias));
+        }
+        final List<Object> parts = new java.util.ArrayList<Object>();
+        for (RolapSchema.PhysExpr expr
+            : ((RolapSchema.PhysCalcColumn) col).getList())
+        {
+            if (!(expr instanceof RolapSchema.PhysColumn)) {
+                parts.add(expr.toSql());
+                continue;
+            }
+            final RolapSchema.PhysColumn part = (RolapSchema.PhysColumn) expr;
+            if (!tableAlias.equals(part.relation.getAlias())) {
+                throw new UnsupportedTranslation(
+                    "the column '" + part + "' in the expression '" + col
+                    + "' is not of the table '" + tableAlias + "'");
+            }
+            parts.add(toColumn(part, tableAlias));
+        }
+        return new PlannerRequest.Column(
+            tableAlias, col.name,
+            new PlannerRequest.SqlExpr(parts, col.getDatatype()));
+    }
+
     /** Resolve an embedded computed-column source to a qualified
      *  {@link PlannerRequest.Column}, verifying it lives on the expected
      *  relation. */
@@ -3277,58 +3309,18 @@ public final class CalcitePlannerAdapters {
     }
 
     /**
-     * Attempt to translate an aggregate-segment-load context (the
-     * {@code GroupingSetsList} + compound-predicate shape used by
-     * {@code SegmentLoader.createExecuteSql}) into a
-     * {@link PlannerRequest}. Throws {@link UnsupportedTranslation} when
-     * the shape is outside the currently-supported subset; the caller
-     * then falls back to the legacy SQL string.
+     * Describes the statement that loads some segments.
      *
-     * <p>Worktree-#1 (Task B) supported shape:
-     * <ul>
-     *   <li>Single grouping set (no GROUPING SETS rollup).</li>
-     *   <li>No compound predicates.</li>
-     *   <li>All measures use SUM aggregator, live on the fact table,
-     *       and have a {@link RolapSchema.PhysRealColumn} expression.</li>
-     *   <li>All grouping columns have a {@link RolapSchema.PhysRealColumn}
-     *       expression and either live on the fact table or hang off it
-     *       via a single-hop dimension join (one {@link
-     *       RolapSchema.PhysLink}).</li>
-     *   <li>All column predicates are either null (wildcard) or a single
-     *       {@link ValueColumnPredicate}.</li>
-     * </ul>
-     * Anything else throws {@link UnsupportedTranslation}.
-     */
-    public static PlannerRequest fromSegmentLoad(Object segmentLoadContext) {
-        if (!(segmentLoadContext instanceof GroupingSetsList)) {
-            SEGMENT_LOAD_UNSUPPORTED_COUNT.incrementAndGet();
-            UNSUPPORTED_COUNT.incrementAndGet();
-            throw new UnsupportedTranslation(
-                "CalcitePlannerAdapters.fromSegmentLoad: expected "
-                + "GroupingSetsList context; got "
-                + (segmentLoadContext == null
-                    ? "null"
-                    : segmentLoadContext.getClass().getName()));
-        }
-        return fromSegmentLoad(
-            (GroupingSetsList) segmentLoadContext,
-            java.util.Collections.<StarPredicate>emptyList());
-    }
-
-    /**
-     * Typed entry-point for {@link #fromSegmentLoad(Object)}. Takes the
-     * loader-supplied {@link GroupingSetsList} and any compound
-     * predicates, returns a {@link PlannerRequest} modelling the
-     * equivalent single-grouping-set scan/aggregate, or throws
-     * {@link UnsupportedTranslation} if the shape is unsupported.
+     * @param groupingSetsList Segments, which must be of one grouping set
+     * @param condition Which facts count
+     * @throws UnsupportedTranslation if there is no such statement
      */
     public static PlannerRequest fromSegmentLoad(
         GroupingSetsList groupingSetsList,
-        List<StarPredicate> compoundPredicateList)
+        FactCondition condition)
     {
         try {
-            return translateSegmentLoad(
-                groupingSetsList, compoundPredicateList);
+            return translateSegmentLoad(groupingSetsList, condition);
         } catch (UnsupportedTranslation ex) {
             SEGMENT_LOAD_UNSUPPORTED_COUNT.incrementAndGet();
             UNSUPPORTED_COUNT.incrementAndGet();
@@ -3338,7 +3330,7 @@ public final class CalcitePlannerAdapters {
 
     private static PlannerRequest translateSegmentLoad(
         GroupingSetsList groupingSetsList,
-        List<StarPredicate> compoundPredicateList)
+        FactCondition condition)
     {
         if (groupingSetsList == null) {
             throw new UnsupportedTranslation(
@@ -3357,13 +3349,10 @@ public final class CalcitePlannerAdapters {
         GroupingSet gs = groupingSets.get(0);
         RolapStar star = groupingSetsList.getStar();
         RolapStar.Table factTable = star.getFactTable();
-        String factName = realTableName(factTable);
-        if (factName == null) {
-            throw new UnsupportedTranslation(
-                "fromSegmentLoad: fact table is not a PhysTable");
-        }
 
-        PlannerRequest.Builder b = PlannerRequest.builder(factName);
+        PlannerRequest.Builder b =
+            PlannerRequest.builder(factTable.getAlias())
+                .factPhysName(scanName(factTable.getRelation()));
 
         // Track joined dimension aliases so we don't emit duplicate joins
         // if two grouping columns share the same dim. For snowflake
@@ -3383,15 +3372,9 @@ public final class CalcitePlannerAdapters {
         //    per-column predicates.
         for (int i = 0; i < columns.length; i++) {
             RolapStar.Column col = columns[i];
-            RolapSchema.PhysColumn expr = col.getExpression();
-            if (!(expr instanceof RolapSchema.PhysRealColumn)) {
-                throw new UnsupportedTranslation(
-                    "fromSegmentLoad: non-real grouping column expression "
-                    + expr);
-            }
             RolapStar.Table colTable = col.getTable();
-            String colTableAlias = colTable.getAlias();
-            String colName = ((RolapSchema.PhysRealColumn) expr).name;
+            PlannerRequest.Column column =
+                toColumn(col.getExpression(), colTable.getAlias());
 
             // If the column hangs off a dim table, ensure every edge from
             // the fact to that table has been stitched into the request.
@@ -3400,43 +3383,45 @@ public final class CalcitePlannerAdapters {
                 ensureJoinedChain(b, factTable, colTable, joinedAliases);
             }
 
-            b.addGroupBy(
-                new PlannerRequest.Column(colTableAlias, colName));
+            b.addGroupBy(column);
 
             // Per-column predicate → filter(s).
             StarColumnPredicate p = predicates[i];
             if (p == null) {
                 continue;
             }
-            PlannerRequest.Column filterCol =
-                new PlannerRequest.Column(colTableAlias, colName);
-            if (addColumnPredicateFilters(b, filterCol, p)) {
+            if (addColumnPredicateFilters(b, column, p)) {
                 // universalFalse wins; short-circuit all remaining work.
                 b.universalFalse(true);
             }
         }
 
-        // 1b) Compound predicates (AND/OR across columns). Translated as
-        //    per-child filters appended to the request. We route each leaf
-        //    predicate's column back to its table alias via the RolapStar.
-        if (compoundPredicateList != null
-            && !compoundPredicateList.isEmpty())
-        {
-            // Ensure joins are added for any dim table referenced by a
-            // compound predicate before filters are emitted against it.
-            java.util.Set<RolapStar.Table> compoundTables =
-                collectCompoundTables(compoundPredicateList, star);
-            for (RolapStar.Table t : compoundTables) {
-                if (t != factTable) {
-                    ensureJoinedChain(b, factTable, t, joinedAliases);
-                }
-            }
-            for (StarPredicate sp : compoundPredicateList) {
-                if (addCompoundFilters(b, sp)) {
-                    b.universalFalse(true);
-                }
-            }
+        // 1b) Which facts count, apart from the grouping columns.
+        //     A fact may meet an alternative that looks at one table without
+        //     having a row of the table of another alternative.
+        for (RolapStar.Table table : condition.getTables(true)) {
+            ensureJoinedChain(b, factTable, table, joinedAliases);
         }
+        for (RolapStar.Table table : condition.getTables(false)) {
+            ensureJoinedChain(
+                b, factTable, table, joinedAliases,
+                PlannerRequest.JoinKind.LEFT);
+        }
+        b.condition(condition);
+        if (columns.length == 0 && !condition.equals(FactCondition.ALL)) {
+            // Without a grouping column there is a row even if no fact meets
+            // the condition, and a count would be 0 rather than empty.
+            b.addHaving(
+                new PlannerRequest.Having(
+                    new PlannerRequest.Measure(
+                        PlannerRequest.AggFn.COUNT,
+                        new PlannerRequest.Column(factTable.getAlias(), "h0"),
+                        "h0", false, 1),
+                    PlannerRequest.Comparison.GT, 0));
+        }
+        final java.util.Set<RolapStar.Column> joinedColumns =
+            new java.util.LinkedHashSet<>(java.util.Arrays.asList(columns));
+        condition.collectColumns(joinedColumns);
 
         // 2) Measures.
         List<Segment> segments = gs.getSegments();
@@ -3445,24 +3430,24 @@ public final class CalcitePlannerAdapters {
                 "fromSegmentLoad: no segments (no measures)");
         }
 
-        // #107 weighted bridge: if this load groups by a weighted bridge
+        // #107 weighted bridge: if this load reads a weighted bridge
         // dimension (a <BridgeLink> with a weightColumn), every measure is
         // allocated by the bridge weight — SUM(measure × weight) — rather
         // than full-counted. The bridge table is already joined (step 1
         // stitched the fact→bridge→dim chain), so the weight column is in
         // scope for the arithmetic.
         RolapSchema.PhysColumn bridgeWeight =
-            findBridgeWeightColumn(columns, segments, star);
+            findBridgeWeightColumn(joinedColumns, segments, star);
 
         // #103 symmetric aggregate: a full-count bridge (no weight) fans out
-        // over the bridge join, so when this load groups by a bridge-reached
+        // over the bridge join, so when this load reads a bridge-reached
         // column the renderer must de-duplicate on the fact grain before
         // summing — otherwise a fact row shared by several owners in the
         // same group is double-counted (correct at the leaf today, wrong
         // once rolled up to an intermediate bridge level). Weighted bridges
         // roll up additively and never need this.
         if (bridgeWeight == null) {
-            RolapSchema.PhysColumn grain = findBridgeFanoutGrain(columns);
+            RolapSchema.PhysColumn grain = findBridgeFanoutGrain(joinedColumns);
             if (grain instanceof RolapSchema.PhysRealColumn) {
                 b.symmetricGrainColumn(
                     new PlannerRequest.Column(
@@ -3583,21 +3568,16 @@ public final class CalcitePlannerAdapters {
                     op.fn,
                     new PlannerRequest.Column(factTable.getAlias(), alias),
                     alias, op.distinct, nullExprOperand);
+            } else if (op.fn == PlannerRequest.AggFn.PERCENTILE_CONT) {
+                // #104: PERCENTILE_CONT(fraction) WITHIN GROUP
+                //       (ORDER BY mcol).
+                base = PlannerRequest.Measure.percentile(
+                    alias, toColumn(rawExpr, factTable.getAlias()),
+                    op.percentileFraction);
             } else if (mexpr instanceof RolapSchema.PhysRealColumn) {
-                String mcol = ((RolapSchema.PhysRealColumn) mexpr).name;
-                if (op.fn == PlannerRequest.AggFn.PERCENTILE_CONT) {
-                    // #104: PERCENTILE_CONT(fraction) WITHIN GROUP
-                    //       (ORDER BY mcol).
-                    base = PlannerRequest.Measure.percentile(
-                        alias,
-                        new PlannerRequest.Column(factTable.getAlias(), mcol),
-                        op.percentileFraction);
-                } else {
-                    base = new PlannerRequest.Measure(
-                        op.fn,
-                        new PlannerRequest.Column(factTable.getAlias(), mcol),
-                        alias, op.distinct);
-                }
+                base = new PlannerRequest.Measure(
+                    op.fn, toColumn(rawExpr, factTable.getAlias()),
+                    alias, op.distinct);
             } else if (literalCalcValue(m.getExpression())
                 != UNRESOLVED_LITERAL)
             {
@@ -3632,19 +3612,9 @@ public final class CalcitePlannerAdapters {
                     arithExprFromCalc(
                         m.getExpression(), factTable.getAlias()));
             } else {
-                String shape = "";
-                if (m.getExpression()
-                    instanceof RolapSchema.PhysCalcColumn)
-                {
-                    try {
-                        shape = " [sql=" + m.getExpression().toSql() + "]";
-                    } catch (RuntimeException ignored) {
-                        // best-effort
-                    }
-                }
-                throw new UnsupportedTranslation(
-                    "fromSegmentLoad: non-real measure expression "
-                    + mexpr + shape);
+                base = new PlannerRequest.Measure(
+                    op.fn, toColumn(rawExpr, factTable.getAlias()),
+                    alias, op.distinct);
             }
 
             // #112: a converted measure is multiplied by its rate column;
@@ -3999,58 +3969,6 @@ public final class CalcitePlannerAdapters {
         }
     }
 
-    /**
-     * #106 fail-closed guard: whether the active role places any predicate
-     * grant on a measure group this segment load touches. The legacy Mondrian
-     * SQL generator knows nothing about predicate grants, so a silent fallback
-     * for a secured load would drop the security filter (data leak). The
-     * SegmentLoader consults this and refuses to fall back when it returns
-     * {@code true} — failing the load closed instead.
-     *
-     * @param segments the load's segments
-     * @param star the load's star
-     * @return {@code true} if at least one touched measure group is predicate-
-     *     secured for the active role
-     */
-    public static boolean isPredicateSecuredLoad(
-        List<Segment> segments, RolapStar star)
-    {
-        if (roleContextUnavailable()) {
-            // Identity unknown: report SECURED so every caller refuses to
-            // serve this load through a generator that cannot enforce the
-            // grant, rather than concluding it is unrestricted.
-            return true;
-        }
-        mondrian.olap.Role role = activeRole();
-        if (role == null || !role.hasPredicateGrants()) {
-            return false;
-        }
-        for (RolapMeasureGroup mg : touchedMeasureGroups(segments, star)) {
-            String key = predicateGrantKey(mg.getCube().getName(), mg.getName());
-            if (!role.getPredicateGrants(key).isEmpty()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * #107 fail-closed: whether a segment load touches a BRIDGE (many-to-many)
-     * measure group whose bridge dimension the active role restricts by a
-     * {@code <MemberGrant>}/{@code <HierarchyGrant>}. The bridge member-grant
-     * row-security filter ({@link #applyBridgeMemberGrant}) is injected ONLY in
-     * the Calcite SQL path; the legacy generator emits the fan-out join with no
-     * member filter and silently leaks fact rows owned only by hidden members.
-     * Mirrors the "securing hierarchy" detection in {@code applyBridgeMemberGrant}:
-     * a hierarchy whose access is anything other than ALL (CUSTOM or NONE) means
-     * the bridge is secured for this user and the load can only be served
-     * correctly by Calcite.
-     *
-     * @param segments the load's segments
-     * @param star the star
-     * @return {@code true} if any touched bridge measure group is secured for
-     *     the active role and must not fall back to the legacy generator
-     */
     /** #112: the real column name of a physical column, or fail-closed. */
     private static String currencyRealColName(RolapSchema.PhysColumn c) {
         if (c instanceof RolapSchema.PhysRealColumn) {
@@ -4058,121 +3976,6 @@ public final class CalcitePlannerAdapters {
         }
         throw new UnsupportedTranslation(
             "CurrencyConversion: column is not a real column: " + c);
-    }
-
-    /**
-     * #112: whether this load includes a measure produced by a
-     * {@code <CurrencyConversion>}. Such a load can only be served by the
-     * Calcite path (the rate band join + multiply); the legacy generator would
-     * emit {@code SUM(measure)} without the conversion. Read by the
-     * {@link mondrian.rolap.agg.SegmentLoader} fail-closed gate.
-     */
-    public static boolean touchesCurrencyConversion(
-        List<Segment> segments, RolapStar star)
-    {
-        java.util.Set<String> names = new java.util.HashSet<String>();
-        for (Segment s : segments) {
-            names.add(s.aggMeasure.getName());
-        }
-        for (RolapMeasureGroup mg : touchedMeasureGroups(segments, star)) {
-            for (RolapMeasureGroup.CurrencyConversionInfo info
-                : mg.getCurrencyConversions())
-            {
-                if (names.contains(info.convertedName)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    public static boolean isBridgeMemberSecuredLoad(
-        List<Segment> segments, RolapStar star)
-    {
-        if (roleContextUnavailable()) {
-            // Identity unknown — fail closed, as isPredicateSecuredLoad does.
-            return true;
-        }
-        mondrian.olap.Role role = activeRole();
-        if (role == null) {
-            return false;
-        }
-        for (RolapMeasureGroup mg : touchedMeasureGroups(segments, star)) {
-            for (RolapCubeDimension bridgeDim : mg.getBridgeDimensions()) {
-                if (mg.getBridgeInfo(bridgeDim) == null) {
-                    continue;
-                }
-                for (mondrian.olap.Hierarchy h : bridgeDim.getHierarchies()) {
-                    if (role.getAccess(h) != mondrian.olap.Access.ALL) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
-     * #90 divergence-guard correctness gate: whether a segment load carries a
-     * Calcite-only-<em>correct</em> AGGREGATION whose legacy SQL does NOT throw
-     * but instead RUNS and returns a different-by-design number. For these the
-     * parity guard ({@link mondrian.rolap.agg.SegmentLoader}) MUST NOT run the
-     * legacy comparison: legacy emits a plain aggregate that ignores the
-     * Calcite-only semantics, so the comparison would record a FALSE
-     * {@code mondrian.calcite.divergence} (and, in strict mode, THROW on a
-     * correct result). The guard's "legacy threw → skip" path does NOT cover
-     * these because legacy does not throw — it silently mis-aggregates.
-     *
-     * <p>Returns {@code true} when ANY segment's measure is:
-     * <ul>
-     *   <li><b>#119 measure-level distinct grain</b> — a measure with a
-     *       non-null {@code distinctKeyColumn}
-     *       ({@link mondrian.rolap.RolapStar.Measure#getDistinctKeyColumn()}).
-     *       Legacy emits a plain {@code SUM(col)} (no DISTINCT de-dup), e.g.
-     *       950 while Calcite correctly returns the de-duped 450.</li>
-     *   <li><b>#104 median / percentile</b> — a non-additive aggregator
-     *       ({@link mondrian.rolap.RolapAggregator.PercentileAggregator},
-     *       covering both {@code median} and {@code percentile}); legacy may
-     *       emit different/invalid SQL.</li>
-     * </ul>
-     *
-     * <p>The #103/#107 bridge / symmetric-grain fan-out case is intentionally
-     * NOT detected here: the symmetric grain is derived during translation from
-     * the load's column list + join topology and is not cheaply available at
-     * the SegmentLoader call site without re-running translation. Bridge legacy
-     * SQL <em>refuses</em> (throws) to express the fan-out, so the guard's
-     * existing "legacy threw → not comparable → skip" path already covers it.
-     *
-     * <p>Conservative by design: when in doubt, SKIP. A missed comparison is
-     * harmless; a false divergence is not. See #90/#119/#104/#103.
-     *
-     * @param segments the load's segments
-     * @return {@code true} if any segment carries a Calcite-only-correct
-     *     aggregation (distinct grain or median/percentile)
-     */
-    public static boolean isCalciteOnlyAggregation(List<Segment> segments) {
-        if (segments == null) {
-            return false;
-        }
-        for (Segment seg : segments) {
-            RolapStar.Measure m = seg.aggMeasure;
-            if (m == null) {
-                continue;
-            }
-            // #119: measure-level distinct grain — legacy SUM ignores the
-            // de-dup and over-counts the fan-out.
-            if (m.getDistinctKeyColumn() != null) {
-                return true;
-            }
-            // #104: non-additive median / percentile leaf aggregate. Use the
-            // engine's own type marker rather than string-matching the name.
-            if (m.getAggregator()
-                instanceof RolapAggregator.PercentileAggregator)
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -4661,11 +4464,11 @@ public final class CalcitePlannerAdapters {
      * shared star path.
      */
     private static RolapSchema.PhysColumn findBridgeWeightColumn(
-        RolapStar.Column[] columns,
+        java.util.Set<RolapStar.Column> columns,
         List<Segment> segments,
         RolapStar star)
     {
-        // 1) Find the bridge (fan-out) relation among the grouping columns.
+        // 1) Find the bridge (fan-out) relation among the columns.
         RolapSchema.PhysRelation bridgeRel = null;
         for (RolapStar.Column col : columns) {
             for (RolapSchema.PhysHop hop : col.getTable().getPath().hopList) {
@@ -4723,7 +4526,7 @@ public final class CalcitePlannerAdapters {
      * {@link #findBridgeWeightColumn} instead.
      */
     private static RolapSchema.PhysColumn findBridgeFanoutGrain(
-        RolapStar.Column[] columns)
+        java.util.Set<RolapStar.Column> columns)
     {
         for (RolapStar.Column col : columns) {
             for (RolapSchema.PhysHop hop : col.getTable().getPath().hopList) {
@@ -4808,6 +4611,17 @@ public final class CalcitePlannerAdapters {
         RolapStar.Table leaf,
         java.util.Set<String> joinedAliases)
     {
+        ensureJoinedChain(
+            b, factTable, leaf, joinedAliases, PlannerRequest.JoinKind.INNER);
+    }
+
+    private static void ensureJoinedChain(
+        PlannerRequest.Builder b,
+        RolapStar.Table factTable,
+        RolapStar.Table leaf,
+        java.util.Set<String> joinedAliases,
+        PlannerRequest.JoinKind joinKind)
+    {
         // Collect fact → leaf chain (excluding fact itself).
         java.util.Deque<RolapStar.Table> chain = new java.util.ArrayDeque<>();
         for (RolapStar.Table t = leaf; t != null && t != factTable;
@@ -4837,7 +4651,7 @@ public final class CalcitePlannerAdapters {
                 prev = next;
                 continue;
             }
-            addChainEdge(b, prev, next);
+            addChainEdge(b, prev, next, joinKind);
             prev = next;
         }
     }
@@ -4858,8 +4672,60 @@ public final class CalcitePlannerAdapters {
     private static void addChainEdge(
         PlannerRequest.Builder b,
         RolapStar.Table parent,
-        RolapStar.Table child)
+        RolapStar.Table child,
+        PlannerRequest.JoinKind joinKind)
     {
+        final JoinKey key = joinKey(parent, child);
+        // Fact-rooted edge: keep leftTable null for back-compat with
+        // single-hop callers and the renderer's b.field(2,0,...) path.
+        // Snowflake mid-chain edge: set leftTable to the parent alias.
+        String leftTableAlias =
+            parent.getParentTable() == null ? null : parent.getAlias();
+        // Issue #46 third-class fix: when the child's alias differs from
+        // its physical table name (e.g. multiple DimensionUsages of the
+        // same shared dim → store / store_1 / store_2), pass the
+        // physical name so CalciteSqlPlanner.build can scan(physName)
+        // .as(alias) instead of trying to look up the alias as a real
+        // table in JdbcSchema.
+        String childPhysName = scanName(child.getRelation());
+        String childAlias = child.getAlias();
+        b.addJoin(
+            new PlannerRequest.Join(
+                childAlias,
+                key.parentColumns,
+                key.childColumns,
+                joinKind,
+                leftTableAlias,
+                childPhysName.equals(childAlias) ? null : childPhysName));
+    }
+
+    /** Columns by which a table of a star is joined to its parent. */
+    static final class JoinKey {
+        final List<PlannerRequest.Column> parentColumns;
+        /** Columns that they equal, in the same order. */
+        final List<PlannerRequest.Column> childColumns;
+
+        private JoinKey(
+            List<RolapSchema.PhysColumn> parentColumns, RolapStar.Table parent,
+            List<RolapSchema.PhysColumn> childColumns, RolapStar.Table child)
+        {
+            this.parentColumns = toColumns(parentColumns, parent);
+            this.childColumns = toColumns(childColumns, child);
+        }
+
+        private static List<PlannerRequest.Column> toColumns(
+            List<RolapSchema.PhysColumn> columns, RolapStar.Table table)
+        {
+            final List<PlannerRequest.Column> list = new java.util.ArrayList<>();
+            for (RolapSchema.PhysColumn column : columns) {
+                list.add(toColumn(column, table.getAlias()));
+            }
+            return list;
+        }
+    }
+
+    /** Returns the columns by which a table is joined to its parent. */
+    static JoinKey joinKey(RolapStar.Table parent, RolapStar.Table child) {
         RolapSchema.PhysPath path = child.getPath();
         if (path.hopList.isEmpty()) {
             throw new UnsupportedTranslation(
@@ -4874,58 +4740,28 @@ public final class CalcitePlannerAdapters {
                 "fromSegmentLoad: null link on dim hop for "
                 + child.getAlias());
         }
-        List<RolapSchema.PhysColumn> fkCols = link.getColumnList();
-        if (fkCols.size() != 1) {
-            throw new UnsupportedTranslation(
-                "fromSegmentLoad: composite join keys not supported "
-                + "(edge " + parent.getAlias() + "→" + child.getAlias()
-                + ", arity=" + fkCols.size() + ")");
-        }
-        RolapSchema.PhysColumn fkCol = fkCols.get(0);
-        if (!(fkCol instanceof RolapSchema.PhysRealColumn)) {
-            throw new UnsupportedTranslation(
-                "fromSegmentLoad: non-real FK column on edge "
-                + parent.getAlias() + "→" + child.getAlias());
-        }
         RolapSchema.PhysKey srcKey = link.getSourceKey();
-        List<RolapSchema.PhysColumn> pkCols = srcKey.getColumnList();
-        if (pkCols.size() != 1) {
-            throw new UnsupportedTranslation(
-                "fromSegmentLoad: composite PK keys not supported "
-                + "(edge " + parent.getAlias() + "→" + child.getAlias()
-                + ")");
-        }
-        RolapSchema.PhysColumn pkCol = pkCols.get(0);
-        if (!(pkCol instanceof RolapSchema.PhysRealColumn)) {
-            throw new UnsupportedTranslation(
-                "fromSegmentLoad: non-real PK column on edge "
-                + parent.getAlias() + "→" + child.getAlias());
-        }
         // Figure out which side of the link is parent vs child. The FK
         // column lives on link.targetRelation; the PK column on
         // link.sourceKey.relation. Either could be parent or child
         // depending on hop direction.
         RolapSchema.PhysRelation parentRel = parent.getRelation();
         RolapSchema.PhysRelation childRel = child.getRelation();
-        String fkColName = ((RolapSchema.PhysRealColumn) fkCol).name;
-        String pkColName = ((RolapSchema.PhysRealColumn) pkCol).name;
-        String leftKey;
-        String rightKey;
         if (link.targetRelation == parentRel
             && srcKey.getRelation() == childRel)
         {
             // Parent holds the FK (e.g. fact→product: fact.product_id
             // points at product.product_id PK).
-            leftKey = fkColName;
-            rightKey = pkColName;
+            return new JoinKey(
+                link.getColumnList(), parent, srcKey.getColumnList(), child);
         } else if (link.targetRelation == childRel
             && srcKey.getRelation() == parentRel)
         {
             // Parent holds the PK; child holds the FK. In FoodMart this
             // is rare at the fact→dim edge but plausible mid-chain if the
             // schema is declared with the "reverse" link orientation.
-            leftKey = pkColName;
-            rightKey = fkColName;
+            return new JoinKey(
+                srcKey.getColumnList(), parent, link.getColumnList(), child);
         } else {
             throw new UnsupportedTranslation(
                 "fromSegmentLoad: PhysLink endpoints do not match the "
@@ -4941,27 +4777,6 @@ public final class CalcitePlannerAdapters {
                     : srcKey.getRelation().getAlias())
                 + ")");
         }
-        // Fact-rooted edge: keep leftTable null for back-compat with
-        // single-hop callers and the renderer's b.field(2,0,...) path.
-        // Snowflake mid-chain edge: set leftTable to the parent alias.
-        String leftTableAlias =
-            parent.getParentTable() == null ? null : parent.getAlias();
-        // Issue #46 third-class fix: when the child's alias differs from
-        // its physical table name (e.g. multiple DimensionUsages of the
-        // same shared dim → store / store_1 / store_2), pass the
-        // physical name so CalciteSqlPlanner.build can scan(physName)
-        // .as(alias) instead of trying to look up the alias as a real
-        // table in JdbcSchema.
-        String childPhysName = scanName(childRel);
-        String childAlias = child.getAlias();
-        b.addJoin(
-            new PlannerRequest.Join(
-                childAlias,
-                leftKey,
-                rightKey,
-                PlannerRequest.JoinKind.INNER,
-                leftTableAlias,
-                childPhysName.equals(childAlias) ? null : childPhysName));
     }
 
     /**
@@ -5033,242 +4848,12 @@ public final class CalcitePlannerAdapters {
     }
 
     /**
-     * Translates a compound {@link StarPredicate} (AndPredicate /
-     * OrPredicate / bare column predicate) and appends filter
-     * contributions to the builder. Returns {@code true} when the
-     * predicate reduces to FALSE.
-     *
-     * <p>An {@link AndPredicate} with N children contributes a conjunction:
-     * each child is translated independently and the resulting filters are
-     * AND-ed together (which is what successive {@code b.filter(...)} calls
-     * already do on the Calcite side).
-     *
-     * <p>{@link OrPredicate} across columns is rejected — single-column OR
-     * is already modelled by {@link ListColumnPredicate}, and true
-     * cross-column disjunction would require a different filter shape on
-     * {@link PlannerRequest}.
-     */
-    static boolean addCompoundFilters(
-        PlannerRequest.Builder b, StarPredicate sp)
-    {
-        if (sp instanceof StarColumnPredicate) {
-            StarColumnPredicate cp = (StarColumnPredicate) sp;
-            PredicateColumn pc = cp.getColumn();
-            PlannerRequest.Column col = columnForPredicate(pc);
-            return addColumnPredicateFilters(b, col, cp);
-        }
-        if (sp instanceof AndPredicate) {
-            boolean anyFalse = false;
-            for (StarPredicate child : ((AndPredicate) sp).getChildren()) {
-                anyFalse |= addCompoundFilters(b, child);
-            }
-            return anyFalse;
-        }
-        if (sp instanceof OrPredicate) {
-            return addOrPredicateFilter(b, (OrPredicate) sp);
-        }
-        if (sp instanceof MinusStarPredicate) {
-            throw new UnsupportedTranslation(
-                "fromSegmentLoad: MinusStarPredicate not yet supported");
-        }
-        throw new UnsupportedTranslation(
-            "fromSegmentLoad: unsupported compound predicate "
-            + sp.getClass().getName());
-    }
-
-    /**
-     * Translate an {@link OrPredicate} into one filter contribution.
-     *
-     * <p>Three supported child shapes:
-     * <ul>
-     *   <li>All children {@link ValueColumnPredicate} / single-leaf
-     *       {@link AndPredicate} over the <em>same</em> column →
-     *       collapse to IN-list (EQ when only one value).</li>
-     *   <li>All children {@link AndPredicate} over the same multi-column
-     *       column set → emit a {@link PlannerRequest.TupleFilter} with
-     *       one row per AND.</li>
-     *   <li>Mixed Value + single-leaf AND on the same column → promote
-     *       Values to single-leaf ANDs and collapse to IN-list.</li>
-     * </ul>
-     * Returns {@code true} on universalFalse (empty OR).
-     */
-    private static boolean addOrPredicateFilter(
-        PlannerRequest.Builder b, OrPredicate or)
-    {
-        List<StarPredicate> children = or.getChildren();
-        if (children.isEmpty()) {
-            return true;
-        }
-        List<PredicateColumn> cols = or.getColumnList();
-
-        // Single-column: collapse to IN-list regardless of whether each
-        // child is a ValueColumnPredicate or an AndPredicate-with-one-leaf.
-        if (cols.size() == 1) {
-            PredicateColumn pc = cols.get(0);
-            List<Object> literals = new java.util.ArrayList<>();
-            for (StarPredicate child : children) {
-                Object v = singleColumnValue(child, pc);
-                if (v == UNPROMOTABLE) {
-                    throw new UnsupportedTranslation(
-                        "fromSegmentLoad: OrPredicate single-column child "
-                        + "shape not supported: "
-                        + child.getClass().getName());
-                }
-                literals.add(v);
-            }
-            PlannerRequest.Column col = columnForPredicate(pc);
-            if (literals.size() == 1) {
-                b.addFilter(new PlannerRequest.Filter(col, literals.get(0)));
-            } else {
-                b.addFilter(
-                    new PlannerRequest.Filter(
-                        col, PlannerRequest.Operator.IN, literals));
-            }
-            return false;
-        }
-
-        // Multi-column: every child must be an AndPredicate whose leaves
-        // are ValueColumnPredicates covering the same column set.
-        List<PredicateColumn> orderedCols =
-            new java.util.ArrayList<>(cols);
-        List<List<Object>> rows = new java.util.ArrayList<>(children.size());
-        for (StarPredicate child : children) {
-            if (!(child instanceof AndPredicate)) {
-                throw new UnsupportedTranslation(
-                    "fromSegmentLoad: OrPredicate multi-column child is "
-                    + "not an AndPredicate: "
-                    + child.getClass().getName());
-            }
-            AndPredicate and = (AndPredicate) child;
-            java.util.Map<RolapSchema.PhysColumn, Object> byCol =
-                new java.util.HashMap<>();
-            for (StarPredicate leaf : and.getChildren()) {
-                if (!(leaf instanceof ValueColumnPredicate)) {
-                    throw new UnsupportedTranslation(
-                        "fromSegmentLoad: OrPredicate AND leaf is not a "
-                        + "ValueColumnPredicate: "
-                        + leaf.getClass().getName());
-                }
-                ValueColumnPredicate v = (ValueColumnPredicate) leaf;
-                byCol.put(
-                    v.getColumn().physColumn, unwrapSqlNull(v.getValue()));
-            }
-            // Mondrian's OrPredicate may have children that cover only
-            // a subset of the OR's columns — the missing columns are
-            // effectively unconstrained ("any value") for that
-            // alternative. Use the WILDCARD sentinel so the TupleFilter
-            // renderer can skip the column in this row's predicate.
-            List<Object> row = new java.util.ArrayList<>(orderedCols.size());
-            for (PredicateColumn pc : orderedCols) {
-                if (byCol.containsKey(pc.physColumn)) {
-                    row.add(byCol.get(pc.physColumn));
-                } else {
-                    row.add(WILDCARD_VALUE);
-                }
-            }
-            rows.add(row);
-        }
-        List<PlannerRequest.Column> outCols =
-            new java.util.ArrayList<>(orderedCols.size());
-        for (PredicateColumn pc : orderedCols) {
-            outCols.add(columnForPredicate(pc));
-        }
-        b.addTupleFilter(new PlannerRequest.TupleFilter(outCols, rows));
-        return false;
-    }
-
-    /** Sentinel: child is not a promotable single-column equality. */
-    private static final Object UNPROMOTABLE = new Object();
-
-    /**
-     * If {@code child} is a single-column equality on {@code pc} (either a
-     * {@link ValueColumnPredicate} or an {@link AndPredicate} with exactly
-     * one {@link ValueColumnPredicate} leaf on the same column), returns
-     * the literal value. Otherwise returns {@link #UNPROMOTABLE}.
-     */
-    private static Object singleColumnValue(
-        StarPredicate child, PredicateColumn pc)
-    {
-        if (child instanceof ValueColumnPredicate) {
-            ValueColumnPredicate v = (ValueColumnPredicate) child;
-            if (v.getColumn().physColumn != pc.physColumn) {
-                return UNPROMOTABLE;
-            }
-            return unwrapSqlNull(v.getValue());
-        }
-        if (child instanceof AndPredicate) {
-            AndPredicate and = (AndPredicate) child;
-            if (and.getChildren().size() != 1) {
-                return UNPROMOTABLE;
-            }
-            StarPredicate leaf = and.getChildren().get(0);
-            if (!(leaf instanceof ValueColumnPredicate)) {
-                return UNPROMOTABLE;
-            }
-            ValueColumnPredicate v = (ValueColumnPredicate) leaf;
-            if (v.getColumn().physColumn != pc.physColumn) {
-                return UNPROMOTABLE;
-            }
-            return unwrapSqlNull(v.getValue());
-        }
-        return UNPROMOTABLE;
-    }
-
-    private static PlannerRequest.Column columnForPredicate(PredicateColumn pc)
-    {
-        RolapSchema.PhysColumn phys = pc.physColumn;
-        if (!(phys instanceof RolapSchema.PhysRealColumn)) {
-            throw new UnsupportedTranslation(
-                "fromSegmentLoad: compound predicate on non-real column "
-                + phys);
-        }
-        String alias = phys.relation == null ? null : phys.relation.getAlias();
-        return new PlannerRequest.Column(
-            alias, ((RolapSchema.PhysRealColumn) phys).name);
-    }
-
-    /**
-     * Collects the set of {@link RolapStar.Table} instances referenced by
-     * the columns in a compound-predicate list. Used to ensure joins are
-     * added for any dim table the compound predicates filter on.
-     */
-    private static java.util.Set<RolapStar.Table> collectCompoundTables(
-        List<StarPredicate> predicates, RolapStar star)
-    {
-        java.util.Set<RolapStar.Table> out = new java.util.LinkedHashSet<>();
-        for (StarPredicate sp : predicates) {
-            for (PredicateColumn pc : sp.getColumnList()) {
-                RolapStar.Table t =
-                    star.lookupTable(pc.router.path(pc.physColumn));
-                if (t == null) {
-                    throw new UnsupportedTranslation(
-                        "fromSegmentLoad: compound predicate references "
-                        + "column on unknown relation "
-                        + pc.physColumn.relation);
-                }
-                out.add(t);
-            }
-        }
-        return out;
-    }
-
-    private static String realTableName(RolapStar.Table t) {
-        RolapSchema.PhysRelation rel = t.getRelation();
-        if (rel instanceof RolapSchema.PhysTable) {
-            return ((RolapSchema.PhysTable) rel).getName();
-        }
-        return null;
-    }
-
-    /**
      * Whether {@link CalciteSqlPlanner} can scan {@code rel}.
      *
      * <p>A {@code PhysTable} is scanned by its database table name. An
      * {@code <InlineTable>} or {@code <View>} does not exist in the database,
      * so {@link mondrian.calcite.VirtualRelation} registers it in the Calcite
-     * schema under its Mondrian alias and it is scanned by that -- which is
-     * what {@link #realTableName} returning null already asks the renderer to
-     * do. There is no third kind of relation; naming them explicitly means a
+     * schema under its Mondrian alias and it is scanned by that. There is no third kind of relation; naming them explicitly means a
      * future one is declined rather than silently scanned as a table that is
      * not there.
      *
@@ -5289,7 +4874,7 @@ public final class CalcitePlannerAdapters {
      * @param rel Physical relation
      * @return name to scan
      */
-    private static String scanName(RolapSchema.PhysRelation rel) {
+    static String scanName(RolapSchema.PhysRelation rel) {
         return rel instanceof RolapSchema.PhysTable
             ? ((RolapSchema.PhysTable) rel).getName()
             : rel instanceof RolapSchema.PhysView

@@ -16,7 +16,6 @@ import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptSchema;
 import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.sql.type.SqlTypeName;
-import org.apache.calcite.tools.FrameworkConfig;
 import org.apache.calcite.tools.RelBuilder;
 
 import java.util.Collections;
@@ -42,12 +41,7 @@ final class SqlRelBuilder extends RelBuilder {
     }
 
     /** Creates a SqlRelBuilder. */
-    public static RelBuilder create(FrameworkConfig config) {
-        final RelBuilder builder = RelBuilder.create(config);
-        return create(builder.getCluster(), builder.getRelOptSchema());
-    }
-
-    private static RelBuilder create(
+    static RelBuilder create(
         RelOptCluster cluster, RelOptSchema schema)
     {
         return new SqlRelBuilder(Contexts.empty(), cluster, schema);

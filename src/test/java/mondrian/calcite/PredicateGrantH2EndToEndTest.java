@@ -388,37 +388,27 @@ public class PredicateGrantH2EndToEndTest {
         }
     }
 
-    /** TDD #5: fail-closed on legacy fallback. Under the legacy backend the
-     *  Calcite path is unavailable, so a predicate-secured load MUST fail
-     *  loudly rather than silently fall back to the legacy SQL generator
-     *  (which knows nothing about predicate grants and would leak rows). */
+    /** TDD #5: the legacy backend writes no SQL for the values of cells, so
+     *  the predicate applies whatever the setting is. */
     @ParameterizedTest
     @ValueSource(strings = {"xml", "yaml"})
-    public void legacyBackendRefusesSecuredLoad(String form) {
-        String prior = System.getProperty("mondrian.backend");
-        System.setProperty("mondrian.backend", "legacy");
-        mondrian.rolap.agg.SegmentLoader.clearCalcitePlannerCache();
+    public void legacySettingKeepsThePredicate(String form) {
+        final String prior = System.getProperty("mondrian.backend");
+        final Long expected;
         Connection conn = connect(schemaFor(form), "Tenant", "1");
-        // Flush any segment another test (under the Calcite backend) warmed,
-        // so this load actually reaches the SQL generator and trips the gate.
-        conn.getCacheControl(null).flush(
-            conn.getCacheControl(null).createMeasuresRegion(
-                conn.getSchema().lookupCube("Sales", true)));
         try {
-            total(conn);
-            org.junit.jupiter.api.Assertions.fail(
-                "legacy backend must NOT silently serve a predicate-secured "
-                + "load (it would drop the row-security filter)");
-        } catch (RuntimeException expected) {
-            String msg = String.valueOf(expected.getMessage())
-                + " " + String.valueOf(
-                    expected.getCause() == null
-                        ? "" : expected.getCause().getMessage());
-            assertTrue(
-                msg.toLowerCase().contains("predicate")
-                    || msg.toLowerCase().contains("security")
-                    || msg.toLowerCase().contains("calcite"),
-                "expected a clear predicate-security failure, got: " + msg);
+            expected = total(conn);
+        } finally {
+            conn.close();
+        }
+        System.setProperty("mondrian.backend", "legacy");
+        conn = connect(schemaFor(form), "Tenant", "1");
+        try {
+            // Read the value again, not from the cache.
+            conn.getCacheControl(null).flush(
+                conn.getCacheControl(null).createMeasuresRegion(
+                    conn.getSchema().lookupCube("Sales", true)));
+            assertEquals(expected, total(conn));
         } finally {
             conn.close();
             if (prior == null) {
@@ -426,7 +416,6 @@ public class PredicateGrantH2EndToEndTest {
             } else {
                 System.setProperty("mondrian.backend", prior);
             }
-            mondrian.rolap.agg.SegmentLoader.clearCalcitePlannerCache();
         }
     }
 

@@ -13,7 +13,7 @@ import java.util.Locale;
 
 /**
  * Decides whether a Calcite translation failure may fall back to the legacy
- * SQL generator.
+ * SQL generator, in a read of members. A read of cells has no fallback.
  *
  * <p>Two different failures reach the fallback sites, and they have always
  * been treated differently:

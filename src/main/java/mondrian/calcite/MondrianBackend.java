@@ -26,15 +26,14 @@ public enum MondrianBackend {
             return parsed;
         }
         // A typo'd/unrecognized value must NOT be swallowed silently: it would
-        // ignore the operator's intent and select LEGACY, where row-security-
-        // secured (PredicateGrant / bridge MemberGrant) loads fail closed. Warn
-        // once per distinct bad value so the misconfiguration is visible.
+        // ignore the operator's intent and select LEGACY for the reads of
+        // members. Warn once per distinct bad value so the misconfiguration is
+        // visible.
         if (WARNED.add(raw == null ? "" : raw.toLowerCase(Locale.ROOT))) {
             LOGGER.warn(
                 "Unrecognized {} value '{}'; falling back to LEGACY. Valid "
-                + "values: legacy, calcite. Note: PredicateGrant / bridge "
-                + "MemberGrant row-security loads require the Calcite backend "
-                + "and will fail closed under LEGACY.",
+                + "values: legacy, calcite. It applies to the reads of members: "
+                + "cells are always read with Calcite.",
                 PROPERTY, raw);
         }
         return LEGACY;

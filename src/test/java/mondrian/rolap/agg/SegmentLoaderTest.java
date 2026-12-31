@@ -70,6 +70,20 @@ public class SegmentLoaderTest extends BatchTestCase {
         cacheMgr = null;
     }
 
+    /** Loader whose statements are not executed, and so need no SQL. */
+    private static class MockSegmentLoader extends SegmentLoader {
+        MockSegmentLoader(SegmentCacheManager cacheMgr) {
+            super(cacheMgr);
+        }
+
+        @Override
+        String generateSql(
+            List<GroupingSet> groupingSets, FactCondition condition)
+        {
+            return "";
+        }
+    }
+
     /**
      * Runs {@link SegmentLoader#load} on the cache manager's actor thread,
      * which is where production runs it.
@@ -89,7 +103,8 @@ public class SegmentLoaderTest extends BatchTestCase {
         cacheMgr.execute(
             new SegmentCacheManager.Command<Void>() {
                 public Void call() {
-                    loader.load(0, groupingSets, null, segmentFutures);
+                    loader.load(
+                        0, groupingSets, FactCondition.ALL, segmentFutures);
                     return null;
                 }
 
@@ -109,12 +124,11 @@ public class SegmentLoaderTest extends BatchTestCase {
             new ArrayList<GroupingSet>();
         groupingSets.add(groupingSetsInfo);
         groupingSets.add(groupableSetsInfo);
-        SegmentLoader loader = new SegmentLoader(cacheMgr) {
+        SegmentLoader loader = new MockSegmentLoader(cacheMgr) {
             SqlStatement createExecuteSql(
                 int cellRequestCount,
                 final GroupingSetsList groupingSetsList,
-                List<StarPredicate> compoundPredicateList,
-                String precomputedCalciteSql)
+                String sql)
             {
                 return new MockSqlStatement(
                     cellRequestCount,
@@ -191,12 +205,11 @@ public class SegmentLoaderTest extends BatchTestCase {
             new ArrayList<GroupingSet>();
         groupingSets.add(groupingSetsInfo);
         groupingSets.add(groupableSetsInfo);
-        SegmentLoader loader = new SegmentLoader(cacheMgr) {
+        SegmentLoader loader = new MockSegmentLoader(cacheMgr) {
             SqlStatement createExecuteSql(
                 int cellRequestCount,
                 GroupingSetsList groupingSetsList,
-                List<StarPredicate> compoundPredicateList,
-                String precomputedCalciteSql)
+                String sql)
             {
                 return new MockSqlStatement(
                     cellRequestCount,
@@ -226,12 +239,11 @@ public class SegmentLoaderTest extends BatchTestCase {
             new ArrayList<GroupingSet>();
         groupingSets.add(groupingSetsInfo);
         groupingSets.add(groupableSetsInfo);
-        SegmentLoader loader = new SegmentLoader(cacheMgr) {
+        SegmentLoader loader = new MockSegmentLoader(cacheMgr) {
             SqlStatement createExecuteSql(
                 int cellRequestCount,
                 GroupingSetsList groupingSetsList,
-                List<StarPredicate> compoundPredicateList,
-                String precomputedCalciteSql)
+                String sql)
             {
                 return new MockSqlStatement(
                     cellRequestCount,
@@ -305,12 +317,11 @@ public class SegmentLoaderTest extends BatchTestCase {
         ArrayList<GroupingSet> groupingSets =
             new ArrayList<GroupingSet>();
         groupingSets.add(groupingSetsInfo);
-        SegmentLoader loader = new SegmentLoader(cacheMgr) {
+        SegmentLoader loader = new MockSegmentLoader(cacheMgr) {
             SqlStatement createExecuteSql(
                 int cellRequestCount,
                 GroupingSetsList groupingSetsList,
-                List<StarPredicate> compoundPredicateList,
-                String precomputedCalciteSql)
+                String sql)
             {
                 return new MockSqlStatement(
                     cellRequestCount,
@@ -353,13 +364,12 @@ public class SegmentLoaderTest extends BatchTestCase {
                 0,
                 new GroupingSetsList(groupingSets),
                 getData(true));
-        SegmentLoader loader = new SegmentLoader(cacheMgr) {
+        SegmentLoader loader = new MockSegmentLoader(cacheMgr) {
             @Override
             SqlStatement createExecuteSql(
                 int cellRequestCount,
                 GroupingSetsList groupingSetsList,
-                List<StarPredicate> compoundPredicateList,
-                String precomputedCalciteSql)
+                String sql)
             {
                 return stmt;
             }
@@ -429,13 +439,12 @@ public class SegmentLoaderTest extends BatchTestCase {
                 new GroupingSetsList(
                     Collections.singletonList(groupingSetsInfo)),
                 trim(5, getDataWithNullInAxisColumn(false)));
-        SegmentLoader loader = new SegmentLoader(cacheMgr) {
+        SegmentLoader loader = new MockSegmentLoader(cacheMgr) {
             @Override
             SqlStatement createExecuteSql(
                 int cellRequestCount,
                 GroupingSetsList groupingSetsList,
-                List<StarPredicate> compoundPredicateList,
-                String precomputedCalciteSql)
+                String sql)
             {
                 return stmt;
             }
@@ -473,13 +482,12 @@ public class SegmentLoaderTest extends BatchTestCase {
                 new GroupingSetsList(
                     Collections.singletonList(groupingSetsInfo)),
                 data);
-        SegmentLoader loader = new SegmentLoader(cacheMgr) {
+        SegmentLoader loader = new MockSegmentLoader(cacheMgr) {
             @Override
             SqlStatement createExecuteSql(
                 int cellRequestCount,
                 GroupingSetsList groupingSetsList,
-                List<StarPredicate> compoundPredicateList,
-                String precomputedCalciteSql)
+                String sql)
             {
                 return stmt;
             }
@@ -884,6 +892,27 @@ public class SegmentLoaderTest extends BatchTestCase {
         groupingColumns = new GroupingSetsList(
             new ArrayList<GroupingSet>()).getGroupingSetsColumns();
         assertEquals(0, groupingColumns.size());
+    }
+
+    /** Which facts count depends on the role, so it must be known. */
+    public void testFactsAreNotReadWithoutKnownRole() {
+        final SegmentLoader loader = new SegmentLoader(cacheMgr);
+        final List<GroupingSet> groupingSets =
+            Collections.singletonList(getDefaultGroupingSet());
+        assertNotNull(loader.generateSql(groupingSets, FactCondition.ALL));
+        // Only the locus tells the role.
+        Locus.pop(locus);
+        try {
+            final String sql =
+                loader.generateSql(groupingSets, FactCondition.ALL);
+            fail("expected an error, got " + sql);
+        } catch (MondrianException e) {
+            assertTrue(
+                e.getMessage(),
+                e.getMessage().contains("cannot determine the active role"));
+        } finally {
+            Locus.push(locus);
+        }
     }
 
     private GroupingSet getDefaultGroupingSet() {

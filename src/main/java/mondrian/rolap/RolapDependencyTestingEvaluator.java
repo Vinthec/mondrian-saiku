@@ -53,9 +53,9 @@ public class RolapDependencyTestingEvaluator extends RolapEvaluator {
     private RolapDependencyTestingEvaluator(
         RolapEvaluatorRoot root,
         RolapDependencyTestingEvaluator evaluator,
-        List<List<Member>> aggregationList)
+        FactGroup factGroup)
     {
-        super(root, evaluator, aggregationList);
+        super(root, evaluator, factGroup);
     }
 
     public Object evaluate(
@@ -150,8 +150,8 @@ public class RolapDependencyTestingEvaluator extends RolapEvaluator {
         return result;
     }
 
-    public RolapEvaluator _push(List<List<Member>> aggregationList) {
-        return new RolapDependencyTestingEvaluator(root, this, aggregationList);
+    public RolapEvaluator _push(FactGroup factGroup) {
+        return new RolapDependencyTestingEvaluator(root, this, factGroup);
     }
 
     private boolean equals(Object o1, Object o2) {

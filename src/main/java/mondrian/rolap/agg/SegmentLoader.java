@@ -13,8 +13,7 @@ package mondrian.rolap.agg;
 import mondrian.calcite.CalcitePlannerAdapters;
 import mondrian.calcite.CalcitePlannerCache;
 import mondrian.calcite.CalciteSqlPlanner;
-import mondrian.calcite.MondrianBackend;
-import mondrian.calcite.PlannerRequest;
+import mondrian.calcite.UnsupportedTranslation;
 import mondrian.olap.MondrianException;
 import mondrian.olap.MondrianProperties;
 import mondrian.olap.Util;
@@ -136,7 +135,7 @@ public class SegmentLoader {
      *
      * @param cellRequestCount Number of missed cells that led to this request
      * @param groupingSets   List of grouping sets whose segments are loaded
-     * @param compoundPredicateList Compound predicates
+     * @param condition Which facts count, apart from the constrained columns
      * @param segmentFutures List of futures wherein each statement will place
      *                       a list of the segments it has loaded, when it
      *                       completes
@@ -144,7 +143,7 @@ public class SegmentLoader {
     public void load(
         int cellRequestCount,
         List<GroupingSet> groupingSets,
-        List<StarPredicate> compoundPredicateList,
+        FactCondition condition,
         List<Future<Map<Segment, SegmentWithData>>> segmentFutures)
     {
         // #33 mondrian.cache.segment.load span. Wraps the entire segment
@@ -165,7 +164,7 @@ public class SegmentLoader {
                 .startSpan();
         try (io.opentelemetry.context.Scope ignored = span.makeCurrent()) {
             loadInstrumentedBody(cellRequestCount, groupingSets,
-                compoundPredicateList, segmentFutures);
+                condition, segmentFutures);
         } catch (RuntimeException | Error t) {
             span.recordException(t);
             span.setStatus(
@@ -185,9 +184,14 @@ public class SegmentLoader {
     private void loadInstrumentedBody(
         int cellRequestCount,
         List<GroupingSet> groupingSets,
-        List<StarPredicate> compoundPredicateList,
+        FactCondition condition,
         List<Future<Map<Segment, SegmentWithData>>> segmentFutures)
     {
+        // Write the statement before anything else. If that is not possible, no
+        // segment is registered that will never be loaded. Also, the first
+        // statement on a database reads its metadata, which would perturb the
+        // order in which the threads that execute the statements finish.
+        final String sql = generateSql(groupingSets, condition);
         if (!MondrianProperties.instance().DisableCaching.get()) {
             for (GroupingSet groupingSet : groupingSets) {
                 for (Segment segment : groupingSet.getSegments()) {
@@ -197,7 +201,7 @@ public class SegmentLoader {
                         segment.getHeader(),
                         new SegmentBuilder.StarSegmentConverter(
                             segment.measure,
-                            compoundPredicateList),
+                            segment.condition),
                         true);
                     // Make sure that we are registered as a client of
                     // the segment by invoking getFuture.
@@ -208,141 +212,6 @@ public class SegmentLoader {
                 }
             }
         }
-        // Under backend=calcite, translate the request on the submitter
-        // thread rather than the sqlExecutor worker. Two reasons, both
-        // load-bearing:
-        //   (a) The per-star CalciteSqlPlanner reflects JDBC metadata on
-        //       first touch — a one-shot ~tens-of-ms cost. Letting that
-        //       land on a worker creates a race where the "loser" of the
-        //       schema-init commits its ResultSet second instead of
-        //       first, flipping SqlCapture's seq assignment and tripping
-        //       LEGACY_DRIFT in the equivalence harness.
-        //   (b) More generally, Calcite's RelBuilder/unparse is heavier
-        //       than the legacy SQL generator. Any per-task overhead on
-        //       the worker perturbs thread interleaving; performing the
-        //       translation before submit() collapses worker runtime back
-        //       to "just JDBC", matching what legacy has always done.
-        //
-        // Task M (TupleFilter) exposed this by making a previously
-        // UnsupportedTranslation shape translatable, so two segment-load
-        // calls now race where before only one completed.
-        String precomputedCalciteSql = null;
-        if (MondrianBackend.current().isCalcite()
-            && !groupingSets.isEmpty())
-        {
-            List<Segment> segs = groupingSets.get(0).getSegments();
-            if (!segs.isEmpty()) {
-                RolapStar star = segs.get(0).aggMeasure.getStar();
-                // #106/#107 fail-closed: a load touching a row-security-secured
-                // measure group MUST be served by the Calcite path (the only
-                // generator that injects the row-security filter). This covers
-                // both <PredicateGrant> (#106) and bridge <MemberGrant>/
-                // <HierarchyGrant> (#107) loads: the legacy SQL generator
-                // injects neither filter, so a fallback would silently drop it
-                // and leak rows. Decide up-front so both the "no planner" and
-                // "translation failed" branches refuse to fall back.
-                final boolean securedLoad =
-                    CalcitePlannerAdapters.isPredicateSecuredLoad(segs, star)
-                    || CalcitePlannerAdapters.isBridgeMemberSecuredLoad(
-                        segs, star)
-                    || CalcitePlannerAdapters.touchesCurrencyConversion(
-                        segs, star);
-                CalciteSqlPlanner planner = plannerFor(star);
-                if (securedLoad && planner == null) {
-                    throw new MondrianException(
-                        "Row-security: measure group is secured by a "
-                        + "<PredicateGrant> or bridge <MemberGrant> but no "
-                        + "Calcite planner is available for this dialect; "
-                        + "refusing to fall back to the legacy SQL generator "
-                        + "(which would drop the security filter). Configure "
-                        + "the Calcite backend.");
-                }
-                if (planner != null) {
-                    // Wrap BOTH fromSegmentLoad (PlannerRequest builder)
-                    // and planner.plan in the fallback try. Some measure
-                    // shapes — notably CASE-expression measures like
-                    // Foodmart's "Promotion Sales" — make fromSegmentLoad
-                    // throw UnsupportedTranslation directly, before we even
-                    // reach planner.plan (saiku#805).
-                    try {
-                        PlannerRequest req =
-                            CalcitePlannerAdapters.fromSegmentLoad(
-                                new GroupingSetsList(groupingSets),
-                                compoundPredicateList);
-                        precomputedCalciteSql = planner.plan(req);
-                    } catch (RuntimeException | AssertionError ex) {
-                        // #106/#107 fail-closed: never fall back for a secured
-                        // load. The legacy generator would emit SQL without the
-                        // row-security filter, leaking rows. Fail the load
-                        // loudly instead.
-                        if (securedLoad) {
-                            throw new MondrianException(
-                                "Row-security: Calcite translation failed for a "
-                                + "<PredicateGrant>- or bridge <MemberGrant>-"
-                                + "secured measure group; refusing to fall back "
-                                + "to the legacy SQL generator (which would drop "
-                                + "the security filter). Cause: "
-                                + ex.getMessage(),
-                                ex);
-                        }
-                        // Calcite translator gap (e.g. snowflake mid-chain
-                        // scan returning empty fields, or a measure with a
-                        // CASE expression). Leave precomputedCalciteSql
-                        // null so the worker falls back to the legacy SQL
-                        // string in pair.left. #92: AssertionError from
-                        // Calcite internals must fall back too, not escape.
-                        if (Boolean.getBoolean("mondrian.calcite.trace")) {
-                            System.err.println(
-                                "[calcite-fallback segment] "
-                                + ex.getClass().getSimpleName()
-                                + ": " + ex.getMessage());
-                        }
-                        // #10: WARN + per-fallback counter so production
-                        // logs + dashboards surface every fallback.
-                        LOGGER.warn(
-                            "Calcite segment-load translation failed; "
-                            + "falling back to legacy SQL: "
-                            + ex.getMessage());
-                        mondrian.observability.MondrianMetrics
-                            .recordCalciteFallback("segment-load", ex);
-                        // Issue #46: known translator gaps
-                        // (UnsupportedTranslation, including the wrapped
-                        // RelBuilder.field IAE from #8) always fall back.
-                        // Strict mode only re-throws unknown failures
-                        // worth surfacing.
-                        //
-                        // saiku#809-followup: strict mode is ON by default
-                        // — unknown Calcite failures surface as hard errors
-                        // instead of silently passing through to the legacy
-                        // Mondrian planner (which masks bugs). Escape hatch:
-                        // -Dmondrian.calcite.strict=false reverts to silent
-                        // fallback for any RuntimeException.
-                        boolean known =
-                            ex instanceof mondrian.calcite
-                                .UnsupportedTranslation;
-                        if (known
-                            && !mondrian.calcite.CalciteFallbackPolicy
-                                .unsupportedShapeMayFallBack())
-                        {
-                            // strict=full: never serve a Calcite-backed load
-                            // from the legacy generator (see
-                            // CalciteFallbackPolicy).
-                            throw mondrian.calcite.CalciteFallbackPolicy
-                                .noFallback("segment-load", ex);
-                        }
-                        if (!known
-                            && !mondrian.calcite.CalciteFallbackPolicy
-                                .unknownFailureMayFallBack())
-                        {
-                            throw ex;
-                        }
-                    }
-                }
-                // planner == null => dialect not in Calcite map; leave
-                // precomputedCalciteSql null and the worker will fall back
-                // to the legacy SQL string below.
-            }
-        }
         try {
             segmentFutures.add(
                 cacheMgr.sqlExecutor.submit(
@@ -351,10 +220,41 @@ public class SegmentLoader {
                         this,
                         cellRequestCount,
                         groupingSets,
-                        compoundPredicateList,
-                        precomputedCalciteSql)));
+                        sql)));
         } catch (Exception e) {
             throw new MondrianException(e);
+        }
+    }
+
+    /**
+     * Writes the statement that loads some segments.
+     *
+     * <p>This method may be overridden in tests.
+     *
+     * @throws MondrianException if it can not be written
+     */
+    String generateSql(
+        List<GroupingSet> groupingSets,
+        FactCondition condition)
+    {
+        final GroupingSetsList groupingSetsList =
+            new GroupingSetsList(groupingSets);
+        final RolapStar star = groupingSetsList.getStar();
+        final CalciteSqlPlanner planner = plannerFor(star);
+        if (planner == null) {
+            throw new MondrianException(
+                "Can not load cells of '" + star.getFactTable().getAlias()
+                + "': there is no SQL dialect for this database");
+        }
+        try {
+            return planner.plan(
+                CalcitePlannerAdapters.fromSegmentLoad(
+                    groupingSetsList, condition));
+        } catch (UnsupportedTranslation e) {
+            throw new MondrianException(
+                "Can not load cells of '" + star.getFactTable().getAlias()
+                + "': " + e.getMessage(),
+                e);
         }
     }
 
@@ -365,28 +265,20 @@ public class SegmentLoader {
         private final SegmentLoader segmentLoader;
         private final int cellRequestCount;
         private final List<GroupingSet> groupingSets;
-        private final List<StarPredicate> compoundPredicateList;
-        /** Pre-translated Calcite SQL, or {@code null} if backend=legacy.
-         *  Computed on the submitter thread in
-         *  {@link SegmentLoader#load} so the worker only runs JDBC.
-         *  See the long-form comment at the compute site for why this
-         *  matters for ordering. */
-        private final String precomputedCalciteSql;
+        private final String sql;
 
         public SegmentLoadCommand(
             Locus locus,
             SegmentLoader segmentLoader,
             int cellRequestCount,
             List<GroupingSet> groupingSets,
-            List<StarPredicate> compoundPredicateList,
-            String precomputedCalciteSql)
+            String sql)
         {
             this.locus = locus;
             this.segmentLoader = segmentLoader;
             this.cellRequestCount = cellRequestCount;
             this.groupingSets = groupingSets;
-            this.compoundPredicateList = compoundPredicateList;
-            this.precomputedCalciteSql = precomputedCalciteSql;
+            this.sql = sql;
         }
 
         public Map<Segment, SegmentWithData> call() throws Exception {
@@ -395,8 +287,7 @@ public class SegmentLoader {
                 return segmentLoader.loadImpl(
                     cellRequestCount,
                     groupingSets,
-                    compoundPredicateList,
-                    precomputedCalciteSql);
+                    sql);
             } finally {
                 Locus.pop(locus);
             }
@@ -406,17 +297,7 @@ public class SegmentLoader {
     protected Map<Segment, SegmentWithData> loadImpl(
         int cellRequestCount,
         List<GroupingSet> groupingSets,
-        List<StarPredicate> compoundPredicateList)
-    {
-        return loadImpl(
-            cellRequestCount, groupingSets, compoundPredicateList, null);
-    }
-
-    protected Map<Segment, SegmentWithData> loadImpl(
-        int cellRequestCount,
-        List<GroupingSet> groupingSets,
-        List<StarPredicate> compoundPredicateList,
-        String precomputedCalciteSql)
+        String sql)
     {
         SqlStatement stmt = null;
         GroupingSetsList groupingSetsList =
@@ -435,8 +316,7 @@ public class SegmentLoader {
             stmt = createExecuteSql(
                 cellRequestCount,
                 groupingSetsList,
-                compoundPredicateList,
-                precomputedCalciteSql);
+                sql);
 
             if (stmt == null) {
                 // Nothing to do. We're done here.
@@ -792,66 +672,30 @@ public class SegmentLoader {
     }
 
     /**
-     * Creates and executes a SQL statement to retrieve the set of cells
+     * Executes a SQL statement to retrieve the set of cells
      * specified by a GroupingSetsList.
      *
      * <p>This method may be overridden in tests.
      *
      * @param cellRequestCount Number of missed cells that led to this request
      * @param groupingSetsList Grouping
-     * @param compoundPredicateList Compound predicate list
+     * @param sql Statement
      * @return An executed SQL statement, or null
      */
     SqlStatement createExecuteSql(
         int cellRequestCount,
         final GroupingSetsList groupingSetsList,
-        List<StarPredicate> compoundPredicateList)
+        String sql)
     {
-        return createExecuteSql(
-            cellRequestCount,
-            groupingSetsList,
-            compoundPredicateList,
-            null);
-    }
-
-    SqlStatement createExecuteSql(
-        int cellRequestCount,
-        final GroupingSetsList groupingSetsList,
-        List<StarPredicate> compoundPredicateList,
-        String precomputedCalciteSql)
-    {
-        RolapStar star = groupingSetsList.getStar();
-        // #106/#107 fail-closed (backend-agnostic gate). EVERY segment load
-        // passes through here. A row-security-secured measure group can ONLY be
-        // served by the Calcite path (the sole generator that injects the
-        // row-security filter) — this covers both <PredicateGrant> (#106) and
-        // bridge <MemberGrant>/<HierarchyGrant> (#107) loads. If the active
-        // backend is not Calcite — or no Calcite SQL was produced — for a
-        // secured load, refuse rather than execute the legacy SQL, which omits
-        // the filter and would leak rows. The inner Calcite blocks below cover
-        // the translation-failed-then-fallback case; this top-level gate covers
-        // the legacy-backend and no-planner cases that never enter those blocks.
-        if (precomputedCalciteSql == null
-            && !mondrian.calcite.MondrianBackend.current().isCalcite()
-            && (mondrian.calcite.CalcitePlannerAdapters.isPredicateSecuredLoad(
-                    groupingSetsList.getDefaultSegments(), star)
-                || mondrian.calcite.CalcitePlannerAdapters
-                    .isBridgeMemberSecuredLoad(
-                        groupingSetsList.getDefaultSegments(), star)
-                || mondrian.calcite.CalcitePlannerAdapters
-                    .touchesCurrencyConversion(
-                        groupingSetsList.getDefaultSegments(), star)))
-        {
-            throw new MondrianException(
-                "Row-security: measure group is secured by a <PredicateGrant> "
-                + "or bridge <MemberGrant>, which only the Calcite backend can "
-                + "enforce; refusing to serve it via the legacy SQL generator "
-                + "(which would drop the security filter and leak rows). "
-                + "Enable the Calcite backend.");
+        final RolapStar star = groupingSetsList.getStar();
+        final List<SqlStatement.Type> types =
+            new ArrayList<SqlStatement.Type>();
+        for (RolapStar.Column column : groupingSetsList.getDefaultColumns()) {
+            types.add(column.getExpression().getInternalType());
         }
-        Pair<String, List<SqlStatement.Type>> pair =
-            AggregationManager.generateSql(
-                groupingSetsList, compoundPredicateList);
+        for (Segment segment : groupingSetsList.getDefaultSegments()) {
+            types.add(segment.aggMeasure.getInternalType());
+        }
         final Locus locus =
             new SqlStatement.StatementLocus(
                 Locus.peek().execution,
@@ -912,131 +756,11 @@ public class SegmentLoader {
                     }
             };
 
-        // Under backend=calcite, the Calcite path tries to own the SQL
-        // string end-to-end, but the legacy SqlQuery in pair.left is
-        // always built. If the Calcite translator hits a gap (unsupported
-        // shape, snowflake mid-chain scan returning empty fields, etc.)
-        // we silently fall back to the legacy SQL rather than failing the
-        // segment load. Calcite is an optimisation, not a correctness
-        // requirement. The RolapUtil.executeQuery / SqlInterceptor seam
-        // below is unchanged: both backends feed the same JDBC call.
-        String sql = pair.left;
-        if (MondrianBackend.current().isCalcite()) {
-            String calciteSql = null;
-            if (precomputedCalciteSql != null) {
-                // Fast path: translation was done on the submitter
-                // thread in load() — see the acquisition-site comment.
-                calciteSql = precomputedCalciteSql;
-            } else {
-                // #106/#107 fail-closed (worker-thread path). Reached only when
-                // no precomputed Calcite SQL exists. Refuse to fall back for a
-                // row-security-secured load (predicate grant or bridge member
-                // grant).
-                final boolean securedLoad =
-                    CalcitePlannerAdapters.isPredicateSecuredLoad(
-                        groupingSetsList.getDefaultSegments(), star)
-                    || CalcitePlannerAdapters.isBridgeMemberSecuredLoad(
-                        groupingSetsList.getDefaultSegments(), star)
-                    || CalcitePlannerAdapters.touchesCurrencyConversion(
-                        groupingSetsList.getDefaultSegments(), star);
-                CalciteSqlPlanner planner = plannerFor(star);
-                if (securedLoad && planner == null) {
-                    throw new MondrianException(
-                        "Row-security: measure group is secured by a "
-                        + "<PredicateGrant> or bridge <MemberGrant> but no "
-                        + "Calcite planner is available for this dialect; "
-                        + "refusing to fall back to the legacy SQL generator "
-                        + "(which would drop the security filter).");
-                }
-                if (planner != null) {
-                    // Wrap BOTH fromSegmentLoad (PlannerRequest builder) and
-                    // planner.plan in the fallback try. CASE-expression
-                    // measures (saiku#805) throw UnsupportedTranslation
-                    // from fromSegmentLoad itself, before reaching plan().
-                    try {
-                        PlannerRequest req =
-                            CalcitePlannerAdapters.fromSegmentLoad(
-                                groupingSetsList, compoundPredicateList);
-                        calciteSql = planner.plan(req);
-                    } catch (RuntimeException | AssertionError ex) {
-                        // #106/#107 fail-closed: never fall back for a secured
-                        // load (predicate grant or bridge member grant).
-                        if (securedLoad) {
-                            throw new MondrianException(
-                                "Row-security: Calcite translation failed for a "
-                                + "<PredicateGrant>- or bridge <MemberGrant>-"
-                                + "secured measure group; refusing to fall back "
-                                + "to the legacy SQL generator. Cause: "
-                                + ex.getMessage(),
-                                ex);
-                        }
-                        // Translator gap (snowflake mid-chain, CASE-expr
-                        // measure) — leave calciteSql null so the legacy
-                        // `sql` from pair.left is used below. #92:
-                        // AssertionError from Calcite internals falls back
-                        // too rather than escaping to a hard failure.
-                        // #10: WARN + per-fallback counter (worker-thread site).
-                        LOGGER.warn(
-                            "Calcite segment-load translation failed "
-                            + "on worker; falling back to legacy SQL: "
-                            + ex.getMessage());
-                        mondrian.observability.MondrianMetrics
-                            .recordCalciteFallback("segment-load-worker", ex);
-                    }
-                }
-            }
-            if (calciteSql != null) {
-                if (LOGGER.isDebugEnabled()) {
-                    LOGGER.debug(
-                        "Calcite backend: segment-load translated.\n"
-                        + "  legacy: " + sql + "\n"
-                        + "  calcite: " + calciteSql);
-                }
-                sql = calciteSql;
-            }
-            // calciteSql == null => dialect not in Calcite map for this
-            // datasource; fall back to the legacy sql string already in
-            // `sql` from pair.left.
-
-            // #90 divergence guard: when the opt-in parity check is enabled
-            // and a *distinct* Calcite SQL was actually chosen (sql != legacy
-            // pair.left), run the legacy SQL alongside it and compare the
-            // JDBC row-sets. Guarded behind a single cheap boolean so there's
-            // zero hot-path cost when disabled. SAFETY: NEVER run the legacy
-            // comparison for a predicate-secured load — the legacy generator
-            // drops the row-security filter, so running it would leak rows.
-            // #90 CORRECTNESS: also skip any Calcite-only-correct aggregation
-            // (distinct grain #119, median/percentile #104). For these the
-            // legacy generator does NOT throw — it emits a plain aggregate
-            // that ignores the Calcite-only semantics and RUNS, returning a
-            // different-by-design number (e.g. legacy 950 vs Calcite's correct
-            // de-duped 450). Comparing would record a FALSE divergence (and
-            // strict mode would THROW on a correct result). A bridge
-            // <MemberGrant>-secured load (#107) is also skipped explicitly: the
-            // legacy generator emits the fan-out join with NO member filter and
-            // does NOT throw, so running it for comparison would leak rows.
-            if (CalciteParityGuard.isEnabled()
-                && calciteSql != null
-                && !calciteSql.equals(pair.left)
-                && !CalcitePlannerAdapters.isPredicateSecuredLoad(
-                    groupingSetsList.getDefaultSegments(), star)
-                && !CalcitePlannerAdapters.isBridgeMemberSecuredLoad(
-                    groupingSetsList.getDefaultSegments(), star)
-                && !CalcitePlannerAdapters.touchesCurrencyConversion(
-                    groupingSetsList.getDefaultSegments(), star)
-                && !CalcitePlannerAdapters.isCalciteOnlyAggregation(
-                    groupingSetsList.getDefaultSegments()))
-            {
-                CalciteParityGuard.compare(
-                    star.getDataSource(), pair.left, calciteSql);
-            }
-        }
-
         try {
             return RolapUtil.executeQuery(
                 star.getDataSource(),
                 sql,
-                pair.right,
+                types,
                 0,
                 0,
                 locus,

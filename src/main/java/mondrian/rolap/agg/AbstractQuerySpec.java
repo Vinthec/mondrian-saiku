@@ -93,7 +93,7 @@ public abstract class AbstractQuerySpec implements QuerySpec {
 
     protected abstract boolean isAggregate();
 
-    protected Map<String, String> nonDistinctGenerateSql(
+    protected void nonDistinctGenerateSql(
         SqlQueryBuilder queryBuilder)
     {
         // add constraining dimensions
@@ -138,8 +138,6 @@ public abstract class AbstractQuerySpec implements QuerySpec {
         for (Pair<RolapStar.Measure, String> measureAlias : getMeasures()) {
             addMeasure(measureAlias.left, measureAlias.right, queryBuilder);
         }
-
-        return Collections.emptyMap();
     }
 
     /**
@@ -174,32 +172,14 @@ public abstract class AbstractQuerySpec implements QuerySpec {
 
         int k = getDistinctMeasureCount();
         final Dialect dialect = queryBuilder.getDialect();
-        final Map<String, String> groupingSetsAliases;
         if (!dialect.allowsCountDistinct() && k > 0
             || !dialect.allowsMultipleCountDistinct() && k > 1)
         {
-            groupingSetsAliases =
-                distinctGenerateSql(queryBuilder, countOnly);
+            distinctGenerateSql(queryBuilder, countOnly);
         } else {
-            groupingSetsAliases =
-                nonDistinctGenerateSql(queryBuilder);
-        }
-        if (!countOnly) {
-            addGroupingFunction(queryBuilder);
-            addGroupingSets(queryBuilder, groupingSetsAliases);
+            nonDistinctGenerateSql(queryBuilder);
         }
         return queryBuilder.toSqlAndTypes();
-    }
-
-    protected void addGroupingFunction(SqlQueryBuilder queryBuilder) {
-        throw new UnsupportedOperationException();
-    }
-
-    protected void addGroupingSets(
-        SqlQueryBuilder queryBuilder,
-        Map<String, String> groupingSetsAliases)
-    {
-        throw new UnsupportedOperationException();
     }
 
     /**
@@ -227,18 +207,14 @@ public abstract class AbstractQuerySpec implements QuerySpec {
      * @param countOnly If true, only generate a single row: no need to
      *   generate a GROUP BY clause or put any constraining columns in the
      *   SELECT clause
-     * @return A map of aliases used in the inner query if grouping sets
-     * were enabled.
      */
-    protected Map<String, String> distinctGenerateSql(
+    protected void distinctGenerateSql(
         final SqlQueryBuilder outerQueryBuilder,
         boolean countOnly)
     {
         final Dialect dialect = outerQueryBuilder.getDialect();
         final Dialect.DatabaseProduct databaseProduct =
             dialect.getDatabaseProduct();
-        final Map<String, String> groupingSetsAliases =
-            new HashMap<String, String>();
         // Generate something like
         //
         //  select d0, d1, count(m0)
@@ -267,7 +243,6 @@ public abstract class AbstractQuerySpec implements QuerySpec {
         // add constraining dimensions
         for (Ord<Pair<RolapStar.Column, String>> c : Ord.zip(getColumns())) {
             final RolapStar.Column column = c.e.left;
-            String expr = column.getExpression().toSql();
             final SqlQueryBuilder.Column queryBuilderColumn =
                 innerQueryBuilder.column(
                     column.getExpression(), column.getTable());
@@ -289,11 +264,6 @@ public abstract class AbstractQuerySpec implements QuerySpec {
             final String alias = innerQueryBuilder.sqlQuery.getAlias(x);
             final String quotedAlias = dialect.quoteIdentifier(alias);
             outerQueryBuilder.sqlQuery.addSelectGroupBy(quotedAlias, null);
-            // Add this alias to the map of grouping sets aliases
-            groupingSetsAliases.put(
-                expr,
-                dialect.quoteIdentifier(
-                    "dummyname." + alias));
         }
 
         // add predicates not associated with columns
@@ -321,7 +291,6 @@ public abstract class AbstractQuerySpec implements QuerySpec {
         }
         outerQueryBuilder.sqlQuery.addFrom(
             innerQueryBuilder.sqlQuery, "dummyname", true);
-        return groupingSetsAliases;
     }
 
     /**

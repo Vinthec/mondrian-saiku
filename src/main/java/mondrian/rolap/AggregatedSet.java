@@ -11,10 +11,10 @@ package mondrian.rolap;
 
 import mondrian.calc.*;
 import mondrian.calc.impl.GenericCalc;
+import mondrian.calc.impl.ValueCalc;
 import mondrian.olap.*;
 import mondrian.olap.fun.AbstractAggregateFunDef;
-import mondrian.olap.fun.AggregateFunDef;
-import mondrian.olap.fun.VisualTotalsFunDef.VisualTotalMember;
+import mondrian.olap.fun.FunUtil;
 import mondrian.olap.type.ScalarType;
 
 import java.util.*;
@@ -28,8 +28,7 @@ import java.util.*;
  * drinks and food is their sales divided by their units, not the sum of two
  * prices. As long as there are formulas, the set stands in the context as a
  * member. Then the current measure is a stored one, whose aggregator says how
- * the elements make one value; see
- * {@link AggregateFunDef.AggregateCalc#aggregate}.
+ * the elements make one value; see {@link #aggregate}.
  *
  * <p>A formula may choose another member, such as the units of all products:
  * <ul>
@@ -46,8 +45,8 @@ import java.util.*;
  * [F], once.</ul>
  *
  * <p>A slicer is a condition: each fact counts once, even if several positions
- * have it, such as [USA] and [CA]. See {@link Union}. {@code Aggregate} and
- * {@code VisualTotals} add up a list, as it is.
+ * have it, such as [USA] and [CA]. {@code Aggregate} and {@code VisualTotals}
+ * add up a list, as it is. {@link FactGroup} tells which facts an element has.
  *
  * <p>If the tuples have different measures, each tuple has its own formula. The
  * aggregator is then that of the default measure.
@@ -65,13 +64,14 @@ public final class AggregatedSet {
      */
     private static final int CALCULATED_SOLVE_ORDER = SOLVE_ORDER + 1;
 
+    /** The current measure, in the current context. */
+    private static final Calc VALUE_CALC =
+        new ValueCalc(new DummyExp(new ScalarType()));
+
     private final List<RolapCubeHierarchy> hierarchies;
     private final TupleList tuples;
     /** Whether each fact counts once. */
     private final boolean condition;
-    /** What has been computed for {@link #evaluate}, by list of elements. */
-    private final Map<TupleList, Union> unions =
-        new HashMap<TupleList, Union>();
 
     private AggregatedSet(
         List<RolapCubeHierarchy> hierarchies,
@@ -135,41 +135,7 @@ public final class AggregatedSet {
         TupleList tuples,
         List<Hierarchy> types)
     {
-        return toMembers(
-            evaluator,
-            AggregateFunDef.AggregateCalc.optimizeTupleList(
-                evaluator, expandVisualTotals(tuples), false),
-            types,
-            true);
-    }
-
-    /**
-     * Replaces visual totals by the members that they are totals of, which have
-     * the facts.
-     */
-    private static TupleList expandVisualTotals(TupleList tuples) {
-        for (int i = 0; i < tuples.getArity(); i++) {
-            for (Member member : tuples.slice(i)) {
-                if (member instanceof VisualTotalMember) {
-                    return expandVisualTotals(expandVisualTotals(tuples, i));
-                }
-            }
-        }
-        return tuples;
-    }
-
-    private static TupleList expandVisualTotals(TupleList tuples, int column) {
-        final TupleList list = TupleCollections.createList(tuples.getArity());
-        for (List<Member> tuple : tuples) {
-            final List<Member> members = new ArrayList<Member>();
-            RolapResult.processMemberExpr(tuple.get(column), members);
-            for (Member member : members) {
-                final List<Member> newTuple = new ArrayList<Member>(tuple);
-                newTuple.set(column, member);
-                list.add(newTuple);
-            }
-        }
-        return list;
+        return toMembers(evaluator, tuples, types, true);
     }
 
     /**
@@ -189,6 +155,9 @@ public final class AggregatedSet {
         List<Hierarchy> types,
         boolean condition)
     {
+        // Two sets are equal if their elements are, and a visual total equals
+        // the member that it is a total of.
+        tuples = FactGroup.expand(tuples, evaluator.getSchemaReader());
         final List<Member> members = new ArrayList<Member>();
         final List<RolapCubeHierarchy> hierarchies =
             new ArrayList<RolapCubeHierarchy>();
@@ -212,10 +181,16 @@ public final class AggregatedSet {
                 tuples = withoutColumn(tuples, measureColumn);
             }
         }
-        final AggregatedSet set =
-            new AggregatedSet(hierarchies, tuples, condition);
+        members.addAll(
+            new AggregatedSet(hierarchies, tuples, condition).toMembers());
+        return members;
+    }
+
+    /** Returns the members that put this set in the context. */
+    private List<Member> toMembers() {
+        final List<Member> members = new ArrayList<Member>();
         for (int i = 0; i < hierarchies.size(); i++) {
-            members.add(set.new PositionsMember(i));
+            members.add(new PositionsMember(i));
         }
         return members;
     }
@@ -225,12 +200,19 @@ public final class AggregatedSet {
      * one, and something else; otherwise -1.
      */
     private static int findSingleMeasure(TupleList tuples) {
-        for (int i = 0; i < tuples.getArity(); i++) {
+        final int column = findMeasure(tuples);
+        return column >= 0
+            && tuples.getArity() > 1
+            && new HashSet<Member>(tuples.slice(column)).size() == 1
+                ? column
+                : -1;
+    }
+
+    /** Returns the position of the measures in the tuples, or -1. */
+    private static int findMeasure(TupleList tuples) {
+        for (int i = 0; i < tuples.getArity() && !tuples.isEmpty(); i++) {
             if (tuples.get(i, 0).isMeasure()) {
-                return tuples.getArity() > 1
-                    && new HashSet<Member>(tuples.slice(i)).size() == 1
-                        ? i
-                        : -1;
+                return i;
             }
         }
         return -1;
@@ -287,16 +269,7 @@ public final class AggregatedSet {
         remaining =
             AbstractAggregateFunDef.processUnrelatedDimensions(
                 remaining, evaluator);
-        if (!condition) {
-            return AggregateFunDef.AggregateCalc.aggregate(
-                evaluator, remaining);
-        }
-        Union union = unions.get(remaining);
-        if (union == null) {
-            union = new Union(remaining, evaluator);
-            unions.put(remaining, union);
-        }
-        return union.aggregate(evaluator);
+        return aggregate(evaluator, remaining, condition);
     }
 
     private boolean isPositionOf(RolapMember member) {
@@ -305,279 +278,174 @@ public final class AggregatedSet {
     }
 
     /**
-     * The facts of any of several elements, each of them once.
+     * Aggregates the current measure, which is a stored one, for the elements
+     * of a list, according to its aggregator.
      *
-     * <p>Two elements may have facts in common: if they are the same; if one of
-     * them contains the other, as [USA] does with [CA]; or if each of them has
-     * others too, as ([USA], [F]) and ([CA], [All Gender]) have the women of
-     * California in common. What two elements have in common is an element,
-     * whose members are the lower ones of both. The data member of [Sheri
-     * Nowmer] is in [Sheri Nowmer], and has nothing in common with her
-     * employees.
+     * <p>The facts of the elements are looked at together, by one condition.
+     * Only a sum or a count makes a difference between a fact that one element
+     * has and a fact that two elements have. If it has to count for each of
+     * them, there are several conditions, and their values are added.
      *
-     * <p>So a sum is that of the elements, minus that of what they have in
-     * common, which is made of the members of the elements too. The other
-     * aggregators look at all facts together, or make no difference between once
-     * and twice.
-     *
-     * <p>A calculated member has no facts, only a value, and has them in common
-     * with itself only.
+     * @param evaluator Evaluation context
+     * @param tuples List of members or tuples
+     * @param condition Whether each fact counts once, whatever the aggregator
+     * @return Aggregated result
      */
-    private static final class Union {
-        /** Elements that no other one contains. */
-        private final TupleList elements;
-        /**
-         * What a sum adds: the elements, and what has been subtracted too
-         * often.
-         */
-        private final TupleList added;
-        /** What a sum subtracts. */
-        private final TupleList subtracted;
+    public static Object aggregate(
+        RolapEvaluator evaluator, TupleList tuples, boolean condition)
+    {
+        final Aggregator aggregator =
+            (Aggregator) evaluator.getProperty(Property.AGGREGATION_TYPE, null);
+        if (aggregator == null) {
+            throw FunUtil.newEvalException(
+                null,
+                "Could not find an aggregator in the current evaluation"
+                + " context");
+        }
+        final Aggregator rollup = aggregator.getRollup();
+        if (rollup == null) {
+            throw FunUtil.newEvalException(
+                null,
+                "Don't know how to rollup aggregator '" + aggregator + "'");
+        }
+        final TupleList elements =
+            FactGroup.expand(tuples, evaluator.getSchemaReader());
+        if (FactGroup.hasHiddenTotal(elements)) {
+            evaluator.setUndefined(Undefined.UNKNOWN);
+            return null;
+        }
+        final boolean needsFacts =
+            aggregator == RolapAggregator.DistinctCount
+            || aggregator == RolapAggregator.Avg;
+        final boolean adds = !needsFacts && rollup == RolapAggregator.Sum;
+        final Parts parts =
+            evaluator.root.aggregatedParts.computeIfAbsent(
+                Arrays.asList(elements, condition, adds),
+                key -> new Parts(elements, condition, adds));
+        final int savepoint = evaluator.savepoint();
+        try {
+            evaluator.setNonEmpty(false);
+            if (parts.group != null) {
+                return evaluator.pushAggregation(parts.group)
+                    .evaluateCurrent();
+            }
+            if (needsFacts && findMeasure(elements) < 0) {
+                checkHaveFacts(evaluator, elements, aggregator);
+            }
+            return rollup.aggregate(evaluator, parts.values, VALUE_CALC);
+        } finally {
+            evaluator.restore(savepoint);
+        }
+    }
 
-        Union(TupleList tuples, RolapEvaluator evaluator) {
-            final Set<List<Member>> distinctTuples =
-                new LinkedHashSet<List<Member>>();
-            for (List<Member> tuple : tuples) {
-                if (!hasHiddenTotal(tuple, evaluator)) {
-                    distinctTuples.add(tuple);
+    /** Checks that all elements have facts, which a calculated member has not. */
+    private static void checkHaveFacts(
+        RolapEvaluator evaluator, TupleList elements, Aggregator aggregator)
+    {
+        for (List<Member> element : elements) {
+            for (Member member : element) {
+                if (!FactGroup.hasFacts(member)) {
+                    throw FunUtil.newEvalException(
+                        null,
+                        "Can not aggregate measure '"
+                        + evaluator.getMembers()[0].getUniqueName()
+                        + "' over calculated member '" + member.getUniqueName()
+                        + "': its aggregator '" + aggregator
+                        + "' needs the facts of each member");
                 }
             }
-            final List<Integer> columns = findColumnsWithAncestors(tuples);
-            if (!columns.isEmpty()) {
-                removeContained(distinctTuples, columns);
-            }
-            elements =
-                distinctTuples.size() == tuples.size()
-                    ? tuples
-                    : toList(tuples.getArity(), distinctTuples);
-            if (columns.size() < 2) {
-                // If two elements had facts in common, one would contain the
-                // other.
-                added = elements;
-                subtracted = TupleCollections.emptyList(tuples.getArity());
+        }
+    }
+
+    /** What makes the value of a list of elements. */
+    static final class Parts {
+        /** Group whose value it is, or null. */
+        final FactGroup group;
+        /** Members or tuples whose values make it, if there is no group. */
+        final TupleList values;
+
+        /**
+         * Creates Parts.
+         *
+         * @param elements Elements, without totals
+         * @param condition Whether each fact counts once
+         * @param adds Whether the current measure is a sum
+         */
+        Parts(TupleList elements, boolean condition, boolean adds) {
+            final int measureColumn = findMeasure(elements);
+            if (measureColumn >= 0) {
+                group = null;
+                values = splitByMeasure(elements, measureColumn, condition);
                 return;
             }
-
-            // The facts of any of some elements and a new one are those of the
-            // former, plus those of the new one, minus those in common. The
-            // facts of the former are such a sum already.
-            final Map<List<Member>, Integer> counts =
-                new LinkedHashMap<List<Member>, Integer>();
+            final TupleList facts =
+                TupleCollections.createList(elements.getArity());
+            final TupleList others =
+                TupleCollections.createList(elements.getArity());
             for (List<Member> element : elements) {
-                final Map<List<Member>, Integer> newCounts =
-                    new LinkedHashMap<List<Member>, Integer>();
-                for (Map.Entry<List<Member>, Integer> entry
-                    : counts.entrySet())
-                {
-                    final List<Member> common =
-                        intersect(entry.getKey(), element);
-                    if (common != null) {
-                        add(newCounts, common, -entry.getValue());
-                    }
-                }
-                add(newCounts, element, 1);
-                for (Map.Entry<List<Member>, Integer> entry
-                    : newCounts.entrySet())
-                {
-                    add(counts, entry.getKey(), entry.getValue());
-                }
+                (FactGroup.hasFacts(element) ? facts : others).add(element);
             }
-            added = TupleCollections.createList(tuples.getArity());
-            subtracted = TupleCollections.createList(tuples.getArity());
-            for (Map.Entry<List<Member>, Integer> entry : counts.entrySet()) {
-                final int count = entry.getValue();
-                for (int i = 0; i < Math.abs(count); i++) {
-                    (count > 0 ? added : subtracted).add(entry.getKey());
-                }
+            final List<FactGroup> groups =
+                condition ? FactGroup.union(facts)
+                : adds ? FactGroup.split(facts)
+                : FactGroup.all(facts);
+            if (others.isEmpty() && groups.size() == 1) {
+                group = groups.get(0);
+                values = null;
+                return;
             }
+            group = null;
+            values = TupleCollections.createList(elements.getArity());
+            for (FactGroup g : groups) {
+                values.add(toMembers(g.getElements(), true));
+            }
+            values.addAll(
+                condition ? new LinkedHashSet<List<Member>>(others) : others);
         }
 
-        private static void add(
-            Map<List<Member>, Integer> counts,
-            List<Member> element,
-            int count)
+        /** Returns, for each measure, a tuple of it and the set it is for. */
+        private static TupleList splitByMeasure(
+            TupleList elements, int column, boolean condition)
         {
-            final Integer oldCount = counts.get(element);
-            counts.put(element, oldCount == null ? count : oldCount + count);
-        }
-
-        private static TupleList toList(
-            int arity, Collection<List<Member>> tuples)
-        {
-            final TupleList list =
-                TupleCollections.createList(arity, tuples.size());
-            list.addAll(tuples);
-            return list;
-        }
-
-        /** Aggregates the current measure for the facts. */
-        Object aggregate(RolapEvaluator evaluator) {
-            final Aggregator aggregator =
-                (Aggregator) evaluator.getProperty(
-                    Property.AGGREGATION_TYPE, null);
-            if (subtracted.isEmpty()
-                || aggregator == RolapAggregator.DistinctCount
-                || aggregator == null
-                || aggregator.getRollup() != RolapAggregator.Sum)
+            final Map<Member, TupleList> elementsByMeasure =
+                new LinkedHashMap<Member, TupleList>();
+            for (List<Member> element : elements) {
+                elementsByMeasure.computeIfAbsent(
+                    element.get(column),
+                    m -> TupleCollections.createList(elements.getArity()))
+                    .add(element);
+            }
+            final TupleList values =
+                TupleCollections.createList(elements.getArity());
+            for (Map.Entry<Member, TupleList> entry
+                : elementsByMeasure.entrySet())
             {
-                return AggregateFunDef.AggregateCalc.aggregate(
-                    evaluator, elements);
+                if (elements.getArity() == 1) {
+                    values.addAll(
+                        condition
+                            ? entry.getValue().subList(0, 1)
+                            : entry.getValue());
+                    continue;
+                }
+                final List<Member> members =
+                    toMembers(
+                        withoutColumn(entry.getValue(), column), condition);
+                members.add(column, entry.getKey());
+                values.add(members);
             }
-            final Object sum =
-                AggregateFunDef.AggregateCalc.aggregate(evaluator, added);
-            final Object common =
-                AggregateFunDef.AggregateCalc.aggregate(evaluator, subtracted);
-            return Util.isNull(sum) || Util.isNull(common)
-                ? sum
-                : (Object) (((Number) sum).doubleValue()
-                    - ((Number) common).doubleValue());
+            return values;
         }
 
-        /**
-         * Returns whether the total of an element is hidden, because the role
-         * does not see all of it. It is empty, and so are its parts here.
-         */
-        private static boolean hasHiddenTotal(
-            List<Member> tuple, RolapEvaluator evaluator)
+        private static List<Member> toMembers(
+            TupleList elements, boolean condition)
         {
-            for (Member member : tuple) {
-                if (member instanceof RolapHierarchy.LimitedRollupMember
-                    && evaluator.getSchemaReader().getRole()
-                        .getAccessDetails(member.getHierarchy())
-                        .getRollupPolicy() == Role.RollupPolicy.HIDDEN)
-                {
-                    return true;
-                }
+            final List<RolapCubeHierarchy> hierarchies =
+                new ArrayList<RolapCubeHierarchy>();
+            for (Member member : elements.get(0)) {
+                hierarchies.add(((RolapMember) member).getHierarchy());
             }
-            return false;
-        }
-
-        /**
-         * Returns the columns that have a member and an ancestor of it. In the
-         * others, elements have facts in common only if the members are equal.
-         */
-        private static List<Integer> findColumnsWithAncestors(TupleList tuples)
-        {
-            final List<Integer> columns = new ArrayList<Integer>();
-            for (int i = 0; i < tuples.getArity(); i++) {
-                final Set<Member> members = new HashSet<Member>();
-                for (Member member : tuples.slice(i)) {
-                    members.add(withoutRole(member));
-                }
-                for (Member member : members) {
-                    if (!Collections.disjoint(getAncestors(member), members)) {
-                        columns.add(i);
-                        break;
-                    }
-                }
-            }
-            return columns;
-        }
-
-        /** Removes the elements that another one contains. */
-        private static void removeContained(
-            Set<List<Member>> tuples, List<Integer> columns)
-        {
-            final Set<List<Member>> all = new HashSet<List<Member>>();
-            for (List<Member> tuple : tuples) {
-                all.add(withoutRole(tuple));
-            }
-            for (Iterator<List<Member>> iterator = tuples.iterator();
-                iterator.hasNext();)
-            {
-                final List<Member> tuple = withoutRole(iterator.next());
-                if (isContained(tuple, tuple, columns, all)) {
-                    iterator.remove();
-                }
-            }
-        }
-
-        /**
-         * Returns whether an element that contains a given one occurs.
-         *
-         * @param tuple Given element
-         * @param other Element that contains it, whose members of the columns
-         *     may be replaced by ancestors
-         * @param columns Columns
-         * @param all Elements that occur
-         */
-        private static boolean isContained(
-            List<Member> tuple,
-            List<Member> other,
-            List<Integer> columns,
-            Set<List<Member>> all)
-        {
-            if (columns.isEmpty()) {
-                return !other.equals(tuple) && all.contains(other);
-            }
-            final int column = columns.get(0);
-            final List<Integer> nextColumns = columns.subList(1, columns.size());
-            if (isContained(tuple, other, nextColumns, all)) {
-                return true;
-            }
-            for (Member ancestor : getAncestors(tuple.get(column))) {
-                final List<Member> larger = new ArrayList<Member>(other);
-                larger.set(column, ancestor);
-                if (isContained(tuple, larger, nextColumns, all)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /** Returns what two elements have in common, or null. */
-        private static List<Member> intersect(
-            List<Member> tuple1, List<Member> tuple2)
-        {
-            final List<Member> members = new ArrayList<Member>();
-            for (int i = 0; i < tuple1.size(); i++) {
-                final Member member1 = tuple1.get(i);
-                final Member member2 = tuple2.get(i);
-                if (contains(member2, member1)) {
-                    members.add(member1);
-                } else if (contains(member1, member2)) {
-                    members.add(member2);
-                } else {
-                    return null;
-                }
-            }
-            return members;
-        }
-
-        private static boolean contains(Member member, Member descendant) {
-            final Member container = withoutRole(member);
-            final Member contained = withoutRole(descendant);
-            return container.equals(contained)
-                || getAncestors(contained).contains(container);
-        }
-
-        /** Returns the members whose facts include those of a given one. */
-        private static List<Member> getAncestors(Member member) {
-            final List<Member> ancestors = new ArrayList<Member>();
-            if (!member.isCalculated() || member.isParentChildLeaf()) {
-                for (Member ancestor = member.getParentMember();
-                    ancestor != null;
-                    ancestor = ancestor.getParentMember())
-                {
-                    ancestors.add(ancestor);
-                }
-            }
-            return ancestors;
-        }
-
-        /** Returns the member that is the parent of its children. */
-        private static Member withoutRole(Member member) {
-            return member instanceof RolapHierarchy.LimitedRollupMember
-                ? ((RolapHierarchy.LimitedRollupMember) member).member
-                : member;
-        }
-
-        private static List<Member> withoutRole(List<Member> tuple) {
-            final List<Member> members = new ArrayList<Member>();
-            for (Member member : tuple) {
-                members.add(withoutRole(member));
-            }
-            return members;
+            return new AggregatedSet(hierarchies, elements, condition)
+                .toMembers();
         }
     }
 

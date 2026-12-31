@@ -108,7 +108,8 @@ public class Segment {
     protected final List<ExcludedRegion> excludedRegions;
 
     private final int aggregationKeyHashCode;
-    protected final List<StarPredicate> compoundPredicateList;
+    /** Which facts count, apart from the constrained columns. */
+    protected final FactCondition condition;
 
     private final SegmentHeader segmentHeader;
 
@@ -132,7 +133,7 @@ public class Segment {
         RolapStar.Measure baseMeasure,
         StarColumnPredicate[] predicates,
         List<ExcludedRegion> excludedRegions,
-        final List<StarPredicate> compoundPredicateList)
+        FactCondition condition)
     {
         this.id = nextId++;
         this.star = star;
@@ -143,25 +144,12 @@ public class Segment {
         this.aggMeasure = aggMeasure;
         this.predicates = predicates;
         this.excludedRegions = excludedRegions;
-        this.compoundPredicateList = compoundPredicateList;
-        final List<BitKey> compoundPredicateBitKeys =
-            compoundPredicateList == null
-                ? null
-                : new AbstractList<BitKey>() {
-                    public BitKey get(int index) {
-                        return compoundPredicateList.get(index)
-                            .getConstrainedColumnBitKey();
-                    }
-
-                    public int size() {
-                        return compoundPredicateList.size();
-                    }
-                };
+        this.condition = condition;
         this.aggregationKeyHashCode =
             AggregationKey.computeHashCode(
                 constrainedColumnsBitKey,
                 star,
-                compoundPredicateBitKeys);
+                condition);
         this.segmentHeader = SegmentBuilder.toHeader(this);
     }
 
@@ -172,7 +160,7 @@ public class Segment {
         RolapStar.Measure measure,
         StarColumnPredicate[] predicates,
         List<ExcludedRegion> excludedRegions,
-        final List<StarPredicate> compoundPredicateList)
+        FactCondition condition)
     {
         this(
             star,
@@ -181,7 +169,7 @@ public class Segment {
             measure, measure,
             predicates,
             excludedRegions,
-            compoundPredicateList);
+            condition);
     }
 
     public static Segment create(
@@ -192,7 +180,7 @@ public class Segment {
         RolapStar.Measure measure,
         StarColumnPredicate[] predicates,
         List<ExcludedRegion> excludedRegions,
-        final List<StarPredicate> compoundPredicateList)
+        FactCondition condition)
     {
         if (starConverter != null) {
             return new Segment(
@@ -204,7 +192,7 @@ public class Segment {
                 starConverter.convertMeasure(measure),
                 predicates,
                 Collections.<ExcludedRegion>emptyList(),
-                starConverter.convertPredicateList(compoundPredicateList));
+                starConverter.convertCondition(condition));
         } else {
             return new Segment(
                 star,
@@ -213,7 +201,7 @@ public class Segment {
                 measure,
                 predicates,
                 excludedRegions,
-                compoundPredicateList);
+                condition);
         }
     }
 
@@ -232,10 +220,10 @@ public class Segment {
     }
 
     /**
-     * Returns the list of compound predicates.
+     * Returns which facts count, apart from the constrained columns.
      */
-    public List<StarPredicate> getCompoundPredicateList() {
-        return compoundPredicateList;
+    public FactCondition getCondition() {
+        return condition;
     }
 
     /**
@@ -369,9 +357,7 @@ public class Segment {
             constrainedColumnsBitKey.equals(
                 aggKey.getConstrainedColumnsBitKey())
             && star.equals(aggKey.getStar())
-            && AggregationKey.equal(
-                compoundPredicateList,
-                aggKey.compoundPredicateList);
+            && condition.equals(aggKey.getCondition());
     }
 
     /**

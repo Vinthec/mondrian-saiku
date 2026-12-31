@@ -50,26 +50,12 @@ public final class CalcitePlannerCache {
         new ConcurrentHashMap<>();
 
     /**
-     * JDBC identities whose product has no Calcite dialect mapping. Callers
-     * are expected to fall back to the legacy SQL builder for these.
+     * JDBC identities whose product has no Calcite dialect mapping.
      * Caching here means the {@link DatabaseMetaData#getDatabaseProductName()}
      * probe runs at most once per identity even when the lookup miss path is
      * the steady state.
      */
     private static final Set<Key> UNSUPPORTED =
-        ConcurrentHashMap.newKeySet();
-
-    /**
-     * JDBC identities for which the latest {@link CalciteMondrianSchema}
-     * build raised {@link CalciteMondrianSchema.JdbcSchemaNotReadyException}.
-     * Tracked only to suppress duplicate WARN lines while the underlying
-     * backing store is still initialising — the key is dropped on the first
-     * successful build. Unlike {@link #UNSUPPORTED} entries, these are
-     * <em>not</em> sticky: every miss retries the build until it succeeds
-     * (or the database keeps returning empty metadata forever, in which
-     * case one WARN line per JVM lifetime is acceptable noise).
-     */
-    private static final Set<Key> NOT_READY_WARNED =
         ConcurrentHashMap.newKeySet();
 
     private CalcitePlannerCache() {
@@ -79,6 +65,10 @@ public final class CalcitePlannerCache {
     /**
      * Returns a planner for {@code ds}, building (and caching) one if this
      * is the first call for a given JDBC identity.
+     *
+     * @return Planner, or null if there is no dialect for the database
+     * @throws CalciteMondrianSchema.JdbcSchemaNotReadyException if the tables
+     *   of the database can not be read
      */
     public static CalciteSqlPlanner plannerFor(DataSource ds) {
         return plannerFor(ds, null);
@@ -148,31 +138,12 @@ public final class CalcitePlannerCache {
             }
             // Race-tolerant: putIfAbsent picks a winner if two threads
             // hit this branch simultaneously for the same key.
-            CalciteSqlPlanner built;
-            try {
-                built = build(ds, rolapSchema, dialect, virtuals);
-            } catch (CalciteMondrianSchema.JdbcSchemaNotReadyException re) {
-                // Backing JDBC source not yet ready (H2 .mv.db lazy load,
-                // pool warmup race). Do NOT cache and do NOT mark as
-                // UNSUPPORTED — the next call should retry. See issue #30.
-                if (NOT_READY_WARNED.add(key)) {
-                    String msg =
-                        "[calcite-cache] JdbcSchema not ready for " + key
-                        + " — falling back to legacy SQL builder for "
-                        + "this call. Will retry on next request. "
-                        + "Details: " + re.getMessage();
-                    LOGGER.warn(msg);
-                    if (diag) {
-                        System.err.println(msg);
-                    }
-                }
-                return null;
-            }
+            // If the database is not ready, this fails, nothing is cached,
+            // and the next call tries again. See issue #30.
+            final CalciteSqlPlanner built =
+                build(ds, rolapSchema, dialect, virtuals);
             CalciteSqlPlanner prior = CACHE.putIfAbsent(key, built);
             planner = prior != null ? prior : built;
-            // First successful build for this key — silence any future
-            // not-ready warnings (the cache will be hit from here on).
-            NOT_READY_WARNED.remove(key);
         }
         // Late-bind the registry if the first caller didn't have a
         // RolapSchema (e.g. SqlStatisticsProvider's cardinality probe
@@ -257,7 +228,6 @@ public final class CalcitePlannerCache {
     public static void clear() {
         CACHE.clear();
         UNSUPPORTED.clear();
-        NOT_READY_WARNED.clear();
     }
 
     /** Test seam: how many planners are currently cached. */

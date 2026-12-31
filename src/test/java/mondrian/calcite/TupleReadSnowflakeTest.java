@@ -103,9 +103,9 @@ public class TupleReadSnowflakeTest {
         assertEquals("joined dim table is product",
             "product", j.dimTable);
         assertEquals("FK column on leaf is product_class_id",
-            "product_class_id", j.factKey);
+            "product_class_id", j.leftKeys.get(0).name);
         assertEquals("PK column on product is product_class_id",
-            "product_class_id", j.dimKey);
+            "product_class_id", j.dimKeys.get(0).name);
         assertEquals("INNER join",
             PlannerRequest.JoinKind.INNER, j.kind);
         assertNull(

@@ -40,6 +40,10 @@ class RolapEvaluatorRoot {
     private final Date queryStartTime;
     final Dialect dialect;
 
+    /** What makes the value of a list that {@link AggregatedSet} has met. */
+    final Map<List<?>, AggregatedSet.Parts> aggregatedParts =
+        new HashMap<List<?>, AggregatedSet.Parts>();
+
     /**
      * Default members of each hierarchy, from the schema reader's
      * perspective. Finding the default member is moderately expensive, but

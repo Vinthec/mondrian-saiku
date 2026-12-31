@@ -54,6 +54,13 @@ public class RolapGalaxy {
     private final BitKey nonAdditiveMeasuresBitKey;
 
     /**
+     * Bit-key of measures whose values make no value of several rows, whatever
+     * the columns are that are aggregated away: an average of averages is not
+     * the average.
+     */
+    private final BitKey singleRowMeasuresBitKey;
+
+    /**
      * For each non-additive measure, the global ordinals of columns to which
      * the measure can safely be rolled up.
      *
@@ -129,6 +136,7 @@ public class RolapGalaxy {
         final int columnCount = columnMap.size();
         prototypeBitKey = BitKey.Factory.makeBitKey(columnCount);
         nonAdditiveMeasuresBitKey = prototypeBitKey.emptyCopy();
+        singleRowMeasuresBitKey = prototypeBitKey.emptyCopy();
         for (StarInfo starInfo : starMap.values()) {
             starInfo.init(this);
         }
@@ -154,6 +162,8 @@ public class RolapGalaxy {
      *
      * @param star Star
      * @param levelBitKey Set of levels
+     * @param conditionColumns Columns by which facts are chosen; they are
+     *   needed, but aggregated away
      * @param measureBitKey Set of measures
      * @param rollupOut Out parameter, is set to true if the aggregate is not
      *   an exact match
@@ -162,6 +172,7 @@ public class RolapGalaxy {
     public RolapMeasureGroup findAgg(
         RolapStar star,
         final BitKey levelBitKey,
+        final Collection<RolapStar.Column> conditionColumns,
         final BitKey measureBitKey,
         boolean[] rollupOut)
     {
@@ -179,6 +190,11 @@ public class RolapGalaxy {
         // REVIEW: Maybe union into one bitKey?
         final BitKey measuresGlobalBitKey = toGlobal(measureBitKey, starInfo);
         final BitKey levelsGlobalBitKey = toGlobal(levelBitKey, starInfo);
+        final BitKey neededGlobalBitKey = levelsGlobalBitKey.copy();
+        for (RolapStar.Column column : conditionColumns) {
+            neededGlobalBitKey.set(
+                starInfo.globalOrdinals.get(column.getBitPosition()));
+        }
 
         // Find the smallest agg/fact table that contains all required measures
         // at sufficient granularity. Since the array is sorted, it will be the
@@ -188,7 +204,7 @@ public class RolapGalaxy {
             if (starInfo1.measuresGlobalBitKey.isSuperSetOf(
                     measuresGlobalBitKey)
                 && starInfo1.levelsGlobalBitKey.isSuperSetOf(
-                    levelsGlobalBitKey))
+                    neededGlobalBitKey))
             {
                 betterStarInfo = starInfo1;
                 break;
@@ -206,6 +222,11 @@ public class RolapGalaxy {
             rollupOut[0] =
             !betterStarInfo.star.areRowsUnique()
             || !betterStarInfo.levelsGlobalBitKey.equals(levelsGlobalBitKey);
+
+        if (rollup && measuresGlobalBitKey.intersects(singleRowMeasuresBitKey))
+        {
+            return null;
+        }
 
         if (rollup
             && measuresGlobalBitKey.intersects(nonAdditiveMeasuresBitKey))
@@ -417,6 +438,11 @@ public class RolapGalaxy {
                     measuresGlobalBitKey.set(globalOrdinal);
                     final RolapStar.Measure measure =
                         (RolapStar.Measure) column;
+                    if (measure.getAggregator() == RolapAggregator.Avg
+                        || !measure.getAggregator().isRollupable())
+                    {
+                        galaxy.singleRowMeasuresBitKey.set(globalOrdinal);
+                    }
                     if (measure.getAggregator().isDistinct()) {
                         galaxy.nonAdditiveMeasuresBitKey.set(globalOrdinal);
 

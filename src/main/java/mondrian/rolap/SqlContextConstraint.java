@@ -151,8 +151,7 @@ public class SqlContextConstraint
      * non-natively through the fail-closed Calcite segment-load path, which DOES
      * enforce the predicate.
      *
-     * <p>Mirrors {@code CalcitePlannerAdapters.isPredicateSecuredLoad}: the
-     * touched-measure-group key is {@code cubeName + '.' + measureGroupName},
+     * <p>The touched-measure-group key is {@code cubeName + '.' + measureGroupName},
      * matching {@code RolapSchemaLoader.predicateGrantKey}.
      *
      * <p>Conservative when the touched measure groups cannot be enumerated

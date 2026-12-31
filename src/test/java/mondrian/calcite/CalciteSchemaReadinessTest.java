@@ -21,7 +21,6 @@ import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.fail;
 
 /**
@@ -42,10 +41,9 @@ import static org.junit.Assert.fail;
  *       looks unusable (empty table list, or sampled user tables report
  *       zero columns).</li>
  *   <li>{@link CalcitePlannerCache} catches that exception, declines to
- *       cache, and returns {@code null} so callers fall back to the
- *       legacy SQL builder for <em>that call only</em>. Subsequent calls
- *       retry the build — by which point the underlying database is
- *       usually ready.</li>
+ *       cache, and lets it through: <em>that call</em> fails and says why.
+ *       Subsequent calls retry the build — by which point the underlying
+ *       database is usually ready.</li>
  * </ol>
  *
  * <p>These tests reproduce the empty-schema window with a HSQLDB
@@ -117,8 +115,8 @@ public class CalciteSchemaReadinessTest {
     /**
      * Planner cache integration — the fix's whole point:
      * <ol>
-     *   <li>First {@code plannerFor(ds)} against empty DB → returns
-     *       {@code null} (transient "not ready"). MUST NOT cache.</li>
+     *   <li>First {@code plannerFor(ds)} against empty DB → fails
+     *       (transient "not ready"). MUST NOT cache.</li>
      *   <li>Create the user table.</li>
      *   <li>Second {@code plannerFor(ds)} → builds a fresh planner
      *       reflecting the now-populated schema, caches it.</li>
@@ -128,13 +126,14 @@ public class CalciteSchemaReadinessTest {
     public void plannerCacheRetriesAfterNotReady() throws SQLException {
         CalcitePlannerCache.clear();
 
-        // Initial state: no tables → must return null, no cache entry.
+        // Initial state: no tables → must fail, no cache entry.
         DataSource ds = ds();
-        CalciteSqlPlanner first = CalcitePlannerCache.plannerFor(ds);
-        assertNull(
-            "first call against empty DB should return null (transient "
-            + "not-ready) — got " + first,
-            first);
+        try {
+            CalcitePlannerCache.plannerFor(ds);
+            fail("first call against empty DB should fail");
+        } catch (CalciteMondrianSchema.JdbcSchemaNotReadyException expected) {
+            // ok
+        }
         assertEquals(
             "no planner should be cached after a not-ready failure",
             0, CalcitePlannerCache.size());

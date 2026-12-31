@@ -9,6 +9,8 @@
 */
 package mondrian.calcite;
 
+import mondrian.rolap.agg.FactCondition;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -147,6 +149,10 @@ public final class MvMatcher {
         if (req.universalFalse) {
             return false;
         }
+        if (req.condition != FactCondition.ALL) {
+            // An aggregate table that has its columns is found before.
+            return false;
+        }
         // All measures must be additively rolluppable.
         for (PlannerRequest.Measure m : req.measures) {
             if (m.distinct) {
@@ -165,6 +171,29 @@ public final class MvMatcher {
         return true;
     }
 
+    /** Whether a request groups by, joins by, or aggregates, more than plain
+     *  columns. */
+    private static boolean hasExpression(PlannerRequest req) {
+        for (PlannerRequest.Column column : req.groupBy) {
+            if (column.expr != null) {
+                return true;
+            }
+        }
+        for (PlannerRequest.Measure measure : req.measures) {
+            if (measure.column.expr != null) {
+                return true;
+            }
+        }
+        for (PlannerRequest.Join join : req.joins) {
+            for (PlannerRequest.Column column : join.leftKeys) {
+                if (column.expr != null) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /**
      * Attempt to rewrite {@code req} against shape {@code s}; return
      * the rewritten request on success, or {@code null} if the shape
@@ -173,7 +202,9 @@ public final class MvMatcher {
     static PlannerRequest tryMatch(
         PlannerRequest req, MvRegistry.ShapeSpec s)
     {
-        if (!s.factTable.equals(req.factTable)) {
+        if (!s.factTable.equals(req.factTable)
+            || hasExpression(req))
+        {
             return null;
         }
 

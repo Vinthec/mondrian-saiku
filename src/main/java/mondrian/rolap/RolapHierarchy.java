@@ -256,55 +256,6 @@ public class RolapHierarchy extends HierarchyBase {
     }
 
     /**
-     * Goes recursively down a hierarchy and builds a list of the
-     * members that should be constrained on because of access controls.
-     * It isn't sufficient to constrain on the current level in the
-     * evaluator because the actual constraint could be even more limited
-     * <p>Example. If we only give access to Seattle but the query is on
-     * the country level, we have to constrain at the city level, not state,
-     * or else all the values of all cities in the state will be returned.
-     */
-    protected List<Member> getLowestMembersForAccess(
-        Evaluator evaluator,
-        HierarchyAccess hAccess,
-        List<Member> currentList)
-    {
-        if (currentList == null) {
-            currentList =
-                FunUtil.getNonEmptyMemberChildren(
-                    evaluator,
-                    ((RolapEvaluator) evaluator)
-                        .getExpanding());
-        }
-        boolean goesLower = false;
-        for (Member member : currentList) {
-            if (hAccess.getAccess(member) != Access.ALL) {
-                goesLower = true;
-                break;
-            }
-        }
-        if (goesLower) {
-            // We still have to go one more level down.
-            List<Member> newList = new ArrayList<Member>();
-            for (Member member : currentList) {
-                int savepoint = evaluator.savepoint();
-                try {
-                    evaluator.setContext(member);
-                    newList.addAll(
-                        FunUtil.getNonEmptyMemberChildren(
-                            evaluator,
-                            member));
-                } finally {
-                    evaluator.restore(savepoint);
-                }
-            }
-            // Now pass it recursively to this method.
-            return getLowestMembersForAccess(evaluator, hAccess, newList);
-        }
-        return currentList;
-    }
-
-    /**
      * A hierarchy is ragged if it contains one or more levels with hidden
      * members.
      */
@@ -432,23 +383,73 @@ public class RolapHierarchy extends HierarchyBase {
 
     /**
      * Substitute for a member in a hierarchy whose rollup policy is 'partial'
-     * or 'hidden'. The member is calculated using an expression which
-     * aggregates only visible descendants.
+     * or 'hidden', if the role does not see all of it. If the policy is
+     * 'partial', the member is the total of its visible children, as
+     * {@link FactGroup} tells. If it is 'hidden', it is empty.
      *
      * @see mondrian.olap.Role.RollupPolicy
      */
     public static class LimitedRollupMember extends DelegatingRolapMember {
         public final RolapMember member;
+        private final boolean hidden;
         private final Exp exp;
 
-        LimitedRollupMember(
-            RolapMember member,
-            Exp exp)
-        {
+        LimitedRollupMember(RolapMember member, boolean hidden) {
             super(member);
             assert !(member instanceof LimitedRollupMember);
             this.member = member;
-            this.exp = exp;
+            this.hidden = hidden;
+            this.exp = createExpression();
+        }
+
+        private Exp createExpression() {
+            final NumericType type = new NumericType();
+            final Calc calc =
+                hidden
+                    ? new ConstantCalc(type, null)
+                    : new AggregateFunDef.AggregateCalc(
+                        new DummyExp(type), new SelfCalc());
+            return new ResolvedFunCall(
+                new FunDefBase("$x", "x", "In") {
+                    public Calc compileCall(
+                        ResolvedFunCall call, ExpCompiler compiler)
+                    {
+                        return calc;
+                    }
+
+                    public void unparse(Exp[] args, PrintWriter pw) {
+                        pw.print("$RollupAccessibleChildren()");
+                    }
+                },
+                new Exp[0],
+                type);
+        }
+
+        /** Expression for the set of this member only. */
+        private class SelfCalc extends AbstractListCalc {
+            SelfCalc() {
+                super(
+                    new DummyExp(
+                        new SetType(
+                            mondrian.olap.type.MemberType.forHierarchy(
+                                member.getHierarchy()))),
+                    new Calc[0]);
+            }
+
+            public TupleList evaluateList(Evaluator evaluator) {
+                return new UnaryTupleList(
+                    Collections.<Member>singletonList(
+                        LimitedRollupMember.this));
+            }
+
+            public boolean dependsOn(Hierarchy hierarchy) {
+                return true;
+            }
+        }
+
+        /** Returns whether the total is not told. */
+        boolean isTotalHidden() {
+            return hidden;
         }
 
         public boolean equals(Object o) {
@@ -497,7 +498,6 @@ public class RolapHierarchy extends HierarchyBase {
         extends SubstitutingMemberReader
     {
         private final Role.HierarchyAccess hierarchyAccess;
-        private final Exp exp;
 
         /**
          * Creates a LimitedRollupSubstitutingMemberReader.
@@ -505,19 +505,16 @@ public class RolapHierarchy extends HierarchyBase {
          * @param memberReader Underlying member reader
          * @param role Role to enforce
          * @param hierarchyAccess Access this role has to the hierarchy
-         * @param exp Expression for hidden member
          */
         public LimitedRollupSubstitutingMemberReader(
             MemberReader memberReader,
             Role role,
-            Role.HierarchyAccess hierarchyAccess,
-            Exp exp)
+            Role.HierarchyAccess hierarchyAccess)
         {
             super(
                 new RestrictedMemberReader(
                     memberReader, role));
             this.hierarchyAccess = hierarchyAccess;
-            this.exp = exp;
         }
 
         @Override
@@ -526,22 +523,26 @@ public class RolapHierarchy extends HierarchyBase {
                 return null;
             }
             if (member instanceof MultiCardinalityDefaultMember) {
-                return new LimitedRollupMember(
-                    member.getParentMember(),
-                    exp);
+                return limit(member.getParentMember());
             }
             if (hierarchyAccess.getAccess(member) == Access.CUSTOM
                 || hierarchyAccess.hasInaccessibleDescendants(member))
             {
                 // Member is visible, but at least one of its
                 // descendants is not.
-                return new LimitedRollupMember(member, exp);
+                return limit(member);
             } else {
                 // No need to substitute. Member and all of its
                 // descendants are accessible. Total for member
                 // is same as for FULL policy.
                 return member;
             }
+        }
+
+        private LimitedRollupMember limit(RolapMember member) {
+            return new LimitedRollupMember(
+                member,
+                hierarchyAccess.getRollupPolicy() == Role.RollupPolicy.HIDDEN);
         }
 
         @Override
@@ -551,23 +552,6 @@ public class RolapHierarchy extends HierarchyBase {
             } else {
                 return member;
             }
-        }
-    }
-
-    /**
-     * Compiled expression that computes rollup over a set of visible children.
-     * The {@code listCalc} expression determines that list of children.
-     */
-    static class LimitedRollupAggregateCalc
-        extends AggregateFunDef.AggregateCalc
-    {
-        public LimitedRollupAggregateCalc(
-            Type returnType,
-            ListCalc listCalc)
-        {
-            super(
-                new DummyExp(returnType),
-                listCalc);
         }
     }
 

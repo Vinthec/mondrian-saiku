@@ -64,17 +64,17 @@ public class RolapProfilingEvaluator extends RolapEvaluator {
     private RolapProfilingEvaluator(
         RolapEvaluatorRoot root,
         RolapProfilingEvaluator evaluator,
-        List<List<Member>> aggregationList)
+        FactGroup factGroup)
     {
         super(
             root,
             evaluator,
-            aggregationList);
+            factGroup);
     }
 
     @Override
-    protected RolapEvaluator _push(List<List<Member>> aggregationList) {
-        return new RolapProfilingEvaluator(root, this, aggregationList);
+    protected RolapEvaluator _push(FactGroup factGroup) {
+        return new RolapProfilingEvaluator(root, this, factGroup);
     }
 
     /**

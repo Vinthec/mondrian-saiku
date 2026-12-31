@@ -33,8 +33,8 @@ All flags are `-D` system properties; defaults are production-safe.
 
 | Flag | Default | What it does |
 |---|---|---|
-| `mondrian.backend` | `calcite` | Pick the SQL emitter. Set to `legacy` to route through the original Mondrian SQL builder — useful as a kill switch while shadow-evaluating the new path. |
-| `mondrian.calcite.strict` | `true` | When a Calcite translator gap is hit (an MDX shape the new translator doesn't cover yet), rethrow the failure instead of silently falling back to the legacy SQL builder. Set to `false` to revert to silent fallback for any deployment that still needs it. Strict mode is what gives the "Calcite path is the correctness path" guarantee — every silent passthrough that previously masked a result-divergence bug now surfaces in CI. |
+| `mondrian.backend` | `calcite` | Pick the SQL emitter for lists of members. Set to `legacy` to route them through the original Mondrian SQL builder. The values of cells are always read with Calcite. |
+| `mondrian.calcite.strict` | `true` | When a Calcite translator gap is hit (an MDX shape the new translator doesn't cover yet), rethrow the failure instead of silently falling back to the legacy SQL builder. The values of cells never fall back. Set to `false` to revert to silent fallback for any deployment that still needs it. Strict mode is what gives the "Calcite path is the correctness path" guarantee — every silent passthrough that previously masked a result-divergence bug now surfaces in CI. |
 | `mondrian.calcite.mvMatch` | `true` | Hand-rolled MV matcher that rewrites segment-load requests onto declared aggregate tables when the query shape matches. Runs even when Mondrian's `UseAggregates` is off — this is the main "aggregates just work" win. |
 | `mondrian.calcite.volcano` | `true` | Use Calcite's `VolcanoPlanner` to apply a curated rule set during SQL generation. When false, falls back to the `HepPlanner`-only path. |
 | `mondrian.calcite.calcConsume` | `false` | **Experimental.** When on, arithmetic calc members (e.g. `SUM(x) / SUM(y)`) are emitted as SQL expressions in the SELECT list instead of being recomputed in Java. Off by default because the SegmentLoader path that consumes the computed column is still behind a profiler-required investigation — see "Known issues" below. |
@@ -50,7 +50,7 @@ mvn test
 # equivalent:
 mvn test -Dmondrian.backend=calcite -Dmondrian.calcite.strict=true
 
-# Legacy SQL builder, no Calcite:
+# Legacy SQL builder for lists of members:
 mvn test -Dmondrian.backend=legacy
 
 # Calcite engaged but with old silent-fallback behaviour (not recommended;

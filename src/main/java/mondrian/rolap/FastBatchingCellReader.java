@@ -461,9 +461,7 @@ class BatchLoader {
         // SegmentBuilder.toHeader.
         final List<String> compoundPredicates =
             mondrian.rolap.agg.SegmentCacheManager.withPredicateSecurityKey(
-                AggregationKey.getCompoundPredicateStringList(
-                    key.getStar(),
-                    key.getCompoundPredicateList()),
+                key.getCondition().toHeader(),
                 request.getMeasure(),
                 key.getStar());
 
@@ -789,7 +787,7 @@ class BatchLoader {
             getSegmentLoader().load(
                 cellRequestCount,
                 batchCollector.getGroupingSets(),
-                detailedBatch.batchKey.getCompoundPredicateList(),
+                detailedBatch.batchKey.getCondition(),
                 segmentFutures);
         }
 
@@ -1239,74 +1237,19 @@ class BatchLoader {
          * <li>columns list is super set of other batch's constraint columns;
          *     and
          * <li>both have same Fact Table; and
+         * <li>the same facts count for both; and
          * <li>matching columns of this and other batch has the same value; and
          * <li>non matching columns of this batch have ALL VALUES
          * </ul>
          */
         boolean canBatch(Batch other) {
             return hasOverlappingBitKeys(other)
-                && constraintsMatch(other)
+                && batchKey.getCondition().equals(other.batchKey.getCondition())
+                && haveSameValues(other)
                 && hasSameMeasureList(other)
                 && !hasDistinctCountMeasure()
                 && !other.hasDistinctCountMeasure()
                 && haveSameStarAndAggregation(other);
-        }
-
-        /**
-         * Returns whether the constraints on this Batch subsume the constraints
-         * on another Batch and therefore the other Batch can be subsumed into
-         * this one for GROUPING SETS purposes. Not symmetric.
-         *
-         * @param other Other batch
-         * @return Whether other batch can be subsumed into this one
-         */
-        private boolean constraintsMatch(Batch other) {
-            if (areBothDistinctCountBatches(other)) {
-                if (getConstrainedColumnsBitKey().equals(
-                        other.getConstrainedColumnsBitKey()))
-                {
-                    return hasSameCompoundPredicate(other)
-                        && haveSameValues(other);
-                } else {
-                    return hasSameCompoundPredicate(other)
-                        || (other.batchKey.getCompoundPredicateList().isEmpty()
-                            || equalConstraint(
-                                batchKey.getCompoundPredicateList(),
-                                other.batchKey.getCompoundPredicateList()))
-                        && haveSameValues(other);
-                }
-            } else {
-                return haveSameValues(other);
-            }
-        }
-
-        private boolean equalConstraint(
-            List<StarPredicate> predList1,
-            List<StarPredicate> predList2)
-        {
-            if (predList1.size() != predList2.size()) {
-                return false;
-            }
-            for (int i = 0; i < predList1.size(); i++) {
-                StarPredicate pred1 = predList1.get(i);
-                StarPredicate pred2 = predList2.get(i);
-                if (!pred1.equalConstraint(pred2)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        private boolean areBothDistinctCountBatches(Batch other) {
-            return this.hasDistinctCountMeasure()
-                && !this.hasNormalMeasures()
-                && other.hasDistinctCountMeasure()
-                && !other.hasNormalMeasures();
-        }
-
-        private boolean hasNormalMeasures() {
-            return getDistinctMeasureCount(measuresList)
-                !=  measuresList.size();
         }
 
         private boolean hasSameMeasureList(Batch other) {
@@ -1321,46 +1264,6 @@ class BatchLoader {
 
         boolean hasDistinctCountMeasure() {
             return getDistinctMeasureCount(measuresList) > 0;
-        }
-
-        boolean hasSameCompoundPredicate(Batch other) {
-            final StarPredicate starPredicate = compoundPredicate();
-            final StarPredicate otherStarPredicate = other.compoundPredicate();
-            if (starPredicate == null && otherStarPredicate == null) {
-                return true;
-            } else if (starPredicate != null && otherStarPredicate != null) {
-                return starPredicate.equalConstraint(otherStarPredicate);
-            }
-            return false;
-        }
-
-        private StarPredicate compoundPredicate() {
-            StarPredicate predicate = null;
-            for (Set<StarColumnPredicate> valueSet : valueSets) {
-                StarPredicate orPredicate = null;
-                for (StarColumnPredicate starColumnPredicate : valueSet) {
-                    if (orPredicate == null) {
-                        orPredicate = starColumnPredicate;
-                    } else {
-                        orPredicate = orPredicate.or(starColumnPredicate);
-                    }
-                }
-                if (predicate == null) {
-                    predicate = orPredicate;
-                } else {
-                    predicate = predicate.and(orPredicate);
-                }
-            }
-            for (StarPredicate starPredicate
-                : batchKey.getCompoundPredicateList())
-            {
-                if (predicate == null) {
-                    predicate = starPredicate;
-                } else {
-                    predicate = predicate.and(starPredicate);
-                }
-            }
-            return predicate;
         }
 
         boolean haveSameStarAndAggregation(Batch other) {
@@ -1452,14 +1355,15 @@ class BatchLoader {
          * @return Rolled up batch, or null if roll up is not possible
          */
         public Batch pullUp(RolapGalaxy galaxy) {
-            if (!batchKey.getCompoundPredicateList().isEmpty()) {
-                return null;
-            }
             final RolapStar star = getStar();
+            final Set<RolapStar.Column> conditionColumns =
+                new HashSet<RolapStar.Column>();
+            batchKey.getCondition().collectColumns(conditionColumns);
             final RolapMeasureGroup aggMeasureGroup =
                 galaxy.findAgg(
                     star,
                     getConstrainedColumnsBitKey(),
+                    conditionColumns,
                     getMeasureBitKey(),
                     new boolean[]{false});
             if (aggMeasureGroup == null) {
@@ -1498,7 +1402,8 @@ class BatchLoader {
                     new AggregationKey(
                         newBitKey,
                         newStar,
-                        Collections.<StarPredicate>emptyList()));
+                        reverseConverter.convertCondition(
+                            batchKey.getCondition())));
             for (RolapStar.Measure measure : measuresList) {
                 newBatch.measuresList.add(
                     (RolapStar.Measure)
@@ -1584,17 +1489,8 @@ class BatchLoader {
             return toPredicates;
         }
 
-        public List<StarPredicate> convertPredicateList(
-            final List<StarPredicate> predicateList)
-        {
-            return new AbstractList<StarPredicate>() {
-                public StarPredicate get(int index) {
-                    return convertPredicate(predicateList.get(index));
-                }
-                public int size() {
-                    return predicateList.size();
-                }
-            };
+        public FactCondition convertCondition(FactCondition condition) {
+            return condition.convert(this::convertColumn);
         }
 
         public Set<StarColumnPredicate>[] convertPredicateSets(

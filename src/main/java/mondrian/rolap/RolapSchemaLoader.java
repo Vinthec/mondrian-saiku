@@ -11,7 +11,6 @@ package mondrian.rolap;
 
 import mondrian.calc.*;
 import mondrian.calc.impl.*;
-import mondrian.mdx.ResolvedFunCall;
 import mondrian.olap.*;
 import mondrian.olap.Cube;
 import mondrian.olap.Dimension;
@@ -6175,82 +6174,14 @@ public class RolapSchemaLoader {
                 role.getAccessDetails(hierarchy);
             final Role.RollupPolicy rollupPolicy =
                 hierarchyAccess.getRollupPolicy();
-            final NumericType returnType = new NumericType();
             switch (rollupPolicy) {
             case FULL:
                 return new RestrictedMemberReader(
                     hierarchy.getMemberReader(), role);
             case PARTIAL:
-                Type memberType1 =
-                    new MemberType(
-                        hierarchy.getDimension(), hierarchy,
-                        null,
-                        null);
-                SetType setType = new SetType(memberType1);
-                ListCalc listCalc =
-                    new AbstractListCalc(
-                        new DummyExp(setType), new Calc[0])
-                    {
-                        public TupleList evaluateList(
-                            Evaluator evaluator)
-                        {
-                            return
-                                new UnaryTupleList(
-                                    hierarchy.getLowestMembersForAccess(
-                                        evaluator, hierarchyAccess, null));
-                        }
-
-                        public boolean dependsOn(Hierarchy hierarchy) {
-                            return true;
-                        }
-                    };
-                final Calc partialCalc =
-                    new RolapHierarchy.LimitedRollupAggregateCalc(
-                        returnType, listCalc);
-
-                final Exp partialExp =
-                    new ResolvedFunCall(
-                        new FunDefBase("$x", "x", "In") {
-                            public Calc compileCall(
-                                ResolvedFunCall call,
-                                ExpCompiler compiler)
-                            {
-                                return partialCalc;
-                            }
-
-                            public void unparse(Exp[] args, PrintWriter pw) {
-                                pw.print("$RollupAccessibleChildren()");
-                            }
-                        },
-                        new Exp[0],
-                        returnType);
-                return new RolapHierarchy.LimitedRollupSubstitutingMemberReader(
-                    hierarchy.getMemberReader(),
-                    role,
-                    hierarchyAccess,
-                    partialExp);
-
             case HIDDEN:
-                Exp hiddenExp =
-                    new ResolvedFunCall(
-                        new FunDefBase("$x", "x", "In") {
-                            public Calc compileCall(
-                                ResolvedFunCall call, ExpCompiler compiler)
-                            {
-                                return new ConstantCalc(returnType, null);
-                            }
-
-                            public void unparse(Exp[] args, PrintWriter pw) {
-                                pw.print("$RollupAccessibleChildren()");
-                            }
-                        },
-                        new Exp[0],
-                        returnType);
                 return new RolapHierarchy.LimitedRollupSubstitutingMemberReader(
-                    hierarchy.getMemberReader(),
-                    role,
-                    hierarchyAccess,
-                    hiddenExp);
+                    hierarchy.getMemberReader(), role, hierarchyAccess);
 
             default:
                 throw Util.unexpected(rollupPolicy);

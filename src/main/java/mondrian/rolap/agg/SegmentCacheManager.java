@@ -1456,9 +1456,7 @@ public class SegmentCacheManager {
                         // cache lookup for one user's bound value never matches
                         // another user's (or an unsecured) cached segment.
                         withPredicateSecurityKey(
-                            AggregationKey.getCompoundPredicateStringList(
-                                star,
-                                key.getCompoundPredicateList()),
+                            key.getCondition().toHeader(),
                             measure, star));
 
             final Map<SegmentHeader, Future<SegmentBody>> headerMap =

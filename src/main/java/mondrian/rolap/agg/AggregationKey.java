@@ -14,8 +14,6 @@ import mondrian.olap.Util;
 import mondrian.rolap.*;
 import mondrian.rolap.sql.SqlQuery;
 
-import java.util.*;
-
 /**
  * Column context that an Aggregation is computed for.
  *
@@ -39,23 +37,14 @@ public class AggregationKey
     /**
      * This is needed because for a Virtual Cube: two CellRequests
      * could have the same BitKey but have different underlying
-     * base cubes. Without this, one get the result in the
-     * SegmentArrayQuerySpec addMeasure Util.assertTrue being
-     * triggered (which is what happened).
+     * base cubes.
      */
     private final RolapStar star;
 
     private final BitKey constrainedColumnsBitKey;
 
-    /**
-     * List of StarPredicate (representing the predicate
-     * defining the compound member).
-     *
-     * <p>In sorted order of BitKey. This ensures that the map is deterministic
-     * (otherwise different runs generate SQL statements in different orders),
-     * and speeds up comparison.
-     */
-    final List<StarPredicate> compoundPredicateList;
+    /** Which facts count, apart from the constrained columns. */
+    private final FactCondition condition;
 
     private int hashCode;
 
@@ -65,11 +54,11 @@ public class AggregationKey
     public AggregationKey(
         BitKey constrainedColumnsBitKey,
         RolapStar star,
-        List<StarPredicate> compoundPredicateList)
+        FactCondition condition)
     {
         this.constrainedColumnsBitKey = constrainedColumnsBitKey;
         this.star = star;
-        this.compoundPredicateList = compoundPredicateList;
+        this.condition = condition;
     }
 
     /**
@@ -78,49 +67,28 @@ public class AggregationKey
      * @param request Cell request
      */
     public static AggregationKey create(CellRequest request) {
-        Map<BitKey, StarPredicate> compoundPredicateMap =
-            request.getCompoundPredicateMap();
         return new AggregationKey(
             request.getConstrainedColumnsBitKey(),
             request.getMeasure().getStar(),
-            compoundPredicateMap == null
-                ? Collections.<StarPredicate>emptyList()
-                : new ArrayList<StarPredicate>(compoundPredicateMap.values()));
-    }
-
-    public final int computeHashCode() {
-        return computeHashCode(
-            constrainedColumnsBitKey,
-            star,
-            compoundPredicateList == null
-                ? null
-                : new AbstractList<BitKey>() {
-                    public BitKey get(int index) {
-                        return compoundPredicateList.get(index)
-                            .getConstrainedColumnBitKey();
-                    }
-
-                    public int size() {
-                        return compoundPredicateList.size();
-                    }
-                });
+            request.getCondition());
     }
 
     public static int computeHashCode(
         BitKey constrainedColumnsBitKey,
         RolapStar star,
-        Collection<BitKey> compoundPredicateBitKeys)
+        FactCondition condition)
     {
         int retCode = constrainedColumnsBitKey.hashCode();
         retCode = Util.hash(retCode, star);
-        return Util.hash(retCode, compoundPredicateBitKeys);
+        return Util.hash(retCode, condition);
     }
 
     public int hashCode() {
         if (hashCode == 0) {
             // Compute hash code on first use. It is expensive to compute, and
             // not always required.
-            hashCode = computeHashCode();
+            hashCode =
+                computeHashCode(constrainedColumnsBitKey, star, condition);
         }
         return hashCode;
     }
@@ -132,38 +100,7 @@ public class AggregationKey
         final AggregationKey that = (AggregationKey) other;
         return constrainedColumnsBitKey.equals(that.constrainedColumnsBitKey)
             && star.equals(that.star)
-            && equal(compoundPredicateList, that.compoundPredicateList);
-    }
-
-    /**
-     * Returns whether two lists of compound predicates are equal.
-     *
-     * @param list1 First compound predicate map
-     * @param list2 Second compound predicate map
-     * @return Whether compound predicate maps are equal
-     */
-    static boolean equal(
-        final List<StarPredicate> list1,
-        final List<StarPredicate> list2)
-    {
-        if (list1 == null) {
-            return list2 == null;
-        }
-        if (list2 == null) {
-            return false;
-        }
-        final int size = list1.size();
-        if (size != list2.size()) {
-            return false;
-        }
-        for (int i = 0; i < size; i++) {
-            StarPredicate pred1 = list1.get(i);
-            StarPredicate pred2 = list2.get(i);
-            if (!pred1.equalConstraint(pred2)) {
-                return false;
-            }
-        }
-        return true;
+            && condition.equals(that.condition);
     }
 
     public String toString() {
@@ -171,9 +108,7 @@ public class AggregationKey
             star.getFactTable().getTableName()
             + " " + constrainedColumnsBitKey.toString()
             + "\n"
-            + (compoundPredicateList == null
-                ? "{}"
-                : compoundPredicateList.toString());
+            + condition;
     }
 
     /**
@@ -195,36 +130,10 @@ public class AggregationKey
     }
 
     /**
-     * Returns the list of compound predicates.
-     *
-     * @return list of predicates
+     * Returns which facts count, apart from the constrained columns.
      */
-    public List<StarPredicate> getCompoundPredicateList() {
-        return compoundPredicateList;
-    }
-
-    /**
-     * Returns a list of compound predicates, expressed as SQL strings.
-     *
-     * @param star Star
-     * @param compoundPredicateList Predicate list
-     * @return list of predicate strings
-     */
-    public static List<String> getCompoundPredicateStringList(
-        RolapStar star,
-        List<StarPredicate> compoundPredicateList)
-    {
-        if (compoundPredicateList.isEmpty()) {
-            return Collections.emptyList();
-        }
-        final List<String> cp = new ArrayList<String>();
-        final StringBuilder buf = new StringBuilder();
-        for (StarPredicate compoundPredicate : compoundPredicateList) {
-            buf.setLength(0);
-            compoundPredicate.toSql(star.getSqlQueryDialect(), buf);
-            cp.add(buf.toString());
-        }
-        return cp;
+    public FactCondition getCondition() {
+        return condition;
     }
 }
 

@@ -939,7 +939,11 @@ public class SqlMemberSource
 
         // find the aggregate star using the masks
         return ((RolapCube) evaluator.getCube()).galaxy.findAgg(
-            star, levelBitKey, measureBitKey, new boolean[]{false});
+            star,
+            levelBitKey,
+            Collections.<RolapStar.Column>emptyList(),
+            measureBitKey,
+            new boolean[]{false});
     }
 
     /**

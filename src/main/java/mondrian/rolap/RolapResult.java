@@ -15,7 +15,6 @@ import mondrian.calc.impl.*;
 import mondrian.mdx.*;
 import mondrian.olap.*;
 import mondrian.olap.fun.*;
-import mondrian.olap.fun.VisualTotalsFunDef.VisualTotalMember;
 import mondrian.olap.type.TypeUtil;
 import mondrian.resource.MondrianResource;
 import mondrian.rolap.agg.AggregationManager;
@@ -813,22 +812,6 @@ public class RolapResult extends ResultBase {
             TupleList tupleList = axis.getTupleList();
             Util.discard(tupleList.size()); // force materialize
 
-            for (List<Member> tuple : tupleList) {
-                List<Member> measures =
-                    new ArrayList<Member>(
-                        statement.getQuery().getMeasuresMembers());
-                for (Member measure : measures) {
-                    if (measure instanceof RolapBaseCubeMeasure) {
-                        RolapBaseCubeMeasure baseCubeMeasure =
-                            (RolapBaseCubeMeasure) measure;
-                        if (baseCubeMeasure.getAggregator()
-                            == RolapAggregator.DistinctCount)
-                        {
-                            processDistinctMeasureExpr(tuple);
-                        }
-                    }
-                }
-            }
             int tupleIndex = 0;
             for (final List<Member> tuple : tupleList) {
                 point.setAxis(axisOrdinal, tupleIndex);
@@ -842,97 +825,6 @@ public class RolapResult extends ResultBase {
                 }
                 tupleIndex++;
             }
-        }
-    }
-
-    /**
-     * Distinct counts are aggregated separately from other measures.
-     * We need to apply filters to each level in the query.
-     *
-     * <p>Replace VisualTotalMember expressions with new expressions
-     * where all leaf level members are included.</p>
-     *
-     * <p>Example.
-     * For MDX query:
-     *
-     * <blockquote><pre>
-     * WITH SET [XL_Row_Dim_0] AS
-     *         VisualTotals(
-     *           Distinct(
-     *             Hierarchize(
-     *               {Ascendants([Store].[All Stores].[USA].[CA]),
-     *                Descendants([Store].[All Stores].[USA].[CA])})))
-     *        select NON EMPTY
-     *          Hierarchize(
-     *            Intersect(
-     *              {DrilldownLevel({[Store].[All Stores]})},
-     *              [XL_Row_Dim_0])) ON COLUMNS
-     *        from [HR]
-     *        where [Measures].[Number of Employees]</pre></blockquote>
-     *
-     * <p>For member [Store].[All Stores],
-     * we replace aggregate expression
-     *
-     * <blockquote><pre>
-     * Aggregate({[Store].[All Stores].[USA]})
-     * </pre></blockquote>
-     *
-     * with
-     *
-     * <blockquote><pre>
-     * Aggregate({[Store].[All Stores].[USA].[CA].[Alameda].[HQ],
-     *               [Store].[All Stores].[USA].[CA].[Beverly Hills].[Store 6],
-     *               [Store].[All Stores].[USA].[CA].[Los Angeles].[Store 7],
-     *               [Store].[All Stores].[USA].[CA].[San Diego].[Store 24],
-     *               [Store].[All Stores].[USA].[CA].[San Francisco].[Store 14]
-     *              })
-     * </pre></blockquote>
-     *
-     * <p>TODO:
-     * Can be optimized. For that particular query
-     * we don't need to go to the lowest level.
-     * We can simply replace it with:
-     * <pre>Aggregate({[Store].[All Stores].[USA].[CA]})</pre>
-     * Because all children of [Store].[All Stores].[USA].[CA] are included.</p>
-     */
-    private void processDistinctMeasureExpr(List<Member> tuple) {
-        for (Member member : tuple) {
-            if (!(member instanceof VisualTotalMember)) {
-                continue;
-            }
-            List<Member> exprMembers = new ArrayList<Member>();
-            processMemberExpr(member, exprMembers);
-            ((VisualTotalMember) member).setExpression(evaluator, exprMembers);
-        }
-    }
-
-    /**
-     * Adds the members whose values make a visual total to a list.
-     *
-     * @param o Visual total, or part of its expression
-     * @param exprMembers List to add to
-     */
-    static void processMemberExpr(Object o, List<Member> exprMembers) {
-        if (o instanceof VisualTotalMember) {
-            VisualTotalMember member = (VisualTotalMember) o;
-            Exp exp = member.getExpression();
-            processMemberExpr(exp, exprMembers);
-        } else if (o instanceof RolapMember) {
-            exprMembers.add((Member) o);
-        } else if (o instanceof Exp && !(o instanceof MemberExpr)) {
-            Exp exp = (Exp)o;
-            ResolvedFunCall funCall = (ResolvedFunCall)exp;
-            Exp[] exps = funCall.getArgs();
-            processMemberExpr(exps, exprMembers);
-        } else if (o instanceof Exp[]) {
-            Exp[] exps = (Exp[]) o;
-            for (Exp exp : exps) {
-                processMemberExpr(exp, exprMembers);
-            }
-        } else if (o instanceof MemberExpr) {
-            MemberExpr memberExp = (MemberExpr) o;
-            Member member = memberExp.getMember();
-            processMemberExpr(member, exprMembers);
         }
     }
 

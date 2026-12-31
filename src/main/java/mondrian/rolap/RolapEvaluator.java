@@ -148,11 +148,10 @@ public class RolapEvaluator implements Evaluator {
     private int calculationCount;
 
     /**
-     * List of lists of tuples or members, rarely used, but overrides the
-     * ordinary dimensional context if set when a cell value comes to be
-     * evaluated.
+     * Groups of members or tuples. The value of a cell is that of the facts
+     * that all of them and the current members have.
      */
-    protected final List<List<List<Member>>> aggregationLists;
+    private final List<FactGroup> factGroups;
 
     private final List<RolapMember> slicerMembers;
     private boolean nativeEnabled;
@@ -187,13 +186,12 @@ public class RolapEvaluator implements Evaluator {
      * @param root Root context for stack of evaluators (contains information
      *   which does not change during the evaluation)
      * @param parent Parent evaluator, not null
-     * @param aggregationList List of tuples to add to aggregation context,
-     *     or null
+     * @param factGroup Group that restricts the facts too, or null
      */
     protected RolapEvaluator(
         RolapEvaluatorRoot root,
         RolapEvaluator parent,
-        List<List<Member>> aggregationList)
+        FactGroup factGroup)
     {
         this.iterationLength = 1;
         this.root = root;
@@ -215,24 +213,15 @@ public class RolapEvaluator implements Evaluator {
         commands[0] = Command.SAVEPOINT; // sentinel
         commandCount = 1;
 
-        // Build aggregationLists, combining parent's aggregationLists (if not
-        // null) and the new aggregation list (if any).
-        List<List<List<Member>>> aggregationLists = null;
-        if (parent.aggregationLists != null) {
-            aggregationLists =
-                new ArrayList<List<List<Member>>>(parent.aggregationLists);
-        }
-        if (aggregationList != null) {
-            if (aggregationLists == null) {
-                aggregationLists = new ArrayList<List<List<Member>>>();
-            }
-            aggregationLists.add(aggregationList);
-            List<Member> tuple = aggregationList.get(0);
-            for (Member member : tuple) {
+        if (factGroup == null) {
+            factGroups = parent.factGroups;
+        } else {
+            factGroups = new ArrayList<FactGroup>(parent.factGroups);
+            factGroups.add(factGroup);
+            for (Member member : factGroup.getElements().get(0)) {
                 setContext(member.getHierarchy().getAllMember());
             }
         }
-        this.aggregationLists = aggregationLists;
 
         expandingMember = parent.expandingMember;
     }
@@ -257,7 +246,7 @@ public class RolapEvaluator implements Evaluator {
         calculations = new RolapCalculation[currentMembers.length];
         calculationCount = 0;
         slicerMembers = new ArrayList<RolapMember>();
-        aggregationLists = null;
+        factGroups = Collections.emptyList();
 
         commands = new Object[10];
         commands[0] = Command.SAVEPOINT; // sentinel
@@ -543,11 +532,8 @@ public class RolapEvaluator implements Evaluator {
     }
 
     private boolean isAggregatedWithin(Member ancestor) {
-        if (aggregationLists == null) {
-            return false;
-        }
-        for (List<List<Member>> aggregationList : aggregationLists) {
-            for (List<Member> tuple : aggregationList) {
+        for (FactGroup factGroup : factGroups) {
+            for (List<Member> tuple : factGroup.getElements()) {
                 for (Member member : tuple) {
                     if (member.getHierarchy().equals(ancestor.getHierarchy())
                         && member.isChildOrEqualTo(ancestor))
@@ -597,15 +583,24 @@ public class RolapEvaluator implements Evaluator {
                 return true;
             }
         }
-        if (aggregationLists != null) {
-            for (List<List<Member>> aggregationList : aggregationLists) {
-                for (List<Member> tuple : aggregationList) {
-                    for (Member member : tuple) {
-                        if (!member.isMeasure()
-                            && !measureGroup.isDefinedAt((RolapMember) member))
-                        {
-                            return true;
-                        }
+        return false;
+    }
+
+    /**
+     * Returns whether the value of the current measure is not known because the
+     * facts do not have the level of an element of a group. Other elements may
+     * have facts nevertheless.
+     */
+    private boolean isGroupUnknown() {
+        final RolapMeasureGroup measureGroup = getMeasureGroup();
+        if (measureGroup == null || !measureGroup.hasUndefinedLevel()) {
+            return false;
+        }
+        for (FactGroup factGroup : factGroups) {
+            for (List<Member> tuple : factGroup.getElements()) {
+                for (Member member : tuple) {
+                    if (!measureGroup.isDefinedAt((RolapMember) member)) {
+                        return true;
                     }
                 }
             }
@@ -704,8 +699,8 @@ public class RolapEvaluator implements Evaluator {
         return nonAllMembers;
     }
 
-    public final List<List<List<Member>>> getAggregationLists() {
-        return aggregationLists;
+    final List<FactGroup> getFactGroups() {
+        return factGroups;
     }
 
     final void setCellReader(CellReader cellReader) {
@@ -802,12 +797,11 @@ public class RolapEvaluator implements Evaluator {
     /**
      * Creates a clone of the current validator.
      *
-     * @param aggregationList List of tuples to add to aggregation context,
-     *     or null
+     * @param factGroup Group that restricts the facts too, or null
      */
-    protected RolapEvaluator _push(List<List<Member>> aggregationList) {
+    protected RolapEvaluator _push(FactGroup factGroup) {
         root.execution.checkCancelOrTimeout();
-        return new RolapEvaluator(root, this, aggregationList);
+        return new RolapEvaluator(root, this, factGroup);
     }
 
     public final void restore(int savepoint) {
@@ -816,8 +810,14 @@ public class RolapEvaluator implements Evaluator {
         }
     }
 
-    public final Evaluator pushAggregation(List<List<Member>> list) {
-        return _push(list);
+    /**
+     * Creates an evaluator with the same context, whose values are of the facts
+     * that a group has too.
+     *
+     * @param factGroup Group
+     */
+    final RolapEvaluator pushAggregation(FactGroup factGroup) {
+        return _push(factGroup);
     }
 
     /**
@@ -1056,6 +1056,14 @@ public class RolapEvaluator implements Evaluator {
                 setUndefined(Undefined.UNKNOWN);
                 return null;
             }
+            final boolean groupUnknown =
+                root.distinguishUndefined && isGroupUnknown();
+            if (groupUnknown) {
+                setUndefined(Undefined.UNKNOWN);
+                if (root.factSearch == null) {
+                    return null;
+                }
+            }
             final Object o = cellReader.get(this);
             if (o == null || o == Util.nullValue) {
                 final RolapMember measure = currentMembers[0];
@@ -1070,7 +1078,7 @@ public class RolapEvaluator implements Evaluator {
             if (root.factSearch != null && !(o instanceof Throwable)) {
                 root.factSearch.onFact(this);
             }
-            return o;
+            return groupUnknown ? null : o;
 
         case 1:
             maxSolveMember = calculations[0];
@@ -1652,8 +1660,7 @@ public class RolapEvaluator implements Evaluator {
                 .subList(0, calculationCount)).hashCode();
         h = h * 31 + slicerMembers.hashCode();
         h = h * 31 + (expandingMember == null ? 0 : expandingMember.hashCode());
-        h = h * 31
-            + (aggregationLists == null ? 0 : aggregationLists.hashCode());
+        h = h * 31 + factGroups.hashCode();
         h = h * 31
             + (nonEmpty ? 0x1 : 0x2)
             + (nativeEnabled ? 0x4 : 0x8)
@@ -1668,7 +1675,7 @@ public class RolapEvaluator implements Evaluator {
                         Arrays.asList(calculations).subList(
                             0, calculationCount)),
                     expandingMember,
-                    aggregationLists,
+                    factGroups,
                     nonEmpty,
                     nativeEnabled,
                     firstExpanding,

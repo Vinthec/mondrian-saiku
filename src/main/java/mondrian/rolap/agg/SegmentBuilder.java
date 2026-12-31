@@ -118,7 +118,7 @@ public class SegmentBuilder {
         BitKey constrainedColumnsBitKey,
         RolapStar.Column[] constrainedColumns,
         RolapStar.Measure measure,
-        List<StarPredicate> compoundPredicates)
+        FactCondition condition)
     {
         final List<StarColumnPredicate> predicateList =
             new ArrayList<StarColumnPredicate>();
@@ -170,7 +170,7 @@ public class SegmentBuilder {
             predicateList.toArray(
                 new StarColumnPredicate[predicateList.size()]),
             new ExcludedRegionList(header),
-            compoundPredicates);
+            condition);
     }
 
     private static class ExcludedRegionList
@@ -272,14 +272,8 @@ public class SegmentBuilder {
         final List<SegmentColumn> cc =
             SegmentBuilder.toConstrainedColumns(
                 segment.predicates, segment.columns);
-        final List<String> cp = new ArrayList<String>();
-
-        StringBuilder buf = new StringBuilder();
-        for (StarPredicate compoundPredicate : segment.compoundPredicateList) {
-            buf.setLength(0);
-            compoundPredicate.toSql(segment.star.getSqlQueryDialect(), buf);
-            cp.add(buf.toString());
-        }
+        final List<String> cp =
+            new ArrayList<String>(segment.condition.toHeader());
         // #106 cache isolation: fold the active role's resolved predicate-grant
         // value into the cache identity so a segment built for one user's bound
         // value is never served to another user with a different value. Empty
@@ -363,25 +357,25 @@ public class SegmentBuilder {
                         key.getStar(),
                         header.getConstrainedColumnsBitKey()),
                     request.getMeasure(),
-                    key.getCompoundPredicateList());
+                    key.getCondition());
             return addData(segment, body);
         }
     }
 
     /**
      * Implementation of {@link SegmentConverter} that uses a star measure
-     * and a list of {@link StarPredicate}.
+     * and a {@link FactCondition}.
      */
     public static class StarSegmentConverter implements SegmentConverter {
         private final RolapStar.Measure measure;
-        private final List<StarPredicate> compoundPredicateList;
+        private final FactCondition condition;
 
         public StarSegmentConverter(
             RolapStar.Measure measure,
-            List<StarPredicate> compoundPredicateList)
+            FactCondition condition)
         {
             this.measure = measure;
-            this.compoundPredicateList = compoundPredicateList;
+            this.condition = condition;
         }
 
         public SegmentWithData convert(
@@ -397,7 +391,7 @@ public class SegmentBuilder {
                         measure.getStar(),
                         header.getConstrainedColumnsBitKey()),
                     measure,
-                    compoundPredicateList);
+                    condition);
             return addData(segment, body);
         }
     }

@@ -112,9 +112,7 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
             // SegmentBuilder.toHeader). Without this the converter lookup
             // misses for a secured load.
             mondrian.rolap.agg.SegmentCacheManager.withPredicateSecurityKey(
-                AggregationKey.getCompoundPredicateStringList(
-                    key.getStar(),
-                    key.getCompoundPredicateList()),
+                key.getCondition().toHeader(),
                 request.getMeasure(),
                 key.getStar()));
     }

@@ -66,7 +66,17 @@ A formula makes of an empty total what it makes of it elsewhere: without
 members, `[Unit Sales] + 1000` is 1,000, and the price is null.
 
 If a measure is [not known](undefined-cells.md) for a member of the set, neither
-is its total.
+is its total. The same holds for a member whose total a role does not see
+(`rollupPolicy='hidden'`), even if the set has all members that the role sees. In
+`WHERE`, a member that another one contains makes no difference.
+
+A set of members is made of the facts of these members, and of no others. Even
+all members of a level leave out the facts that have no member of it, for example
+those without a product.
+
+Tuples that are not all combinations of some members make a long condition: 500
+pairs of a customer and a product are 1,000 comparisons, which is the limit. More
+of them are an error. A list of members, or a `CrossJoin` of lists, has no limit.
 
 ## A formula that chooses a member
 
@@ -103,17 +113,42 @@ If you upgrade, these results change:
   or a slicer with both kept only one of them. `WHERE` with both gave 864.00, the
   salary of the manager alone. Its parent was that of `[Sheri Nowmer]`, and is
   now `[Sheri Nowmer]`.
+- An average, a minimum, a maximum and a distinct count of a set read all facts
+  of it at once. So an average is that of the facts, and not of the averages of
+  the members.
+- A set of children is no longer replaced by its parent, which may have more
+  facts.
+- A role with `rollupPolicy='partial'` totals a parent-child hierarchy for all
+  members that it sees, not only for the highest ones.
+- `MaxConstraints` does not limit a distinct count any more. See above for the
+  limit of tuples.
+- The values of cells are always read with SQL of the Calcite backend. There is no
+  fallback: what it can not write is an error that says so. `mondrian.backend` and
+  `mondrian.calcite.strict` still apply to the lists of members.
 
 ## How it works
 
 `AggregatedSet` is the only place that decides when a set is aggregated. As long
 as the context has a formula, the set stands in it as a member of the lowest
-solve order. `AggregateFunDef.AggregateCalc.aggregate` then totals a stored
-measure, and knows how each aggregator does it.
+solve order. `AggregatedSet.aggregate` then totals a stored measure, and knows
+how each aggregator does it.
 
-`AggregatedSet.Union` makes a slicer count each fact once. It leaves out the
-elements that another one contains. If the others overlap, a sum is the sum of
-the elements, minus the sum of what they have in common, which is an element too:
-that of ([USA], [F]) and ([CA], [All Gender]) is ([CA], [F]). So no other
-members than those of the slicer are needed. A slicer without such elements
-reads the same cells as before.
+`FactGroup` is the only place that knows which facts an element has, and whether
+an element contains another. It replaces totals by what a role sees of them, and
+turns elements into one `FactCondition`: values of columns, and, or. A slicer is
+one condition, without the elements that another one contains. A sum that counts
+a fact twice has a condition for each time, and adds their values.
+
+A cell request carries the condition, and so do the segments in the cache, whose
+header has its text. `ConditionWriter` writes it in SQL:
+
+- a list of members is `IN`, and a list of tuples is `OR`;
+- a manager is a subquery on the closure table, `IN (SELECT ...)`, because a join
+  would repeat facts;
+- alternatives on several tables are outer joins, because a fact may meet one
+  without having a row of the table of the other.
+
+An aggregate table is read if it has all columns of the condition and of the
+cell. A sum, a count, a minimum and a maximum can be read from it. A distinct
+count and an average of several rows can not. For an average, define a sum and a
+count, and divide them.

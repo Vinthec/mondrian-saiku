@@ -513,7 +513,7 @@ public class AttributeLinkTest extends FoodMartTestCase {
             RolapUtil.setHook(
                 new RolapUtil.ExecuteQueryHook() {
                     public void onExecuteQuery(String sql) {
-                        if (sql.contains(PLAN) && sql.contains("sum(")) {
+                        if (sql.contains(PLAN) && sql.contains("SUM(")) {
                             sqls.add(sql);
                         }
                     }

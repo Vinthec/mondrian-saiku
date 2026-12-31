@@ -70,7 +70,7 @@ public class SegmentWithData extends Segment {
             segment.measure,
             segment.predicates,
             segment.getExcludedRegions(),
-            segment.compoundPredicateList,
+            segment.condition,
             data,
             axes);
         if (segment instanceof SegmentWithData) {
@@ -94,7 +94,7 @@ public class SegmentWithData extends Segment {
         RolapStar.Measure measure,
         StarColumnPredicate[] predicates,
         List<ExcludedRegion> excludedRegions,
-        final List<StarPredicate> compoundPredicateList,
+        FactCondition condition,
         SegmentDataset data,
         SegmentAxis[] axes)
     {
@@ -105,7 +105,7 @@ public class SegmentWithData extends Segment {
             measure,
             predicates,
             excludedRegions,
-            compoundPredicateList);
+            condition);
         this.axes = axes;
         this.data = data;
     }
@@ -333,7 +333,7 @@ public class SegmentWithData extends Segment {
         // Create a segment with the new data set.
         return new SegmentWithData(
             star, constrainedColumnsBitKey, columns, measure,
-            newPredicates, excludedRegions, compoundPredicateList,
+            newPredicates, excludedRegions, condition,
             newData, newAxes);
     }
 

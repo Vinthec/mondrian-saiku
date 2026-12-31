@@ -1173,7 +1173,9 @@ construct for rollup. By default it is not enabled.</p>
 
 <p>Ignored on databases which do not support the
 <code>GROUPING SETS</code> construct (see
-{@link mondrian.spi.Dialect#supportsGroupingSets}).</p>
+{@link mondrian.spi.Dialect#supportsGroupingSets}). On the others, leave it
+disabled: Calcite, which writes the SQL that loads cells, is not asked for this
+construct yet, and a query that needs it is an error.</p>
         </Description>
         <Type>boolean</Type>
         <Default>false</Default>
