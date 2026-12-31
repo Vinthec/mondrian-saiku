@@ -907,17 +907,23 @@ public class SegmentCacheManager {
         }
     }
 
-    private static class ShutdownCommand implements Command<String> {
+    private class ShutdownCommand implements Command<String> {
         public ShutdownCommand() {
         }
 
         public String call() throws Exception {
+            // The loads that are running can not report back any more.
+            indexRegistry.failLoads(shutdownException());
             throw new PleaseShutdownException();
         }
 
         public Locus getLocus() {
             return null;
         }
+    }
+
+    private static MondrianException shutdownException() {
+        return new MondrianException("Server already shutdown.");
     }
 
     private static abstract class Event implements Message {
@@ -942,6 +948,9 @@ public class SegmentCacheManager {
         private final BlockingHashMap<Command<?>, Pair<Object, Throwable>>
             responseMap =
             new BlockingHashMap<Command<?>, Pair<Object, Throwable>>(1000);
+
+        /** Whether the event loop has ended. */
+        private volatile boolean shutdown;
 
         public void run() {
             try {
@@ -994,12 +1003,46 @@ public class SegmentCacheManager {
                 e.printStackTrace();
             } catch (Throwable e) {
                 e.printStackTrace();
+            } finally {
+                shutdown = true;
+                refuseMessages();
+            }
+        }
+
+        /**
+         * Puts a message into the queue. If the event loop ends before it gets
+         * there, either the loop or this method refuses the message.
+         */
+        private void put(Handler handler, Message message)
+            throws InterruptedException
+        {
+            eventQueue.put(Pair.of(handler, message));
+            if (shutdown) {
+                refuseMessages();
+            }
+        }
+
+        /**
+         * Empties the queue. A command gets an error, because somebody waits
+         * for its response.
+         */
+        private void refuseMessages() {
+            for (;;) {
+                final Pair<Handler, Message> entry = eventQueue.poll();
+                if (entry == null) {
+                    return;
+                }
+                if (entry.right instanceof Command<?>) {
+                    responseMap.put(
+                        (Command<?>) entry.right,
+                        Pair.of(null, (Throwable) shutdownException()));
+                }
             }
         }
 
         <T> T execute(Handler handler, Command<T> command) {
             try {
-                eventQueue.put(Pair.<Handler, Message>of(handler, command));
+                put(handler, command);
             } catch (InterruptedException e) {
                 throw Util.newError(e, "Exception while executing " + command);
             }
@@ -1024,7 +1067,7 @@ public class SegmentCacheManager {
 
         public void event(Handler handler, Event event) {
             try {
-                eventQueue.put(Pair.<Handler, Message>of(handler, event));
+                put(handler, event);
             } catch (InterruptedException e) {
                 throw Util.newError(e, "Exception while executing " + event);
             }
@@ -1590,6 +1633,12 @@ public class SegmentCacheManager {
         public void cancelExecutionSegments(Execution exec) {
             for (SegmentCacheIndex index : indexes.values()) {
                 index.cancel(exec);
+            }
+        }
+
+        private void failLoads(Throwable throwable) {
+            for (SegmentCacheIndex index : indexes.values()) {
+                index.failLoads(throwable);
             }
         }
     }

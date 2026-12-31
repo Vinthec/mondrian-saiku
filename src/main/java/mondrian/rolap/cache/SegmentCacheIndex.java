@@ -188,6 +188,15 @@ public interface SegmentCacheIndex {
     void cancel(Execution exec);
 
     /**
+     * Notifies the segment index that no load will report back any more.
+     *
+     * <p>Informs everyone waiting for a segment.</p>
+     *
+     * @param throwable Error message
+     */
+    void failLoads(Throwable throwable);
+
+    /**
      * Tells whether or not a given segment is known to this index.
      */
     public boolean contains(SegmentHeader header);

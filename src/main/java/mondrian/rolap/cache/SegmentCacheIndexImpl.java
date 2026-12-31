@@ -372,6 +372,16 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
         headerInfo.clients.clear();
     }
 
+    public void failLoads(Throwable throwable) {
+        checkThread();
+
+        for (SegmentHeader header
+            : new ArrayList<SegmentHeader>(loads.keySet()))
+        {
+            loadFailed(header, throwable);
+        }
+    }
+
     public void remove(SegmentHeader header) {
         checkThread();
 
