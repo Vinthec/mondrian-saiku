@@ -223,18 +223,7 @@ public class BridgeMemberGrantRlsTest extends AbstractDualFormSchemaTest {
     @BeforeAll
     public static void boot() throws Exception {
         mondrian.test.FoodMartHsqldbBootstrap.ensureExtracted();
-        Util.PropertyList base =
-            Util.parseConnectString(TestContext.getDefaultConnectString());
-        try (java.sql.Connection c =
-                 java.sql.DriverManager.getConnection(
-                     base.get("Jdbc"), base.get("JdbcUser"),
-                     base.get("JdbcPassword"));
-             Statement st = c.createStatement())
-        {
-            for (String sql : DDL) {
-                st.execute(sql);
-            }
-        }
+        execute(DDL);
         mondrian.rolap.agg.SegmentLoader.clearCalcitePlannerCache();
         String yamlSchema = mondrian.schema.yaml.m4.M4YamlToXml.toXml(
             mondrian.schema.yaml.m4.M4XmlToYaml.toYaml(SCHEMA));
@@ -244,6 +233,21 @@ public class BridgeMemberGrantRlsTest extends AbstractDualFormSchemaTest {
         noRoleConns = new LinkedHashMap<>();
         noRoleConns.put("xml", noRoleConn(SCHEMA));
         noRoleConns.put("yaml", noRoleConn(yamlSchema));
+    }
+
+    private static void execute(String... statements) throws Exception {
+        final Util.PropertyList base =
+            Util.parseConnectString(TestContext.getDefaultConnectString());
+        try (java.sql.Connection c =
+                 java.sql.DriverManager.getConnection(
+                     base.get("Jdbc"), base.get("JdbcUser"),
+                     base.get("JdbcPassword"));
+             Statement st = c.createStatement())
+        {
+            for (String sql : statements) {
+                st.execute(sql);
+            }
+        }
     }
 
     @AfterEach
@@ -485,6 +489,40 @@ public class BridgeMemberGrantRlsTest extends AbstractDualFormSchemaTest {
                 System.setProperty("mondrian.backend", prior);
             }
             mondrian.rolap.agg.SegmentLoader.clearCalcitePlannerCache();
+        }
+    }
+
+    // ---- 7) members that can not be read are an error, not an empty cell --
+
+    @Test
+    public void visibleMembersThatCanNotBeReadAreAnError() throws Exception {
+        final Connection connection = roleConn(SCHEMA);
+        try {
+            final String mdx =
+                "SELECT {[Measures].[Balance]} ON COLUMNS FROM [AccountsFull]";
+            // The columns of a table are read once. The segments need those of
+            // the customers, but not the customers.
+            connection.execute(
+                connection.parseQuery(
+                    "SELECT {} ON COLUMNS,"
+                    + " {[Customer].[Customers].[Segment].Members} ON ROWS"
+                    + " FROM [AccountsFull]"));
+            execute("ALTER TABLE \"rl_customer\" RENAME TO \"rl_customer2\"");
+            try {
+                final RuntimeException e = assertThrows(
+                    RuntimeException.class,
+                    () -> connection.execute(connection.parseQuery(mdx)));
+                TestContext.checkThrowable(e, "rl_customer");
+            } finally {
+                execute(
+                    "ALTER TABLE \"rl_customer2\" RENAME TO \"rl_customer\"");
+            }
+            assertEquals(
+                1800,
+                ((Number) connection.execute(connection.parseQuery(mdx))
+                    .getCell(new int[] {0}).getValue()).intValue());
+        } finally {
+            connection.close();
         }
     }
 }

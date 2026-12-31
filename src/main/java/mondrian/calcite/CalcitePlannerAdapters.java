@@ -4603,12 +4603,10 @@ public final class CalcitePlannerAdapters {
         // The key level is the deepest level (the member-key grain). A bridge
         // dimension's key attribute drives the fan-out join key.
         mondrian.olap.Level keyLevel = levels[levels.length - 1];
-        java.util.List<mondrian.olap.Member> members;
-        try {
-            members = reader.getLevelMembers(keyLevel, false);
-        } catch (RuntimeException ex) {
-            return null;
-        }
+        // If they can not be read, the query fails. No value would look as if
+        // there were no facts.
+        final java.util.List<mondrian.olap.Member> members =
+            reader.getLevelMembers(keyLevel, false);
         if (members == null) {
             return null;
         }
