@@ -152,7 +152,8 @@ public final class PlannerRequest {
          *  (whatever its shape — column / CASE / arithmetic / literal) is
          *  multiplied by this bridge weight column before aggregating, i.e.
          *  {@code SUM(operand × weight)}. Orthogonal to the other operand
-         *  fields. Only set for weighted bridges. */
+         *  fields. Only set for weighted bridges. A distinct count has the
+         *  same value with and without it. */
         public final Column weightColumn;
         /** #104 ordered-set aggregate: the fraction (0..1) for
          *  {@code PERCENTILE_CONT(fraction) WITHIN GROUP (ORDER BY column)}.

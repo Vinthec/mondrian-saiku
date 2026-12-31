@@ -140,6 +140,30 @@ public class SharedFactTest {
             2150, 1850, 462.5, 12);
     }
 
+    /** The share that an owner has does not make another value. */
+    @Test
+    public void distinctCountOfOwners() {
+        final String columns =
+            "SELECT {[Measures].[Cities], [Measures].[Balances],"
+            + " [Measures].[Balance]} ON 0";
+        assertValues(
+            columns + ", [Customer].[Customer].[Customer].Members ON 1"
+            + " FROM [Accounts]",
+            2, 2, 650,
+            1, 2, 1000,
+            1, 1, 450);
+        assertValues(
+            columns + " FROM [Accounts] WHERE"
+            + " {[Customer].[Customer].[Alice], [Customer].[Customer].[Carol]}",
+            2, 2, 1100);
+        assertValues(
+            "WITH MEMBER [Customer].[Customer].[Both] AS"
+            + " Aggregate({[Customer].[Customer].[Alice],"
+            + " [Customer].[Customer].[Bob]}) " + columns
+            + " FROM [Accounts] WHERE [Customer].[Customer].[Both]",
+            2, 3, 1650);
+    }
+
     /** Checks the value of each cell, row by row. */
     private static void assertValues(String query, double... expected) {
         final Result result = connection.execute(connection.parseQuery(query));
