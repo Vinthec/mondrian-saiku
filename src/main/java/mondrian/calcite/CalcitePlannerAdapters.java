@@ -2614,7 +2614,8 @@ public final class CalcitePlannerAdapters {
             if (link.targetRelation == childRel
                 && srcKey.getRelation() == ancestor)
             {
-                // Child holds FK (e.g. product.product_class_id → product_class.product_class_id).
+                // Child holds FK (e.g. product.product_class_id →
+                // product_class.product_class_id).
                 leftKey = fkName;
                 rightKey = pkName;
             } else if (link.targetRelation == ancestor
@@ -4889,9 +4890,9 @@ public final class CalcitePlannerAdapters {
      * <p>A {@code PhysTable} is scanned by its database table name. An
      * {@code <InlineTable>} or {@code <View>} does not exist in the database,
      * so {@link mondrian.calcite.VirtualRelation} registers it in the Calcite
-     * schema under its Mondrian alias and it is scanned by that. There is no third kind of relation; naming them explicitly means a
-     * future one is declined rather than silently scanned as a table that is
-     * not there.
+     * schema under its Mondrian alias and it is scanned by that. There is no
+     * third kind of relation; naming them explicitly means a future one is
+     * declined rather than silently scanned as a table that is not there.
      *
      * @param rel Physical relation, may be null
      * @return whether the relation can be scanned

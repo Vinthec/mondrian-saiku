@@ -304,9 +304,11 @@ public class SqlContextConstraint
      * @param strict defines the behaviour if the evaluator context
      * contains calculated members. If true, an exception is thrown,
      * otherwise calculated members are silently ignored. The methods
-     * {@link mondrian.rolap.sql.MemberChildrenConstraint#addMemberConstraint(mondrian.rolap.sql.SqlQueryBuilder, RolapStarSet, RolapMember)}
+     * {@link MemberChildrenConstraint#addMemberConstraint(SqlQueryBuilder,
+     * RolapStarSet, RolapMember)}
      * and
-     * {@link mondrian.rolap.sql.MemberChildrenConstraint#addMemberConstraint(mondrian.rolap.sql.SqlQueryBuilder, RolapStarSet, java.util.List)}
+     * {@link MemberChildrenConstraint#addMemberConstraint(SqlQueryBuilder,
+     * RolapStarSet, List)}
      * will
      * {@link Util#deprecated ... what text was removed here?}
      */
