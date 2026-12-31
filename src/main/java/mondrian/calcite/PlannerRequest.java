@@ -119,6 +119,21 @@ public final class PlannerRequest {
         }
     }
 
+    /**
+     * Weight of the row of a bridge table, or 1 if the fact has none. There are
+     * such facts after an outer join. Nobody shares them, so they count in
+     * full.
+     */
+    public static final class OuterWeightExpr extends ComputedExpr {
+        public final Column weight;
+        /** Column by which the bridge table is joined. */
+        public final Column key;
+        public OuterWeightExpr(Column weight, Column key) {
+            this.weight = weight;
+            this.key = key;
+        }
+    }
+
     public static final class Measure {
         public final AggFn fn;
         public final Column column;
@@ -830,6 +845,15 @@ public final class PlannerRequest {
         public Builder addJoin(Join j) { joins.add(j); return this; }
         public Builder addGroupBy(Column c) { groupBy.add(c); return this; }
         public Builder addMeasure(Measure m) { measures.add(m); return this; }
+        /** Returns the join of a table, or null if there is none. */
+        Join getJoin(String table) {
+            for (Join join : joins) {
+                if (join.dimTable.equals(table)) {
+                    return join;
+                }
+            }
+            return null;
+        }
         /** #107 weighted bridge: multiply every (not-already-weighted) measure
          *  operand by {@code weightColumn} — {@code SUM(operand × weight)}.
          *  Used when a weighted-bridge member grant forces the fan-out join

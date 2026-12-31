@@ -1208,6 +1208,15 @@ public final class CalciteSqlPlanner {
         if (e instanceof PlannerRequest.SqlExpr) {
             return sqlRex(b, inputCount, (PlannerRequest.SqlExpr) e);
         }
+        if (e instanceof PlannerRequest.OuterWeightExpr) {
+            final PlannerRequest.OuterWeightExpr w =
+                (PlannerRequest.OuterWeightExpr) e;
+            return b.call(
+                org.apache.calcite.sql.fun.SqlStdOperatorTable.CASE,
+                b.isNull(fieldRef(b, inputCount, w.key)),
+                b.literal(1),
+                fieldRef(b, inputCount, w.weight));
+        }
         throw new IllegalStateException(
             "unhandled computed expr: " + e.getClass().getName());
     }

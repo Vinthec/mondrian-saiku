@@ -164,6 +164,26 @@ public class SharedFactTest {
             2, 3, 1650);
     }
 
+    /** An account that nobody owns counts in full if its region does. */
+    @Test
+    public void ownersOrRegion() {
+        final String columns =
+            "SELECT {[Measures].[Balance], [Measures].[Count],"
+            + " [Measures].[Balances]} ON 0";
+        final String tuples =
+            "{([Customer].[Customer].[Alice], [Region].[Region].DefaultMember),"
+            + " ([Customer].[Customer].DefaultMember,"
+            + " [Region].[Region].[South])}";
+        assertValues(
+            columns + " FROM [Accounts] WHERE " + tuples,
+            1200, 4, 4);
+        assertValues(
+            "WITH MEMBER [Customer].[Customer].[Group] AS"
+            + " Aggregate(" + tuples + ") " + columns
+            + " FROM [Accounts] WHERE [Customer].[Customer].[Group]",
+            1200, 4, 4);
+    }
+
     /** Checks the value of each cell, row by row. */
     private static void assertValues(String query, double... expected) {
         final Result result = connection.execute(connection.parseQuery(query));

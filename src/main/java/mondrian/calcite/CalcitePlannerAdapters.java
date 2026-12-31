@@ -3491,6 +3491,15 @@ public final class CalcitePlannerAdapters {
                 (RolapSchema.PhysRealColumn) bridgeWeight;
             weightCol = new PlannerRequest.Column(
                 wc.relation.getAlias(), wc.name);
+            // If only an alternative of the condition reads the bridge, a fact
+            // without owners may meet another one.
+            final PlannerRequest.Join join = b.getJoin(weightCol.table);
+            if (join != null && join.kind == PlannerRequest.JoinKind.LEFT) {
+                weightCol = new PlannerRequest.Column(
+                    weightCol.table, weightCol.name,
+                    new PlannerRequest.OuterWeightExpr(
+                        weightCol, join.dimKeys.get(0)));
+            }
         }
         // #112 currency conversion: if this load includes a converted measure,
         // join the rate table with the effective-date band and record each
