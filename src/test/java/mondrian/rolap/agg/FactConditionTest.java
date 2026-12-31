@@ -474,7 +474,7 @@ public class FactConditionTest {
                         new PlannerRequest.Column(
                             "sales_fact_1997", "unit_sales"),
                         "m0"))
-                .condition(condition);
+                .conditions(FactConditions.of(condition));
         for (RolapStar.Table table : condition.getTables(false)) {
             final String key = table.getAlias() + "_id";
             builder.addJoin(

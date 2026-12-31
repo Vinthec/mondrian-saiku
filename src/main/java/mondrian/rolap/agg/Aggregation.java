@@ -119,8 +119,8 @@ public class Aggregation {
         BitKey levelBitKey = getConstrainedColumnsBitKey();
         GroupingSet groupingSet =
             new GroupingSet(
-                segments, levelBitKey, measureBitKey,
-                predicates, columns);
+                cellRequestCount, segments, levelBitKey, measureBitKey,
+                predicates, columns, condition);
         if (groupingSetsCollector.useGroupingSets()) {
             groupingSetsCollector.add(groupingSet);
         } else {
@@ -130,10 +130,7 @@ public class Aggregation {
             final SegmentLoader segmentLoader =
                 provider.getSegmentLoader(cacheMgr);
             segmentLoader.load(
-                cellRequestCount,
-                new ArrayList<GroupingSet>(
-                    Collections.singletonList(groupingSet)),
-                condition,
+                new GroupingSetsList(Collections.singletonList(groupingSet)),
                 segmentFutures);
         }
     }

@@ -54,6 +54,7 @@ public class RandomGroupTest {
         /** Tries alternatives. */
         HSQLDB("sa") {
             String create() {
+                RolapUtil.loadDrivers("org.hsqldb.jdbcDriver");
                 return "jdbc:hsqldb:mem:groups" + System.nanoTime();
             }
         },
@@ -84,6 +85,8 @@ public class RandomGroupTest {
     private java.sql.Connection connection;
     /** Whether a value comes from an aggregate table. */
     private volatile boolean aggregateRead;
+    /** Whether one statement has read the facts of several groups. */
+    private volatile boolean groupsReadTogether;
 
     /** What a user may see of the products. */
     private enum Rights {
@@ -203,10 +206,11 @@ public class RandomGroupTest {
     private static final class Question {
         final Rights rights;
         final String mdx;
-        final List<Element> rows;
+        /** Names of the rows; none if there is only a column axis. */
+        final List<String> rows;
         /** Values of the measures for each row; null if they are not told. */
         final List<Double[]> expected = new ArrayList<Double[]>();
-        Question(Rights rights, String mdx, List<Element> rows) {
+        Question(Rights rights, String mdx, List<String> rows) {
             this.rights = rights;
             this.mdx = mdx;
             this.rows = rows;
@@ -229,6 +233,9 @@ public class RandomGroupTest {
                         && !sql.startsWith("select count(*) from"))
                     {
                         aggregateRead = true;
+                    }
+                    if (sql.contains("\"l0\"")) {
+                        groupsReadTogether = true;
                     }
                 }
             });
@@ -260,6 +267,101 @@ public class RandomGroupTest {
         setUp(database);
         checkGroups(true);
         assertTrue(aggregateRead, "no aggregate table has been read");
+    }
+
+    /** Asks for the values of several groups, each of which has other facts. */
+    @ParameterizedTest
+    @EnumSource(Database.class)
+    public void testGroupOfEachRow(Database database) throws SQLException {
+        setUp(database);
+        for (boolean useAggregates : new boolean[] {false, true}) {
+            propSaver.set(propSaver.props.UseAggregates, useAggregates);
+            propSaver.set(propSaver.props.ReadAggregates, useAggregates);
+            for (Rights rights : Rights.values()) {
+                final Connection mondrian = connect(rights, useAggregates);
+                try {
+                    for (int i = 0; i < COUNT / 2; i++) {
+                        check(mondrian, drawQuestionOfGroups(rights), "");
+                    }
+                } finally {
+                    mondrian.close();
+                }
+            }
+        }
+        System.out.println("Random groups: " + cases);
+        assertTrue(cases.containsKey("PARTIAL, groups until each member"));
+        assertEquals(database == Database.POSTGRESQL, groupsReadTogether);
+        assertNoDifferences();
+    }
+
+    /**
+     * Draws several groups, together with some members of another hierarchy
+     * each, and computes their values.
+     */
+    private Question drawQuestionOfGroups(Rights rights) throws SQLException {
+        final List<Axis> axes = createAxes(rights);
+        // One of the three hierarchies of employees, which have equal members.
+        axes.remove(axes.size() - 1 - random.nextInt(3));
+        axes.remove(axes.size() - 1 - random.nextInt(2));
+        Collections.shuffle(axes, random);
+        final int arity = 1 + random.nextInt(2);
+        final List<Axis> groupAxes = axes.subList(0, arity);
+        final Axis first = groupAxes.get(0);
+        final Axis other = axes.get(arity);
+        final boolean product =
+            hasAxis(axes.subList(0, arity + 1), "[Products]");
+        final List<Element> level = new ArrayList<Element>();
+        final int depth = 1 + random.nextInt(first.getDepth());
+        for (Element element : first.elements) {
+            if (element.depth == depth
+                && !element.name.endsWith(".DataMember"))
+            {
+                level.add(element);
+            }
+        }
+        final boolean until = arity == 1 && random.nextBoolean();
+        if (until) {
+            count(rights, "groups until each member");
+        }
+        final StringBuilder members = new StringBuilder("WITH");
+        final List<String> rows = new ArrayList<String>();
+        final List<Double[]> expected = new ArrayList<Double[]>();
+        final int groupCount = until ? level.size() : 2 + random.nextInt(6);
+        for (int i = 0; i < groupCount; i++) {
+            final List<List<Element>> tuples = new ArrayList<List<Element>>();
+            String set;
+            if (until) {
+                final List<String> names = new ArrayList<String>();
+                for (Element element : level.subList(0, i + 1)) {
+                    names.add(element.name);
+                    tuples.add(Collections.singletonList(element));
+                }
+                set = "{" + String.join(", ", names) + "}";
+            } else {
+                set = drawSet(rights, groupAxes, tuples);
+            }
+            final String group = first.name + ".[Group " + i + "]";
+            members.append(" MEMBER ").append(group).append(" AS Aggregate(")
+                .append(set).append(")\n");
+            for (Element element : other.elements) {
+                if (random.nextInt(3) == 0) {
+                    rows.add("(" + group + ", " + element.name + ")");
+                    expected.add(sum(tuples, element, rights, product));
+                }
+            }
+        }
+        if (rows.isEmpty()) {
+            return drawQuestionOfGroups(rights);
+        }
+        final Question question =
+            new Question(
+                rights,
+                members + "SELECT {[Measures].["
+                + String.join("], [Measures].[", MEASURES) + "]} ON 0, {"
+                + String.join(",\n", rows) + "} ON 1\nFROM [Sales]",
+                rows);
+        question.expected.addAll(expected);
+        return question;
     }
 
     /**
@@ -324,7 +426,7 @@ public class RandomGroupTest {
                 (group ? groups : "") + "SELECT {" + String.join(", ", measures)
                 + "} ON 0, {" + String.join(", ", names)
                 + "} ON 1\nFROM [Sales]\nWHERE " + slicer.name,
-                axis.elements);
+                getNames(axis.elements));
         for (Element element : axis.elements) {
             question.expected.add(
                 once(
@@ -458,7 +560,8 @@ public class RandomGroupTest {
         }
         mdx.append("\nFROM [Sales]\nWHERE ").append(where);
 
-        final Question question = new Question(rights, mdx.toString(), rows);
+        final Question question =
+            new Question(rights, mdx.toString(), getNames(rows));
         final List<Axis> usedAxes = new ArrayList<Axis>(groupAxes);
         if (rowAxis != null) {
             usedAxes.add(rowAxis);
@@ -538,7 +641,7 @@ public class RandomGroupTest {
                 prefix + "it fails: " + cause + "\n" + question.mdx);
             return;
         }
-        final List<Element> rows = question.rows;
+        final List<String> rows = question.rows;
         for (int row = 0; row < question.expected.size(); row++) {
             final Double[] expected = question.expected.get(row);
             for (int i = 0; i < MEASURES.length; i++) {
@@ -550,12 +653,20 @@ public class RandomGroupTest {
                 if (!actual.equals(wanted)) {
                     differences.add(
                         prefix + MEASURES[i]
-                        + (rows.isEmpty() ? "" : " of " + rows.get(row).name)
+                        + (rows.isEmpty() ? "" : " of " + rows.get(row))
                         + " is " + actual + ", not " + wanted + "\n"
                         + question.mdx);
                 }
             }
         }
+    }
+
+    private static List<String> getNames(List<Element> elements) {
+        final List<String> names = new ArrayList<String>();
+        for (Element element : elements) {
+            names.add(element.name);
+        }
+        return names;
     }
 
     private static boolean hasAxis(List<Axis> axes, String hierarchy) {

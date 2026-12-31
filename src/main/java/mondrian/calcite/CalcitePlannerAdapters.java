@@ -27,6 +27,7 @@ import mondrian.rolap.RolapSchema;
 import mondrian.rolap.RolapStar;
 import mondrian.rolap.StarColumnPredicate;
 import mondrian.rolap.agg.FactCondition;
+import mondrian.rolap.agg.FactConditions;
 import mondrian.rolap.agg.GroupingSet;
 import mondrian.rolap.agg.GroupingSetsList;
 import mondrian.rolap.agg.ListColumnPredicate;
@@ -3311,16 +3312,15 @@ public final class CalcitePlannerAdapters {
     /**
      * Describes the statement that loads some segments.
      *
-     * @param groupingSetsList Segments, which must be of one grouping set
-     * @param condition Which facts count
+     * @param groupingSetsList Segments, which must be of one grouping set for
+     *     each condition
      * @throws UnsupportedTranslation if there is no such statement
      */
     public static PlannerRequest fromSegmentLoad(
-        GroupingSetsList groupingSetsList,
-        FactCondition condition)
+        GroupingSetsList groupingSetsList)
     {
         try {
-            return translateSegmentLoad(groupingSetsList, condition);
+            return translateSegmentLoad(groupingSetsList);
         } catch (UnsupportedTranslation ex) {
             SEGMENT_LOAD_UNSUPPORTED_COUNT.incrementAndGet();
             UNSUPPORTED_COUNT.incrementAndGet();
@@ -3329,8 +3329,7 @@ public final class CalcitePlannerAdapters {
     }
 
     private static PlannerRequest translateSegmentLoad(
-        GroupingSetsList groupingSetsList,
-        FactCondition condition)
+        GroupingSetsList groupingSetsList)
     {
         if (groupingSetsList == null) {
             throw new UnsupportedTranslation(
@@ -3340,10 +3339,13 @@ public final class CalcitePlannerAdapters {
             throw new UnsupportedTranslation(
                 "fromSegmentLoad: GROUPING SETS rollup not yet supported");
         }
+        final FactConditions conditions = groupingSetsList.getConditions();
+        final FactCondition condition = conditions.getAny();
         List<GroupingSet> groupingSets = groupingSetsList.getGroupingSets();
-        if (groupingSets.size() != 1) {
+        if (groupingSets.size() != conditions.size()) {
             throw new UnsupportedTranslation(
-                "fromSegmentLoad: expected exactly 1 grouping set, got "
+                "fromSegmentLoad: expected 1 grouping set for each of "
+                + conditions.size() + " conditions, got "
                 + groupingSets.size());
         }
         GroupingSet gs = groupingSets.get(0);
@@ -3385,9 +3387,10 @@ public final class CalcitePlannerAdapters {
 
             b.addGroupBy(column);
 
-            // Per-column predicate → filter(s).
+            // Per-column predicate → filter(s). If there are several
+            // conditions, they include the predicates.
             StarColumnPredicate p = predicates[i];
-            if (p == null) {
+            if (p == null || conditions.size() > 1) {
                 continue;
             }
             if (addColumnPredicateFilters(b, column, p)) {
@@ -3407,8 +3410,11 @@ public final class CalcitePlannerAdapters {
                 b, factTable, table, joinedAliases,
                 PlannerRequest.JoinKind.LEFT);
         }
-        b.condition(condition);
-        if (columns.length == 0 && !condition.equals(FactCondition.ALL)) {
+        b.conditions(conditions);
+        if (columns.length == 0
+            && conditions.size() == 1
+            && !condition.equals(FactCondition.ALL))
+        {
             // Without a grouping column there is a row even if no fact meets
             // the condition, and a count would be 0 rather than empty.
             b.addHaving(
@@ -3649,7 +3655,7 @@ public final class CalcitePlannerAdapters {
                     : ArithmeticCalcAnalyzer.classify(
                         entry.expression,
                         java.util.Collections.<Member>emptySet());
-            if (!cls.isPushable()) {
+            if (!cls.isPushable() || conditions.size() > 1) {
                 continue;
             }
             java.util.Map<Object, String> refs =

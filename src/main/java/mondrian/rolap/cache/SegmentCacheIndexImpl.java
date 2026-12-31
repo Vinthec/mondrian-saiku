@@ -619,16 +619,27 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
             headerInfo.clients.remove(exec);
         }
         // Make sure to cleanup the orphaned segments.
+        final Set<Statement> statements =
+            Collections.newSetFromMap(
+                new IdentityHashMap<Statement, Boolean>());
         for (SegmentHeader header : toRemove) {
             final HeaderInfo cancelled = loads.get(header);
             if (cancelled == null) {
                 continue;
             }
-            final Statement stmt = cancelled.stmt;
+            if (cancelled.stmt != null) {
+                statements.add(cancelled.stmt);
+            }
             loadFailed(
                 header,
                 new QueryCanceledException(
                     "Canceling due to an absence of interested parties."));
+        }
+        // A statement loads several segments, and others may wait for some.
+        for (HeaderInfo headerInfo : loads.values()) {
+            statements.remove(headerInfo.stmt);
+        }
+        for (Statement stmt : statements) {
             // We only want to cancel the statement, but we can't close it.
             // Some drivers will not notice the interruption flag on their
             // own thread before a considerable time has passed. If we were

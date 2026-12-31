@@ -923,7 +923,7 @@ public final class CalciteSqlPlanner {
                 b.filter(tupleFilterRex(b, tf));
             }
             b.filter(
-                req.condition.accept(new ConditionWriter(b)));
+                req.conditions.getAny().accept(new ConditionWriter(b)));
         }
 
         if (req.isAggregation()) {
@@ -960,6 +960,8 @@ public final class CalciteSqlPlanner {
                 // measures are not combined with it, and a HAVING may only
                 // count rows.
                 emitSymmetricAggregate(b, req, keyNames);
+            } else if (req.conditions.size() > 1) {
+                new ConditionsWriter(b, req, keyNames).aggregate();
             } else {
                 List<RelBuilder.AggCall> aggs = new ArrayList<>();
                 for (PlannerRequest.Measure m : req.measures) {
@@ -1010,6 +1012,10 @@ public final class CalciteSqlPlanner {
             for (PlannerRequest.Measure m : req.measures) {
                 restored.add(b.field(m.alias));
                 restoredAliases.add(m.alias);
+            }
+            if (req.conditions.size() > 1) {
+                restored.add(b.field(PlannerRequest.CONDITION_ALIAS));
+                restoredAliases.add(PlannerRequest.CONDITION_ALIAS);
             }
             // Append pushed-calc projections as extra columns. They
             // reference the base-measure aliases (also in `restored`)
@@ -1675,7 +1681,7 @@ public final class CalciteSqlPlanner {
      *  arithmetic, a literal, or a plain column reference. Shared by the
      *  normal aggregate ({@link #aggCall}) and the #103 symmetric aggregate,
      *  which projects this operand into its de-dup subquery. */
-    private static RexNode measureRef(
+    static RexNode measureRef(
         RelBuilder b, PlannerRequest.Measure m)
     {
         // Literal-valued measure: aggregate the literal directly
@@ -1740,7 +1746,7 @@ public final class CalciteSqlPlanner {
      *  a {@link RelBuilder.AggCall}. Shared by {@link #aggCall} and the #103
      *  symmetric-aggregate path, which supplies its own de-duplicated
      *  operand. */
-    private static RelBuilder.AggCall aggOf(
+    static RelBuilder.AggCall aggOf(
         RelBuilder b,
         PlannerRequest.AggFn fn,
         boolean distinct,

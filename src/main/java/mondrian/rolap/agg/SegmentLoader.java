@@ -130,20 +130,13 @@ public class SegmentLoader {
      * In the example (A, B, C) is the detailed grouping set and (B, C) is
      * rolled-up using the detailed.
      *
-     * <p>Grouping sets are removed from the {@code groupingSets} list as they
-     * are loaded.</p>
-     *
-     * @param cellRequestCount Number of missed cells that led to this request
-     * @param groupingSets   List of grouping sets whose segments are loaded
-     * @param condition Which facts count, apart from the constrained columns
+     * @param groupingSetsList Grouping sets whose segments are loaded
      * @param segmentFutures List of futures wherein each statement will place
      *                       a list of the segments it has loaded, when it
      *                       completes
      */
     public void load(
-        int cellRequestCount,
-        List<GroupingSet> groupingSets,
-        FactCondition condition,
+        GroupingSetsList groupingSetsList,
         List<Future<Map<Segment, SegmentWithData>>> segmentFutures)
     {
         // #33 mondrian.cache.segment.load span. Wraps the entire segment
@@ -156,15 +149,14 @@ public class SegmentLoader {
                 .setAttribute(
                     io.opentelemetry.api.common.AttributeKey.longKey(
                         "mondrian.cache.cell_request_count"),
-                    (long) cellRequestCount)
+                    (long) groupingSetsList.getCellRequestCount())
                 .setAttribute(
                     io.opentelemetry.api.common.AttributeKey.longKey(
                         "mondrian.cache.grouping_set_count"),
-                    (long) groupingSets.size())
+                    (long) groupingSetsList.getGroupingSets().size())
                 .startSpan();
         try (io.opentelemetry.context.Scope ignored = span.makeCurrent()) {
-            loadInstrumentedBody(cellRequestCount, groupingSets,
-                condition, segmentFutures);
+            loadInstrumentedBody(groupingSetsList, segmentFutures);
         } catch (RuntimeException | Error t) {
             span.recordException(t);
             span.setStatus(
@@ -177,23 +169,42 @@ public class SegmentLoader {
         }
     }
 
+    /**
+     * Loads segments with as few statements as possible: one can load the
+     * segments of several conditions.
+     *
+     * @param groupingSets Segments, those of each condition apart. None is a
+     *     roll-up of another.
+     * @param segmentFutures List of futures wherein each statement will place
+     *                       a list of the segments it has loaded, when it
+     *                       completes
+     */
+    public void loadConditions(
+        List<GroupingSet> groupingSets,
+        List<Future<Map<Segment, SegmentWithData>>> segmentFutures)
+    {
+        for (GroupingSetsList list : StatementPlan.create(groupingSets)) {
+            load(list, segmentFutures);
+        }
+    }
+
     /** Body of the original load() — extracted so the outer span wrapper
      *  stays small + the existing flow is untouched (#33). Named
      *  loadInstrumentedBody to avoid collision with the existing
      *  protected {@code loadImpl(Map-returning)} overloads. */
     private void loadInstrumentedBody(
-        int cellRequestCount,
-        List<GroupingSet> groupingSets,
-        FactCondition condition,
+        GroupingSetsList groupingSetsList,
         List<Future<Map<Segment, SegmentWithData>>> segmentFutures)
     {
         // Write the statement before anything else. If that is not possible, no
         // segment is registered that will never be loaded. Also, the first
         // statement on a database reads its metadata, which would perturb the
         // order in which the threads that execute the statements finish.
-        final String sql = generateSql(groupingSets, condition);
+        final String sql = generateSql(groupingSetsList);
         if (!MondrianProperties.instance().DisableCaching.get()) {
-            for (GroupingSet groupingSet : groupingSets) {
+            for (GroupingSet groupingSet
+                : groupingSetsList.getGroupingSets())
+            {
                 for (Segment segment : groupingSet.getSegments()) {
                     final SegmentCacheIndex index =
                         cacheMgr.getIndexRegistry().getIndex(segment.star);
@@ -218,8 +229,7 @@ public class SegmentLoader {
                     new SegmentLoadCommand(
                         Locus.peek(),
                         this,
-                        cellRequestCount,
-                        groupingSets,
+                        groupingSetsList,
                         sql)));
         } catch (Exception e) {
             throw new MondrianException(e);
@@ -233,12 +243,7 @@ public class SegmentLoader {
      *
      * @throws MondrianException if it can not be written
      */
-    String generateSql(
-        List<GroupingSet> groupingSets,
-        FactCondition condition)
-    {
-        final GroupingSetsList groupingSetsList =
-            new GroupingSetsList(groupingSets);
+    String generateSql(GroupingSetsList groupingSetsList) {
         final RolapStar star = groupingSetsList.getStar();
         final CalciteSqlPlanner planner = plannerFor(star);
         if (planner == null) {
@@ -248,8 +253,7 @@ public class SegmentLoader {
         }
         try {
             return planner.plan(
-                CalcitePlannerAdapters.fromSegmentLoad(
-                    groupingSetsList, condition));
+                CalcitePlannerAdapters.fromSegmentLoad(groupingSetsList));
         } catch (UnsupportedTranslation e) {
             throw new MondrianException(
                 "Can not load cells of '" + star.getFactTable().getAlias()
@@ -263,31 +267,25 @@ public class SegmentLoader {
     {
         private final Locus locus;
         private final SegmentLoader segmentLoader;
-        private final int cellRequestCount;
-        private final List<GroupingSet> groupingSets;
+        private final GroupingSetsList groupingSetsList;
         private final String sql;
 
         public SegmentLoadCommand(
             Locus locus,
             SegmentLoader segmentLoader,
-            int cellRequestCount,
-            List<GroupingSet> groupingSets,
+            GroupingSetsList groupingSetsList,
             String sql)
         {
             this.locus = locus;
             this.segmentLoader = segmentLoader;
-            this.cellRequestCount = cellRequestCount;
-            this.groupingSets = groupingSets;
+            this.groupingSetsList = groupingSetsList;
             this.sql = sql;
         }
 
         public Map<Segment, SegmentWithData> call() throws Exception {
             Locus.push(locus);
             try {
-                return segmentLoader.loadImpl(
-                    cellRequestCount,
-                    groupingSets,
-                    sql);
+                return segmentLoader.loadImpl(groupingSetsList, sql);
             } finally {
                 Locus.pop(locus);
             }
@@ -295,26 +293,16 @@ public class SegmentLoader {
     }
 
     protected Map<Segment, SegmentWithData> loadImpl(
-        int cellRequestCount,
-        List<GroupingSet> groupingSets,
+        GroupingSetsList groupingSetsList,
         String sql)
     {
         SqlStatement stmt = null;
-        GroupingSetsList groupingSetsList =
-            new GroupingSetsList(groupingSets);
-        RolapStar.Column[] defaultColumns =
-            groupingSetsList.getDefaultColumns();
-
         final Map<Segment, SegmentWithData> segmentMap =
             new HashMap<Segment, SegmentWithData>();
         Throwable throwable = null;
         try {
-            int arity = defaultColumns.length;
-            SortedSet<Comparable>[] axisValueSets =
-                getDistinctValueWorkspace(arity);
-
             stmt = createExecuteSql(
-                cellRequestCount,
+                groupingSetsList.getCellRequestCount(),
                 groupingSetsList,
                 sql);
 
@@ -323,37 +311,14 @@ public class SegmentLoader {
                 return segmentMap;
             }
 
-            boolean[] axisContainsNull = new boolean[arity];
-
-            RowList rows =
-                processData(
-                    stmt,
-                    axisContainsNull,
-                    axisValueSets,
-                    groupingSetsList);
-
-            boolean sparse =
-                setAxisDataAndDecideSparseUse(
-                    axisValueSets,
-                    axisContainsNull,
-                    groupingSetsList,
-                    rows);
-
-            final Map<BitKey, GroupingSetsList.Cohort> groupingDataSetsMap =
-                createDataSetsForGroupingSets(
-                    groupingSetsList,
-                    sparse,
-                    rows.getTypes().subList(
-                        arity, rows.getTypes().size()));
-
-            loadDataToDataSets(
-                groupingSetsList, rows, groupingDataSetsMap);
-
-            setDataToSegments(
-                this.cacheMgr,
-                groupingSetsList,
-                groupingDataSetsMap,
-                segmentMap);
+            final List<GroupingSetsList> lists =
+                groupingSetsList.getListOfEachCondition();
+            final List<LoadedRows> rowsOfEachCondition =
+                processData(stmt, groupingSetsList);
+            for (int i = 0; i < lists.size(); i++) {
+                setRowsToSegments(
+                    lists.get(i), rowsOfEachCondition.get(i), segmentMap);
+            }
 
             return segmentMap;
         } catch (Throwable e) {
@@ -372,6 +337,36 @@ public class SegmentLoader {
                 groupingSetsList,
                 throwable);
         }
+    }
+
+    /** Puts the rows of one condition into its segments. */
+    private void setRowsToSegments(
+        GroupingSetsList groupingSetsList,
+        LoadedRows loadedRows,
+        Map<Segment, SegmentWithData> segmentMap)
+    {
+        final RowList rows = loadedRows.rows;
+        final int arity = groupingSetsList.getDefaultColumns().length;
+        final boolean sparse =
+            setAxisDataAndDecideSparseUse(
+                loadedRows.axisValueSets,
+                loadedRows.axisContainsNull,
+                groupingSetsList,
+                rows);
+
+        final Map<BitKey, GroupingSetsList.Cohort> groupingDataSetsMap =
+            createDataSetsForGroupingSets(
+                groupingSetsList,
+                sparse,
+                rows.getTypes().subList(arity, rows.getTypes().size()));
+
+        loadDataToDataSets(groupingSetsList, rows, groupingDataSetsMap);
+
+        setDataToSegments(
+            this.cacheMgr,
+            groupingSetsList,
+            groupingDataSetsMap,
+            segmentMap);
     }
 
     /**
@@ -696,6 +691,9 @@ public class SegmentLoader {
         for (Segment segment : groupingSetsList.getDefaultSegments()) {
             types.add(segment.aggMeasure.getInternalType());
         }
+        if (groupingSetsList.getConditions().size() > 1) {
+            types.add(SqlStatement.Type.INT);
+        }
         final Locus locus =
             new SqlStatement.StatementLocus(
                 Locus.peek().execution,
@@ -778,12 +776,16 @@ public class SegmentLoader {
             new SegmentCacheManager.Command<Void>() {
                 public Void call() throws Exception {
                     boolean atLeastOneActive = false;
-                    for (Segment seg : groupingSetsList.getDefaultSegments()) {
-                        final SegmentCacheIndex index =
-                            cacheMgr.getIndexRegistry().getIndex(seg.star);
-                        if (index.isLoading(seg.getHeader())) {
-                            index.linkSqlStatement(seg.getHeader(), stmt);
-                            atLeastOneActive = true;
+                    for (GroupingSet groupingSet
+                        : groupingSetsList.getGroupingSets())
+                    {
+                        for (Segment seg : groupingSet.getSegments()) {
+                            final SegmentCacheIndex index =
+                                cacheMgr.getIndexRegistry().getIndex(seg.star);
+                            if (index.isLoading(seg.getHeader())) {
+                                index.linkSqlStatement(seg.getHeader(), stmt);
+                                atLeastOneActive = true;
+                            }
                         }
                     }
                     if (!atLeastOneActive) {
@@ -800,10 +802,13 @@ public class SegmentLoader {
             });
     }
 
-    RowList processData(
+    /**
+     * Reads the rows of a statement.
+     *
+     * @return Rows of each condition
+     */
+    List<LoadedRows> processData(
         SqlStatement stmt,
-        final boolean[] axisContainsNull,
-        final SortedSet<Comparable>[] axisValueSets,
         final GroupingSetsList groupingSetsList) throws SQLException
     {
         List<Segment> segments = groupingSetsList.getDefaultSegments();
@@ -811,7 +816,7 @@ public class SegmentLoader {
         ResultSet rawRows = loadData(stmt, groupingSetsList);
         assert stmt != null;
         final List<SqlStatement.Type> types = stmt.guessTypes();
-        int arity = axisValueSets.length;
+        int arity = groupingSetsList.getDefaultColumns().length;
         final int groupingColumnStartIndex = arity + measureCount;
 
         // If we're using grouping sets, the SQL query will have a number of
@@ -824,12 +829,30 @@ public class SegmentLoader {
                     types.subList(0, groupingColumnStartIndex));
             processedTypes.add(SqlStatement.Type.OBJECT);
         } else {
-            processedTypes = types;
+            processedTypes = types.subList(0, groupingColumnStartIndex);
         }
-        final RowList processedRows = new RowList(processedTypes, 100);
+        final int conditionCount = groupingSetsList.getConditions().size();
+        final List<LoadedRows> rowsOfEachCondition =
+            new ArrayList<LoadedRows>(conditionCount);
+        for (int i = 0; i < conditionCount; i++) {
+            rowsOfEachCondition.add(
+                new LoadedRows(
+                    processedTypes, conditionCount == 1 ? 100 : 1, arity));
+        }
 
         while (rawRows.next()) {
-            checkResultLimit(++stmt.rowCount);
+            ++stmt.rowCount;
+            // If there are several conditions, the last column tells which.
+            final LoadedRows loadedRows =
+                rowsOfEachCondition.get(
+                    conditionCount == 1
+                        ? 0
+                        : rawRows.getInt(groupingColumnStartIndex + 1));
+            final RowList processedRows = loadedRows.rows;
+            final SortedSet<Comparable>[] axisValueSets =
+                loadedRows.axisValueSets;
+            final boolean[] axisContainsNull = loadedRows.axisContainsNull;
+            checkResultLimit(processedRows.size() + 1);
             processedRows.createRow();
 
             // get the columns
@@ -986,7 +1009,7 @@ public class SegmentLoader {
                         rawRows, columnIndex));
             }
         }
-        return processedRows;
+        return rowsOfEachCondition;
     }
 
     protected static void checkResultLimit(int currentCount) {
@@ -1039,7 +1062,10 @@ public class SegmentLoader {
         int measureCount = groupingSetsList.getDefaultSegments().size();
         int groupingFunctionsCount = groupingSetsList.getRollupColumns().size();
         List<SqlStatement.Type> types = stmt.guessTypes();
-        assert arity + measureCount + groupingFunctionsCount == types.size();
+        int conditionColumnCount =
+            groupingSetsList.getConditions().size() == 1 ? 0 : 1;
+        assert arity + measureCount + groupingFunctionsCount
+            + conditionColumnCount == types.size();
 
         return stmt.getResultSet();
     }
@@ -1103,6 +1129,23 @@ public class SegmentLoader {
                   + ", densityThreshold=" + densityThreshold;
         }
         return sparse;
+    }
+
+    /** Rows that a statement gives for one condition. */
+    static class LoadedRows {
+        final RowList rows;
+
+        /** Values of each column, without null. */
+        final SortedSet<Comparable>[] axisValueSets;
+
+        /** Whether each column has null. */
+        final boolean[] axisContainsNull;
+
+        LoadedRows(List<SqlStatement.Type> types, int capacity, int arity) {
+            this.rows = new RowList(types, capacity);
+            this.axisValueSets = getDistinctValueWorkspace(arity);
+            this.axisContainsNull = new boolean[arity];
+        }
     }
 
     /**

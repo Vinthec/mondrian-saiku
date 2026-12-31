@@ -9,8 +9,6 @@
 */
 package mondrian.calcite;
 
-import mondrian.rolap.agg.FactCondition;
-
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +29,7 @@ public class SegmentLoaderCalciteBackendTest {
 
     @Test public void unsupportedRequestIsAnErrorAndCounts() {
         try {
-            CalcitePlannerAdapters.fromSegmentLoad(null, FactCondition.ALL);
+            CalcitePlannerAdapters.fromSegmentLoad(null);
             fail("expected UnsupportedTranslation");
         } catch (UnsupportedTranslation ex) {
             assertNotNull(ex.getMessage());

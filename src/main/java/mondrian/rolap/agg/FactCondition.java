@@ -52,6 +52,23 @@ public abstract class FactCondition {
     }
 
     /**
+     * Creates a condition that is met if a column has any of several values.
+     *
+     * @param column Column
+     * @param values Values, at least one
+     */
+    static FactCondition ofValues(
+        RolapStar.Column column, Collection<Comparable> values)
+    {
+        final Set<List<Comparable>> keys =
+            new LinkedHashSet<List<Comparable>>();
+        for (Comparable value : values) {
+            keys.add(Collections.singletonList(value));
+        }
+        return new Keys(Collections.singletonList(column), keys);
+    }
+
+    /**
      * Creates a condition that is met if a table lists the fact's row of its
      * parent table under a value, such as an employee under a manager.
      *
@@ -278,6 +295,37 @@ public abstract class FactCondition {
             && ((Keys) this).canLookUp();
     }
 
+    /** Returns conditions that are all met if, and only if, this one is. */
+    final Collection<FactCondition> getFactors() {
+        return this == ALL
+            ? Collections.<FactCondition>emptySet()
+            : this instanceof And
+            ? ((And) this).conditions
+            : Collections.singleton(this);
+    }
+
+    /**
+     * Returns the first factor that gives some columns the values of any of
+     * several keys, or null if there is none.
+     */
+    final Keys getKeys(List<RolapStar.Column> columns) {
+        for (FactCondition factor : getFactors()) {
+            if (factor instanceof Keys && ((Keys) factor).canLookUp()
+                && ((Keys) factor).columns.equals(columns))
+            {
+                return (Keys) factor;
+            }
+        }
+        return null;
+    }
+
+    /** Returns the number of keys that the database looks up, if any. */
+    final int getKeyCount() {
+        return this instanceof Keys && ((Keys) this).canLookUp()
+            ? ((Keys) this).keys.size()
+            : 0;
+    }
+
     /** Calls the method of a visitor for this kind of condition. */
     public abstract <T> T accept(Visitor<T> visitor);
 
@@ -432,7 +480,8 @@ public abstract class FactCondition {
         }
     }
 
-    private static final class Keys extends FactCondition {
+    /** Condition that columns have the values of any of several keys. */
+    static final class Keys extends FactCondition {
         final List<RolapStar.Column> columns;
         final Collection<List<Comparable>> keys;
 

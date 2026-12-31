@@ -149,7 +149,7 @@ public final class MvMatcher {
         if (req.universalFalse) {
             return false;
         }
-        if (req.condition != FactCondition.ALL) {
+        if (req.conditions.getAny() != FactCondition.ALL) {
             // An aggregate table that has its columns is found before.
             return false;
         }

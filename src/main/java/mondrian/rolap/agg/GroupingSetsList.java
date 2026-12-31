@@ -44,6 +44,7 @@ public final class GroupingSetsList {
     private final int[] columnIndexToGroupingIndexMap;
 
     private final List<GroupingSet> groupingSets;
+    private final FactConditions conditions;
     private final int groupingBitKeyIndex;
 
     /**
@@ -56,8 +57,21 @@ public final class GroupingSetsList {
      * @param groupingSets List of groups of columns
      */
     public GroupingSetsList(List<GroupingSet> groupingSets) {
+        this(
+            groupingSets,
+            FactConditions.of(
+                groupingSets.isEmpty()
+                    ? FactCondition.ALL
+                    : groupingSets.get(0).getCondition()));
+    }
+
+    private GroupingSetsList(
+        List<GroupingSet> groupingSets, FactConditions conditions)
+    {
         this.groupingSets = groupingSets;
-        this.useGroupingSet = groupingSets.size() > 1;
+        this.conditions = conditions;
+        this.useGroupingSet =
+            groupingSets.size() > 1 && conditions.size() == 1;
         if (useGroupingSet) {
             this.groupingSetsColumns = getGroupingColumnsList(groupingSets);
             this.rollupColumns = findRollupColumns();
@@ -72,6 +86,54 @@ public final class GroupingSetsList {
         }
         this.columnIndexToGroupingIndexMap = loadRollupIndex();
         this.rollupColumnsBitKeyList = loadGroupingColumnBitKeys();
+    }
+
+    /**
+     * Creates the list of grouping sets that one statement loads although other
+     * facts count for each. They have the same columns and measures, and none
+     * is a roll-up of another.
+     *
+     * @param groupingSets Grouping sets whose conditions have the same shape
+     */
+    static GroupingSetsList ofConditions(List<GroupingSet> groupingSets) {
+        final List<FactCondition> list = new ArrayList<FactCondition>();
+        for (GroupingSet groupingSet : groupingSets) {
+            list.add(groupingSet.getFullCondition());
+        }
+        return new GroupingSetsList(groupingSets, FactConditions.of(list));
+    }
+
+    /**
+     * Returns which facts count. If there are several conditions, there is one
+     * for each grouping set, which includes the predicates of its columns.
+     */
+    public FactConditions getConditions() {
+        return conditions;
+    }
+
+    /**
+     * Returns the segments of each condition apart, in the order of the
+     * conditions.
+     */
+    List<GroupingSetsList> getListOfEachCondition() {
+        if (conditions.size() == 1) {
+            return Collections.singletonList(this);
+        }
+        final List<GroupingSetsList> lists = new ArrayList<GroupingSetsList>();
+        for (GroupingSet groupingSet : groupingSets) {
+            lists.add(
+                new GroupingSetsList(Collections.singletonList(groupingSet)));
+        }
+        return lists;
+    }
+
+    /** Returns the number of missed cells that need the segments. */
+    int getCellRequestCount() {
+        int count = 0;
+        for (GroupingSet groupingSet : groupingSets) {
+            count += groupingSet.getCellRequestCount();
+        }
+        return count;
     }
 
     List<RolapStar.Column[]> getGroupingColumnsList(
@@ -210,7 +272,9 @@ public final class GroupingSetsList {
     }
 
     public List<GroupingSet> getRollupGroupingSets() {
-        return groupingSets.subList(1, groupingSets.size());
+        return useGroupingSet
+            ? groupingSets.subList(1, groupingSets.size())
+            : Collections.<GroupingSet>emptyList();
     }
 
     /**

@@ -77,9 +77,7 @@ public class SegmentLoaderTest extends BatchTestCase {
         }
 
         @Override
-        String generateSql(
-            List<GroupingSet> groupingSets, FactCondition condition)
-        {
+        String generateSql(GroupingSetsList groupingSetsList) {
             return "";
         }
     }
@@ -104,7 +102,7 @@ public class SegmentLoaderTest extends BatchTestCase {
             new SegmentCacheManager.Command<Void>() {
                 public Void call() {
                     loader.load(
-                        0, groupingSets, FactCondition.ALL, segmentFutures);
+                        new GroupingSetsList(groupingSets), segmentFutures);
                     return null;
                 }
 
@@ -374,17 +372,12 @@ public class SegmentLoaderTest extends BatchTestCase {
                 return stmt;
             }
         };
-        int axisCount = 4;
-        SortedSet<Comparable>[] axisValueSet =
-            loader.getDistinctValueWorkspace(axisCount);
-        boolean[] axisContainsNull = new boolean[axisCount];
-
-        SegmentLoader.RowList list =
-            loader.processData(
-                stmt,
-                axisContainsNull,
-                axisValueSet,
-                new GroupingSetsList(groupingSets));
+        final SegmentLoader.LoadedRows loadedRows =
+            loader.processData(stmt, new GroupingSetsList(groupingSets))
+                .get(0);
+        SortedSet<Comparable>[] axisValueSet = loadedRows.axisValueSets;
+        boolean[] axisContainsNull = loadedRows.axisContainsNull;
+        SegmentLoader.RowList list = loadedRows.rows;
         int totalNoOfRows = 12;
         int lengthOfRowWithBitKey = 6;
         assertEquals(totalNoOfRows, list.size());
@@ -449,18 +442,12 @@ public class SegmentLoaderTest extends BatchTestCase {
                 return stmt;
             }
         };
-        int axisCount = 4;
-        SortedSet<Comparable>[] axisValueSet =
-            loader.getDistinctValueWorkspace(axisCount);
-        boolean[] axisContainsNull = new boolean[axisCount];
         List<GroupingSet> groupingSets = new ArrayList<GroupingSet>();
         groupingSets.add(groupingSetsInfo);
 
-        loader.processData(
-            stmt,
-            axisContainsNull,
-            axisValueSet,
-            new GroupingSetsList(groupingSets));
+        boolean[] axisContainsNull =
+            loader.processData(stmt, new GroupingSetsList(groupingSets))
+                .get(0).axisContainsNull;
 
         assertFalse(axisContainsNull[0]);
         assertFalse(axisContainsNull[1]);
@@ -495,14 +482,11 @@ public class SegmentLoaderTest extends BatchTestCase {
         List<GroupingSet> groupingSets = new ArrayList<GroupingSet>();
         groupingSets.add(groupingSetsInfo);
 
-        SortedSet<Comparable>[] axisValueSet =
-            loader.getDistinctValueWorkspace(4);
-        SegmentLoader.RowList list =
-            loader.processData(
-                stmt,
-                new boolean[4],
-                axisValueSet,
-                new GroupingSetsList(groupingSets));
+        final SegmentLoader.LoadedRows loadedRows =
+            loader.processData(stmt, new GroupingSetsList(groupingSets))
+                .get(0);
+        SortedSet<Comparable>[] axisValueSet = loadedRows.axisValueSets;
+        SegmentLoader.RowList list = loadedRows.rows;
         int totalNoOfRows = 3;
         assertEquals(totalNoOfRows, list.size());
         int lengthOfRowWithoutBitKey = 5;
@@ -897,14 +881,14 @@ public class SegmentLoaderTest extends BatchTestCase {
     /** Which facts count depends on the role, so it must be known. */
     public void testFactsAreNotReadWithoutKnownRole() {
         final SegmentLoader loader = new SegmentLoader(cacheMgr);
-        final List<GroupingSet> groupingSets =
-            Collections.singletonList(getDefaultGroupingSet());
-        assertNotNull(loader.generateSql(groupingSets, FactCondition.ALL));
+        final GroupingSetsList groupingSetsList =
+            new GroupingSetsList(
+                Collections.singletonList(getDefaultGroupingSet()));
+        assertNotNull(loader.generateSql(groupingSetsList));
         // Only the locus tells the role.
         Locus.pop(locus);
         try {
-            final String sql =
-                loader.generateSql(groupingSets, FactCondition.ALL);
+            final String sql = loader.generateSql(groupingSetsList);
             fail("expected an error, got " + sql);
         } catch (MondrianException e) {
             assertTrue(

@@ -64,7 +64,8 @@ They are two members, with the same name and different unique names.
 
 The cells of the manager have the same values with a closure table and without.
 Without one, Mondrian lists the members of the team, and each manager has an SQL
-statement of her own. With one, a statement reads many managers at once. So a
+statement of her own, except on [PostgreSQL](#a-set-for-each-row). With one, a
+statement reads many managers at once, and is shorter. So a
 closure table is advisable for a large tree. The salaries of all 1,156 employees
 of FoodMart, 111 of whom are managers, take 113 statements and 1.2 seconds
 without it, and 2 statements and 0.1 seconds with it.
@@ -94,6 +95,31 @@ one list of the other keys for each of them:
   it;
 - a member whose key is a text that an SQL expression computes, because the type
   of the expression in the database is not known.
+
+## A set for each row
+
+Each row of a table may have a set of its own: the days until each day, or the
+members of each region that a role sees. On PostgreSQL, one statement reads
+them all:
+
+1. it totals the facts of each key, for example of each day;
+2. it joins the totals with the keys of each set;
+3. it totals each set.
+
+So a fact is read once, however many sets it is in. The totals until each of
+1,096 days, of 3 million facts, take 1 statement on the facts and 3 seconds. A
+statement for each set took 41 seconds.
+
+This needs a measure that can be added up: a sum, a count, a minimum, a maximum
+or an average. These have a statement for each set:
+
+- a distinct count. How long one statement takes depends on the number of
+  different values, which Mondrian does not know. With 1,000 values it was
+  faster than a statement for each set, or 3 times slower; with values that are
+  all different, it was up to 10 times slower;
+- a measure that is read through a bridge table;
+- a set whose condition has another form than that of the others, for example
+  tuples that have an 'all' member here and there.
 
 ## A formula that chooses a member
 
@@ -160,6 +186,10 @@ an element contains another. It replaces totals by what a role sees of them, and
 turns elements into one `FactCondition`: values of columns, and, or. A slicer is
 one condition, without the elements that another one contains. A sum that counts
 a fact twice has a condition for each time, and adds their values.
+
+`StatementPlan` puts the conditions that have the same columns in one statement,
+if the measures can be added up, and `ConditionsWriter` writes it. The rows of
+the statement have the ordinal of the condition that they are for.
 
 A cell of single members has the condition of a set of one element. If the
 condition gives a column one value, this column is constrained, and one

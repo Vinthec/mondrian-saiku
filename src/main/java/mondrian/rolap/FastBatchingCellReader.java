@@ -393,7 +393,7 @@ class BatchLoader {
     private final RolapCube cube;
 
     private final Map<AggregationKey, Batch> batches =
-        new HashMap<AggregationKey, Batch>();
+        new LinkedHashMap<AggregationKey, Batch>();
 
     private final Set<SegmentHeader> cacheHeaders =
         new LinkedHashSet<SegmentHeader>();
@@ -601,15 +601,13 @@ class BatchLoader {
 
         final List<Future<Map<Segment, SegmentWithData>>> segmentMapFutures =
             new ArrayList<Future<Map<Segment, SegmentWithData>>>();
-        List<? extends Loadable> loadableList = batchList;
         if (shouldUseGroupingFunction()) {
             LOGGER.debug("Using grouping sets");
-            loadableList = groupBatches(batchList);
-        }
-
-        // Load batches in turn.
-        for (Loadable loadable : loadableList) {
-            loadable.load(segmentMapFutures);
+            loadInTurn(groupBatches(batchList), segmentMapFutures);
+        } else if (dialect.looksUpValues()) {
+            loadTogether(batchList, segmentMapFutures);
+        } else {
+            loadInTurn(batchList, segmentMapFutures);
         }
 
         if (LOGGER.isDebugEnabled()) {
@@ -628,6 +626,38 @@ class BatchLoader {
             converterMap,
             segmentMapFutures,
             futures);
+    }
+
+    private static void loadInTurn(
+        List<? extends Loadable> loadables,
+        List<Future<Map<Segment, SegmentWithData>>> segmentFutures)
+    {
+        for (Loadable loadable : loadables) {
+            loadable.load(segmentFutures);
+        }
+    }
+
+    /**
+     * Loads batches with as few statements as possible: one can load several
+     * batches that only differ in which facts count.
+     */
+    private void loadTogether(
+        List<Batch> batchList,
+        List<Future<Map<Segment, SegmentWithData>>> segmentFutures)
+    {
+        if (batchList.isEmpty()) {
+            return;
+        }
+        final SegmentLoader segmentLoader =
+            batchList.get(0).getSegmentLoader();
+        final List<GroupingSet> groupingSets = new ArrayList<GroupingSet>();
+        for (Batch batch : batchList) {
+            final GroupingSetsCollector collector =
+                new GroupingSetsCollector(true);
+            batch.loadAggregation(collector, segmentFutures);
+            groupingSets.addAll(collector.getGroupingSets());
+        }
+        segmentLoader.loadConditions(groupingSets, segmentFutures);
     }
 
     static List<Loadable> groupBatches(List<Batch> batchList) {
@@ -778,25 +808,13 @@ class BatchLoader {
                 new GroupingSetsCollector(true);
             this.detailedBatch.loadAggregation(batchCollector, segmentFutures);
 
-            int cellRequestCount = 0;
             for (Batch batch : summaryBatches) {
                 batch.loadAggregation(batchCollector, segmentFutures);
-                cellRequestCount += batch.cellRequestCount;
             }
 
-            getSegmentLoader().load(
-                cellRequestCount,
-                batchCollector.getGroupingSets(),
-                detailedBatch.batchKey.getCondition(),
+            detailedBatch.getSegmentLoader().load(
+                new GroupingSetsList(batchCollector.getGroupingSets()),
                 segmentFutures);
-        }
-
-        SegmentLoader getSegmentLoader() {
-            DataServicesProvider provider =
-                DataServicesLocator.getDataServicesProvider(
-                    detailedBatch.getStar().getSchema()
-                        .getDataServiceProviderName());
-            return provider.getSegmentLoader(detailedBatch.getCacheMgr());
         }
     }
 
@@ -959,6 +977,13 @@ class BatchLoader {
 
         public SegmentCacheManager getCacheMgr() {
             return cacheMgr;
+        }
+
+        SegmentLoader getSegmentLoader() {
+            DataServicesProvider provider =
+                DataServicesLocator.getDataServicesProvider(
+                    getStar().getSchema().getDataServiceProviderName());
+            return provider.getSegmentLoader(cacheMgr);
         }
 
         public final void load(

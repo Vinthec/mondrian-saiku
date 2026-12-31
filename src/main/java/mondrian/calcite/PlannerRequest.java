@@ -10,6 +10,7 @@
 package mondrian.calcite;
 
 import mondrian.rolap.agg.FactCondition;
+import mondrian.rolap.agg.FactConditions;
 import mondrian.spi.Dialect;
 
 import java.util.ArrayList;
@@ -29,6 +30,9 @@ public final class PlannerRequest {
 
     public enum AggFn { SUM, COUNT, MIN, MAX, AVG, PERCENTILE_CONT }
     public enum Order { ASC, DESC }
+
+    /** Name of the column that tells the ordinal of a condition. */
+    public static final String CONDITION_ALIAS = "g";
 
     public static final class Column {
         /** Optional table qualifier; null when unambiguous. */
@@ -692,8 +696,10 @@ public final class PlannerRequest {
     public final List<Column> projections;
     public final List<Filter> filters;
     public final List<TupleFilter> tupleFilters;
-    /** Which rows of the fact table count, apart from the filters. */
-    public final FactCondition condition;
+    /** Which rows of the fact table count, apart from the filters. If there are
+     *  several conditions, each has its own rows in the result, and the column
+     *  {@link #CONDITION_ALIAS} after the measures tells its ordinal. */
+    public final FactConditions conditions;
     public final List<Having> havings;
     public final List<ComputedMeasure> computedMeasures;
     public final List<OrderBy> orderBy;
@@ -745,7 +751,7 @@ public final class PlannerRequest {
         this.computedMeasures = List.copyOf(b.computedMeasures);
         this.orderBy = List.copyOf(b.orderBy);
         this.distinct = b.distinct;
-        this.condition = b.condition;
+        this.conditions = b.conditions;
         this.universalFalse = b.universalFalse;
         this.limit = b.limit;
         this.unionArms = List.copyOf(b.unionArms);
@@ -799,7 +805,8 @@ public final class PlannerRequest {
             new ArrayList<>();
         private final List<OrderBy> orderBy = new ArrayList<>();
         private boolean distinct;
-        private FactCondition condition = FactCondition.ALL;
+        private FactConditions conditions =
+            FactConditions.of(FactCondition.ALL);
         private boolean universalFalse;
         private int limit;
         private final List<PlannerRequest> unionArms = new ArrayList<>();
@@ -877,8 +884,8 @@ public final class PlannerRequest {
         public Builder addFilter(Filter f) { filters.add(f); return this; }
         /** Sets which rows of the fact table count. Their tables have to be
          *  joined. */
-        public Builder condition(FactCondition c) {
-            this.condition = c;
+        public Builder conditions(FactConditions c) {
+            this.conditions = c;
             return this;
         }
         public Builder addTupleFilter(TupleFilter f) {

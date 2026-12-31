@@ -15,15 +15,9 @@ import mondrian.rolap.agg.FactCondition;
 import com.google.common.collect.ImmutableList;
 
 import org.apache.calcite.rel.RelNode;
-import org.apache.calcite.rel.logical.LogicalAggregate;
-import org.apache.calcite.rel.type.RelDataType;
-import org.apache.calcite.rel.type.RelDataTypeFactory;
-import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSubQuery;
-import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.tools.RelBuilder;
-import org.apache.calcite.util.ImmutableBitSet;
 
 import java.util.*;
 
@@ -124,77 +118,25 @@ final class ConditionWriter implements FactCondition.Visitor<RexNode> {
             all.add(isAnyOf(columns.get(ordinal), values));
         } else if (!others.isEmpty()) {
             final List<RexNode> fields = new ArrayList<>();
+            final ValueTable table = new ValueTable();
             for (int ordinal : others) {
+                final List<Object> values = new ArrayList<>(keys.size());
+                for (List<Comparable> key : keys) {
+                    values.add(key.get(ordinal));
+                }
+                table.addColumn(
+                    "k" + fields.size(), values,
+                    columns.get(ordinal).getExpression().getDatabaseType());
                 fields.add(field(columns.get(ordinal)));
             }
             all.add(
                 RexSubQuery.in(
-                    tableOf(columns, others, keys),
-                    ImmutableList.copyOf(fields)));
+                    table.toRel(b), ImmutableList.copyOf(fields)));
         }
         return b.and(all);
     }
 
-    /**
-     * Creates a table whose rows are some of the values of keys.
-     *
-     * <p>The rows are grouped, although all are distinct. PostgreSQL takes each
-     * column of {@code VALUES} for unique. It then expects far fewer rows than
-     * there are, and looks up the facts of each key in an index.
-     *
-     * <p>A text that is compared to a column has the type of the column, but
-     * in {@code VALUES} it has the type 'text'. That is not equal to a 'char'
-     * that ends with spaces, and can not be compared to a 'uuid'. So texts are
-     * converted to the type of their column.
-     */
-    private RelNode tableOf(
-        List<RolapStar.Column> columns,
-        List<Integer> ordinals,
-        List<List<Comparable>> keys)
-    {
-        final List<List<RexLiteral>> rows = new ArrayList<>(keys.size());
-        for (List<Comparable> key : keys) {
-            final List<RexLiteral> row = new ArrayList<>(ordinals.size());
-            for (int ordinal : ordinals) {
-                row.add(
-                    (RexLiteral) CalciteSqlPlanner.keyLiteral(
-                        b, key.get(ordinal)));
-            }
-            rows.add(row);
-        }
-        final RelDataTypeFactory.Builder type = b.getTypeFactory().builder();
-        for (int i = 0; i < ordinals.size(); i++) {
-            final List<RelDataType> types = new ArrayList<>(rows.size());
-            for (List<RexLiteral> row : rows) {
-                types.add(row.get(i).getType());
-            }
-            type.add("k" + i, b.getTypeFactory().leastRestrictive(types));
-        }
-        b.values(rows, type.build());
-        final List<RexNode> fields = new ArrayList<>();
-        final List<String> names = new ArrayList<>();
-        for (int i = 0; i < ordinals.size(); i++) {
-            final RexNode field = b.field(i);
-            fields.add(
-                SqlTypeUtil.inCharFamily(field.getType())
-                    ? CalciteSqlPlanner.castRex(
-                        b, field,
-                        columns.get(ordinals.get(i)).getExpression()
-                            .getDatabaseType())
-                    : field);
-            names.add("k" + i);
-        }
-        b.project(fields, names);
-        // Not RelBuilder.distinct, which knows that the keys are distinct.
-        return LogicalAggregate.create(
-            b.build(),
-            Collections.emptyList(),
-            ImmutableBitSet.range(ordinals.size()),
-            null,
-            Collections.emptyList());
-    }
-
-    private static boolean isUnknown(Comparable value) {
+    static boolean isUnknown(Comparable value) {
         return CalcitePlannerAdapters.unwrapSqlNull(value) == null;
     }
 
@@ -252,7 +194,7 @@ final class ConditionWriter implements FactCondition.Visitor<RexNode> {
         return list;
     }
 
-    private RexNode field(RolapStar.Column column) {
+    RexNode field(RolapStar.Column column) {
         return CalciteSqlPlanner.fieldRef(
             b,
             CalcitePlannerAdapters.toColumn(

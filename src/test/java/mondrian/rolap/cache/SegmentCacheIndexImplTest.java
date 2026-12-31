@@ -24,10 +24,12 @@ import org.junit.Test;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.sql.Statement;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -198,6 +200,53 @@ public class SegmentCacheIndexImplTest {
 
         assertFalse(index.getFuture(Execution.NONE, header2).isDone());
         assertTrue(index.loadSucceeded(header2, body()));
+    }
+
+    /**
+     * A statement that loads two segments runs as long as somebody waits for
+     * one of them.
+     */
+    @Test
+    public void statementOfTwoSegmentsRunsUntilNobodyWaits() {
+        final AtomicInteger cancelCount = new AtomicInteger();
+        final Statement statement = statement(cancelCount);
+        final Execution other = new Execution(null, 0);
+        index.add(header, null, true);
+        index.add(flushedHeader, null, true);
+        index.linkSqlStatement(header, statement);
+        index.linkSqlStatement(flushedHeader, statement);
+        final Future<SegmentBody> first =
+            index.getFuture(Execution.NONE, header);
+        final Future<SegmentBody> second =
+            index.getFuture(other, flushedHeader);
+
+        index.cancel(Execution.NONE);
+        assertTrue(first.isDone());
+        assertFalse(second.isDone());
+        assertEquals(0, cancelCount.get());
+
+        index.cancel(other);
+        assertTrue(second.isDone());
+        assertEquals(1, cancelCount.get());
+    }
+
+    /** Returns a statement that counts how often it is cancelled. */
+    private static Statement statement(final AtomicInteger cancelCount) {
+        return (Statement) Proxy.newProxyInstance(
+            Statement.class.getClassLoader(),
+            new Class<?>[] {Statement.class},
+            new InvocationHandler() {
+                public Object invoke(
+                    Object proxy, Method method, Object[] args)
+                {
+                    if (method.getName().equals("cancel")) {
+                        cancelCount.incrementAndGet();
+                    }
+                    return method.getReturnType() == boolean.class
+                        ? Boolean.FALSE
+                        : null;
+                }
+            });
     }
 
     private List<SegmentHeader> locate() {
