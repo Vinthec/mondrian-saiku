@@ -17,16 +17,17 @@ import java.sql.*;
 import java.util.*;
 
 /**
- * The engine as it was before this branch, next to the one under test.
+ * The engine as it was before undefined cells were told apart, version
+ * 4.8.1.34, next to the one under test.
  *
  * <p>Its classes have the same names, therefore they come from a jar that is
  * not on the class path, through a class loader of their own. Everything else,
  * such as olap4j and the JDBC driver, is shared: this is how a test talks to
- * it. See {@code src/test/original-engine/README.md}.
+ * it. Maven copies the jar, see {@code pom.xml}.
  */
 final class OriginalEngine {
     private static final File JAR =
-        new File("src/test/original-engine/mondrian-4.8.1.34-e30ccec.jar");
+        new File("target/original-engine/mondrian.jar");
 
     private final Driver driver;
     private final ClassLoader classLoader;

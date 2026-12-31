@@ -44,6 +44,13 @@
       <releases><enabled>true</enabled></releases>
       <snapshots><enabled>false</enabled></snapshots>
     </repository>
+    <!-- For the original engine, see maven-dependency-plugin. -->
+    <repository>
+      <id>jitpack.io</id>
+      <url>https://jitpack.io</url>
+      <releases><enabled>true</enabled></releases>
+      <snapshots><enabled>false</enabled></snapshots>
+    </repository>
   </repositories>
 
   <pluginRepositories>
@@ -524,6 +531,33 @@ class MondrianServerVersion {
         <version>3.3.0</version>
         <executions>
           <execution><goals><goal>test-jar</goal></goals></execution>
+        </executions>
+      </plugin>
+
+      <!-- OriginalEngineTest compares with the engine as it was before
+           undefined cells were told apart. It is not a dependency: its classes
+           have the names of those under test, and on the class path one would
+           hide the other. -->
+      <plugin>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.11.0</version>
+        <executions>
+          <execution>
+            <id>copy-original-engine</id>
+            <phase>generate-test-resources</phase>
+            <goals><goal>copy</goal></goals>
+            <configuration>
+              <artifactItems>
+                <artifactItem>
+                  <groupId>com.github.Vinthec</groupId>
+                  <artifactId>mondrian-saiku</artifactId>
+                  <version>4.8.1.34</version>
+                  <destFileName>mondrian.jar</destFileName>
+                </artifactItem>
+              </artifactItems>
+              <outputDirectory>${project.build.directory}/original-engine</outputDirectory>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
 

@@ -3,7 +3,6 @@ dist
 
 *.jar
 !lib/repo/**/*.jar
-!src/test/original-engine/*.jar
 *.log
 *.log.*
 *~
