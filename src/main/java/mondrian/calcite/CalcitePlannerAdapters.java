@@ -3476,8 +3476,7 @@ public final class CalcitePlannerAdapters {
         // load is not pushed down) unless the load is homogeneous: every
         // measure in it declares the SAME distinct key, and no plain measure
         // is mixed in (de-duping a plain SUM on someone else's key would be
-        // silently wrong). A heterogeneous load is split into per-measure
-        // segments by the caller, each of which is homogeneous.
+        // silently wrong). BatchLoader loads the measures of each key apart.
         if (bridgeWeight == null) {
             applyMeasureLevelDistinctGrain(b, segments);
         }
@@ -4559,8 +4558,8 @@ public final class CalcitePlannerAdapters {
      * <p>Fails closed: a load mixing a distinct-grain measure with a plain
      * measure (de-duping a plain SUM would be silently wrong) or mixing two
      * different distinct keys (the request-wide grain cannot satisfy both) is
-     * refused with {@link UnsupportedTranslation}, so the caller re-issues it
-     * as homogeneous per-measure segments. A bridge grain already pinned by
+     * refused with {@link UnsupportedTranslation}. {@code BatchLoader} loads
+     * the measures of each key apart. A bridge grain already pinned by
      * the #103 path takes precedence and is left untouched (a bridge load
      * never carries a measure-level distinct key in the corpus, but the guard
      * keeps the two grains from clobbering each other).

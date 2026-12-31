@@ -1,0 +1,162 @@
+/*
+// This software is subject to the terms of the Eclipse Public License v1.0
+// Agreement, available at the following URL:
+// http://www.eclipse.org/legal/epl-v10.html.
+// You must accept the terms of that agreement to use this software.
+//
+// Copyright (C) 2026 Spicule
+// All Rights Reserved.
+*/
+package mondrian.test;
+
+import mondrian.olap.Cell;
+import mondrian.olap.Connection;
+import mondrian.olap.Result;
+
+import org.junit.jupiter.api.*;
+
+import java.sql.SQLException;
+import java.sql.Statement;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+
+/**
+ * Tests sets of members, on PostgreSQL, if a fact belongs to several members or
+ * several facts repeat a value.
+ *
+ * <p>The facts are accounts. Alice and Bob share account 1, and Alice and Carol
+ * share account 3. Nobody owns account 5. Accounts 3 and 4 repeat the balance
+ * of one contract, and all accounts repeat the fee of their city.
+ *
+ * <pre>
+ * account  region  balance  contract  city  fee  owners
+ *    1     North     1000       1     Aix    5   Alice, Bob
+ *    2     South      500       2     Aix    5   Bob
+ *    3     North      300       3     Bonn   7   Alice, Carol
+ *    4     North      300       3     Bonn   7   Carol
+ *    5     South       50       5     Aix    5
+ * </pre>
+ */
+public class SharedFactTest {
+    private static java.sql.Connection database;
+    private static Connection connection;
+
+    @BeforeAll
+    public static void setUp() throws SQLException {
+        final String url = TestPostgres.createDatabase();
+        database =
+            java.sql.DriverManager.getConnection(url, TestPostgres.USER, "");
+        execute(
+            "create table region as select *"
+            + " from (values ('North'), ('South')) v (region_id)");
+        execute(
+            "create table customer as select *"
+            + " from (values ('Alice'), ('Bob'), ('Carol')) v (customer_id)");
+        execute(
+            "create table owner as select account_id, customer_id,"
+            + " cast(weight as numeric(3, 2)) as weight from (values"
+            + " (1, 'Alice', 0.5), (1, 'Bob', 0.5), (2, 'Bob', 1),"
+            + " (3, 'Alice', 0.5), (3, 'Carol', 0.5), (4, 'Carol', 1))"
+            + " v (account_id, customer_id, weight)");
+        execute(
+            "create table account as select * from (values"
+            + " (1, 'North', 1000, 1, 'Aix', 5),"
+            + " (2, 'South', 500, 2, 'Aix', 5),"
+            + " (3, 'North', 300, 3, 'Bonn', 7),"
+            + " (4, 'North', 300, 3, 'Bonn', 7),"
+            + " (5, 'South', 50, 5, 'Aix', 5))"
+            + " v (account_id, region_id, balance, contract_id, city, fee)");
+        connection = TestPostgres.connect(url, createSchema());
+    }
+
+    private static String createSchema() {
+        return "<Schema name='Bank' metamodelVersion='4.0'><PhysicalSchema>"
+            + "<Table name='account'><Key><Column name='account_id'/></Key>"
+            + "</Table><Table name='owner'/><Table name='customer'/>"
+            + "<Table name='region'/></PhysicalSchema>"
+            + "<Dimension name='Customer' table='customer' key='Customer'>"
+            + "<Attributes><Attribute name='Customer'"
+            + " keyColumn='customer_id'/></Attributes></Dimension>"
+            + "<Dimension name='Region' table='region' key='Region'>"
+            + "<Attributes><Attribute name='Region' keyColumn='region_id'/>"
+            + "</Attributes></Dimension>"
+            + "<Cube name='Accounts'><Dimensions>"
+            + "<Dimension source='Customer'/><Dimension source='Region'/>"
+            + "</Dimensions><MeasureGroups>"
+            + "<MeasureGroup name='Accounts' table='account'><Measures>"
+            + "<Measure name='Balance' column='balance' aggregator='sum'/>"
+            + "<Measure name='Contract Balance' column='balance'"
+            + " aggregator='sum' distinctKeyColumn='contract_id'/>"
+            + "<Measure name='Contract Average' column='balance'"
+            + " aggregator='avg' distinctKeyColumn='contract_id'/>"
+            + "<Measure name='City Fee' column='fee'"
+            + " aggregator='sum' distinctKeyColumn='city'/>"
+            + "<Measure name='Cities' column='city'"
+            + " aggregator='distinct-count'/>"
+            + "<Measure name='Balances' column='balance'"
+            + " aggregator='distinct-count'/>"
+            + "<Measure name='Count' aggregator='count'/>"
+            + "</Measures><DimensionLinks>"
+            + "<ForeignKeyLink dimension='Region'"
+            + " foreignKeyColumn='region_id'/>"
+            + "<BridgeLink dimension='Customer' bridgeTable='owner'"
+            + " factForeignKeyColumn='account_id'"
+            + " bridgeFactKeyColumn='account_id'"
+            + " bridgeDimensionKeyColumn='customer_id'"
+            + " aggregation='weighted' weightColumn='weight'/>"
+            + "</DimensionLinks></MeasureGroup></MeasureGroups></Cube>"
+            + "</Schema>";
+    }
+
+    private static void execute(String sql) throws SQLException {
+        try (Statement statement = database.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    @AfterAll
+    public static void tearDown() throws SQLException {
+        connection.close();
+        database.close();
+    }
+
+    /**
+     * A question may have measures that count each value of a key once,
+     * measures of another key, and measures of all facts.
+     */
+    @Test
+    public void measuresOfDifferentKeys() {
+        final String columns =
+            "SELECT {[Measures].[Balance], [Measures].[Contract Balance],"
+            + " [Measures].[Contract Average], [Measures].[City Fee]} ON 0";
+        assertValues(
+            columns + ", [Region].[Region].Members ON 1 FROM [Accounts]",
+            2150, 1850, 462.5, 12,
+            1600, 1300, 650, 12,
+            550, 550, 275, 5);
+        assertValues(
+            columns + " FROM [Accounts] WHERE"
+            + " {[Region].[Region].[North], [Region].[Region].[South]}",
+            2150, 1850, 462.5, 12);
+    }
+
+    /** Checks the value of each cell, row by row. */
+    private static void assertValues(String query, double... expected) {
+        final Result result = connection.execute(connection.parseQuery(query));
+        final int columnCount = result.getAxes()[0].getPositions().size();
+        final int axisCount = result.getAxes().length;
+        final double[] values = new double[expected.length];
+        for (int i = 0; i < values.length; i++) {
+            final int column = i % columnCount;
+            final Cell cell =
+                result.getCell(
+                    axisCount == 1
+                        ? new int[] {column}
+                        : new int[] {column, i / columnCount});
+            values[i] = ((Number) cell.getValue()).doubleValue();
+        }
+        assertArrayEquals(expected, values, 0.0001, query);
+    }
+}
+
+// End SharedFactTest.java

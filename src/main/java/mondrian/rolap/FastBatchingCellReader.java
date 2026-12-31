@@ -1054,13 +1054,12 @@ class BatchLoader {
                 }
             }
 
-            final int measureCount = measuresList.size();
-            if (measureCount > 0) {
+            for (List<RolapStar.Measure> measures : groupByDistinctKey()) {
                 AggregationManager.loadAggregation(
                     starConverter,
                     cacheMgr,
                     cellRequestCount,
-                    measuresList,
+                    measures,
                     columns,
                     batchKey,
                     predicates,
@@ -1073,6 +1072,23 @@ class BatchLoader {
                 BATCH_LOGGER.debug(
                     "Batch.load (millis) " + (t2 - t1));
             }
+        }
+
+        /**
+         * Groups the measures by the key of which they count each value once.
+         * A statement reads one row for each value, or all rows.
+         */
+        private Collection<List<RolapStar.Measure>> groupByDistinctKey() {
+            final Map<RolapSchema.PhysColumn, List<RolapStar.Measure>> map =
+                new LinkedHashMap<
+                    RolapSchema.PhysColumn, List<RolapStar.Measure>>();
+            for (RolapStar.Measure measure : measuresList) {
+                map.computeIfAbsent(
+                    measure.getDistinctKeyColumn(),
+                    key -> new ArrayList<RolapStar.Measure>())
+                    .add(measure);
+            }
+            return map.values();
         }
 
         private void doSpecialHandlingOfDistinctCountMeasures(
@@ -1264,7 +1280,8 @@ class BatchLoader {
          * <li>both have same Fact Table; and
          * <li>the same facts count for both; and
          * <li>matching columns of this and other batch has the same value; and
-         * <li>non matching columns of this batch have ALL VALUES
+         * <li>non matching columns of this batch have ALL VALUES; and
+         * <li>the totals of a measure add up
          * </ul>
          */
         boolean canBatch(Batch other) {
@@ -1274,6 +1291,7 @@ class BatchLoader {
                 && hasSameMeasureList(other)
                 && !hasDistinctCountMeasure()
                 && !other.hasDistinctCountMeasure()
+                && !hasDistinctKeyMeasure()
                 && haveSameStarAndAggregation(other);
         }
 
@@ -1289,6 +1307,19 @@ class BatchLoader {
 
         boolean hasDistinctCountMeasure() {
             return getDistinctMeasureCount(measuresList) > 0;
+        }
+
+        /**
+         * Returns whether a measure counts each value of a key once. A value
+         * may occur in several groups, so their totals do not add up.
+         */
+        private boolean hasDistinctKeyMeasure() {
+            for (RolapStar.Measure measure : measuresList) {
+                if (measure.getDistinctKeyColumn() != null) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         boolean haveSameStarAndAggregation(Batch other) {
