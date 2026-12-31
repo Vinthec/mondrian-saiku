@@ -222,7 +222,8 @@ class AttributeLink {
                     keyNames.get(i),
                     column.getDatatype(),
                     column.getInternalType(),
-                    column.getColumnSize()));
+                    column.getColumnSize(),
+                    column.getDatabaseType()));
         }
         for (RolapSchema.PhysColumn column : keyList) {
             linked.addColumn(column);

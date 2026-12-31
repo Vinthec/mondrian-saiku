@@ -233,6 +233,13 @@ public class CellRequest {
             return true;
         }
 
+        public Boolean visitKeyTable(
+            List<RolapStar.Column> columns,
+            Collection<List<Comparable>> keys)
+        {
+            return false;
+        }
+
         public Boolean visitListed(
             RolapStar.Column column, Collection<Comparable> values)
         {

@@ -64,6 +64,19 @@
     </pluginRepository>
   </pluginRepositories>
 
+  <dependencyManagement>
+    <dependencies>
+      <!-- Version of PostgreSQL in tests. -->
+      <dependency>
+        <groupId>io.zonky.test.postgres</groupId>
+        <artifactId>embedded-postgres-binaries-bom</artifactId>
+        <version>19.0.0</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
   <dependencies>
     <!-- TIER 1 safe bumps (same package). TIER 2 (commons-lang/collections/pool/dbcp/math, dom4j 2.x) follow in subsequent passes. -->
     <dependency><groupId>commons-collections</groupId><artifactId>commons-collections</artifactId><version>3.2.2</version></dependency>
@@ -189,6 +202,22 @@
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>
       <version>42.7.4</version>
+      <scope>test</scope>
+    </dependency>
+    <!-- A real PostgreSQL server for tests, started from its programs in a
+         jar: neither Docker nor an installation is needed. See
+         mondrian.test.TestPostgres. The library brings the programs of
+         Windows, macOS and Linux for amd64, in the version that
+         dependencyManagement gives. -->
+    <dependency>
+      <groupId>io.zonky.test</groupId>
+      <artifactId>embedded-postgres</artifactId>
+      <version>2.2.3</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.zonky.test.postgres</groupId>
+      <artifactId>embedded-postgres-binaries-linux-arm64v8</artifactId>
       <scope>test</scope>
     </dependency>
     <!-- Apache Arrow Java: foundation for the Arrow-backed SegmentVector

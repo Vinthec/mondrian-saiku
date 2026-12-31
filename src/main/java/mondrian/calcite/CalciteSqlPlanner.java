@@ -45,6 +45,7 @@ import mondrian.olap.Member;
 import mondrian.spi.Dialect;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -1225,6 +1226,29 @@ public final class CalciteSqlPlanner {
         texts.add(buf.toString());
         return b.call(
             new SqlTextOperator(texts, typeName(e.datatype)), operands);
+    }
+
+    /**
+     * Converts a text to a type of the database, which Calcite may not know.
+     *
+     * @param databaseType Name of the type, as
+     *     {@link mondrian.rolap.RolapSchema.PhysColumn#getDatabaseType} gives
+     *     it
+     */
+    static RexNode castRex(RelBuilder b, RexNode text, String databaseType) {
+        if (databaseType == null) {
+            throw new IllegalArgumentException("type not known: " + text);
+        }
+        // The driver quotes a name only if it also tells the schema.
+        final String type =
+            databaseType.startsWith("\"")
+                ? databaseType
+                : '"' + databaseType.replace("\"", "\"\"") + '"';
+        return b.call(
+            new SqlTextOperator(
+                Arrays.asList("CAST(", " AS " + type + ")"),
+                SqlTypeName.VARCHAR),
+            text);
     }
 
     private static SqlTypeName typeName(Dialect.Datatype datatype) {

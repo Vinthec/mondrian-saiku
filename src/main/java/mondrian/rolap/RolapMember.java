@@ -237,6 +237,7 @@ public interface RolapMember extends Member, RolapCalculation {
             if (key instanceof String
                 || key instanceof Number
                 || key instanceof Boolean
+                || key instanceof UUID
                 || key instanceof Timestamp
                 || key instanceof Date
                 || key == RolapUtil.sqlNullValue)

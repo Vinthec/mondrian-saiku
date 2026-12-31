@@ -219,6 +219,11 @@ public class DelegatingDialect implements Dialect {
         return dialect.allowsRegularExpressionInWhereClause();
     }
 
+    @Override
+    public boolean looksUpValues() {
+        return dialect.looksUpValues();
+    }
+
     public String generateCountExpression(String exp) {
         return dialect.generateCountExpression(exp);
     }

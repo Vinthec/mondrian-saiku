@@ -11,8 +11,11 @@ package mondrian.test.oracle;
 import mondrian.olap.*;
 import mondrian.rolap.RolapUtil;
 import mondrian.test.PropertySaver;
+import mondrian.test.TestPostgres;
 
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -43,9 +46,36 @@ public class RandomGroupTest {
     private static final String[] MEASURES = {
         "Units", "Sales", "Average", "Smallest", "Largest", "Orders"};
 
-    /** Each test has a database, because the engine keeps its connections. */
-    private final String jdbcUrl =
-        "jdbc:hsqldb:mem:groups" + System.nanoTime();
+    /**
+     * Databases, which get different conditions for tuples. Each test creates
+     * one of its own, because the engine keeps its connections.
+     */
+    private enum Database {
+        /** Tries alternatives. */
+        HSQLDB("sa") {
+            String create() {
+                return "jdbc:hsqldb:mem:groups" + System.nanoTime();
+            }
+        },
+        /** Looks up keys in a table of values. */
+        POSTGRESQL(TestPostgres.USER) {
+            String create() throws SQLException {
+                return TestPostgres.createDatabase();
+            }
+        };
+
+        final String user;
+
+        Database(String user) {
+            this.user = user;
+        }
+
+        /** Creates an empty database, and returns its JDBC URL. */
+        abstract String create() throws SQLException;
+    }
+
+    private Database database;
+    private String jdbcUrl;
     private final PropertySaver propSaver = new PropertySaver();
     /** How often each case has been drawn. */
     private final Map<String, Integer> cases = new TreeMap<String, Integer>();
@@ -183,13 +213,12 @@ public class RandomGroupTest {
         }
     }
 
-    @BeforeEach
-    public void setUp() throws SQLException {
+    private void setUp(Database database) throws SQLException {
+        this.database = database;
         random = new Random(RandomQuestionTest.SEED);
-        final org.hsqldb.jdbc.jdbcDataSource dataSource =
-            new org.hsqldb.jdbc.jdbcDataSource();
-        dataSource.setDatabase(jdbcUrl);
-        connection = dataSource.getConnection("sa", "");
+        jdbcUrl = database.create();
+        connection =
+            java.sql.DriverManager.getConnection(jdbcUrl, database.user, "");
         load();
         propSaver.set(propSaver.props.DistinguishUndefinedCells, true);
         RolapUtil.setHook(
@@ -209,18 +238,26 @@ public class RandomGroupTest {
     public void tearDown() throws SQLException {
         RolapUtil.setHook(null);
         propSaver.reset();
-        execute("SHUTDOWN");
+        if (database == Database.HSQLDB) {
+            execute("SHUTDOWN");
+        }
         connection.close();
     }
 
-    @Test
-    public void testFromFacts() throws SQLException {
+    @ParameterizedTest
+    @EnumSource(Database.class)
+    public void testFromFacts(Database database) throws SQLException {
+        setUp(database);
         checkGroups(false);
         assertFalse(aggregateRead);
     }
 
-    @Test
-    public void testFromAggregateTables() throws SQLException {
+    @ParameterizedTest
+    @EnumSource(Database.class)
+    public void testFromAggregateTables(Database database)
+        throws SQLException
+    {
+        setUp(database);
         checkGroups(true);
         assertTrue(aggregateRead, "no aggregate table has been read");
     }
@@ -229,8 +266,10 @@ public class RandomGroupTest {
      * Asks for the values of each member, and of the group of it, together with
      * a random member of each other hierarchy.
      */
-    @Test
-    public void testSingleMembers() throws SQLException {
+    @ParameterizedTest
+    @EnumSource(Database.class)
+    public void testSingleMembers(Database database) throws SQLException {
+        setUp(database);
         for (Rights rights : Rights.values()) {
             final Connection mondrian = connect(rights, false);
             try {
@@ -960,7 +999,7 @@ public class RandomGroupTest {
             "create table \"sales\" (\"order_id\" integer,"
             + " \"ordered_on\" date, \"shipped_on\" date,"
             + " \"product_id\" integer, \"employee_id\" integer,"
-            + " \"units\" double)");
+            + " \"units\" double precision)");
         for (int i = 0; i < FACT_COUNT; i++) {
             execute(
                 "insert into \"sales\" values (" + random.nextInt(40) + ", "
@@ -1005,8 +1044,9 @@ public class RandomGroupTest {
     }
 
     private static final String AGGREGATE_COLUMNS =
-        "\"fact_count\" integer, \"units\" double, \"smallest\" double,"
-        + " \"largest\" double, \"average\" double)";
+        "\"fact_count\" integer, \"units\" double precision,"
+        + " \"smallest\" double precision, \"largest\" double precision,"
+        + " \"average\" double precision)";
     private static final String AGGREGATE_VALUES =
         "count(*), sum(\"units\"), min(\"units\"), max(\"units\"),"
         + " avg(\"units\")";
@@ -1015,7 +1055,7 @@ public class RandomGroupTest {
         final Util.PropertyList properties = new Util.PropertyList();
         properties.put("Provider", "mondrian");
         properties.put("Jdbc", jdbcUrl);
-        properties.put("JdbcUser", "sa");
+        properties.put("JdbcUser", database.user);
         properties.put("JdbcPassword", "");
         properties.put("CatalogContent", createSchema(useAggregates));
         if (rights != Rights.NONE) {

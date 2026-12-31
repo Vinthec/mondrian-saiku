@@ -81,6 +81,12 @@ public class PostgreSqlDialect extends JdbcDialectImpl {
         return true;
     }
 
+    /** Databases that come from PostgreSQL have not been measured. */
+    @Override
+    public boolean looksUpValues() {
+        return getDatabaseProduct() == DatabaseProduct.POSTGRESQL;
+    }
+
     public String generateRegularExpression(String source, String javaRegex) {
         try {
             Pattern.compile(javaRegex);

@@ -38,8 +38,9 @@ import java.util.*;
 final class FactGroup {
     /**
      * Largest number of comparisons in the condition of an SQL statement. A
-     * list of values of one column is a single one, but tuples that are not all
-     * combinations of some members need one for each member.
+     * list of values of one column is a single one, but tuples that are not
+     * all combinations of some members may need one for each member. See
+     * {@link FactCondition#getComparisonCount}.
      */
     static final int MAX_COMPARISONS = 1000;
 

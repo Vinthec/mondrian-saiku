@@ -81,9 +81,19 @@ A set of members is made of the facts of these members, and of no others. Even
 all members of a level leave out the facts that have no member of it, for example
 those without a product.
 
-Tuples that are not all combinations of some members make a long condition: 500
-pairs of a customer and a product are 1,000 comparisons, which is the limit. More
-of them are an error. A list of members, or a `CrossJoin` of lists, has no limit.
+A list of members, or a `CrossJoin` of lists, has no limit. Tuples that are not
+all combinations of some members make a long condition: 500 pairs of a customer
+and a product are 1,000 comparisons, which is the limit. More of them are an
+error.
+
+On PostgreSQL, such tuples have no limit either, because it looks up each fact
+in the list of their keys. Two kinds of members still need comparisons, but only
+one list of the other keys for each of them:
+
+- a member of a parent-child hierarchy, which has no key, but all members below
+  it;
+- a member whose key is a text that an SQL expression computes, because the type
+  of the expression in the database is not known.
 
 ## A formula that chooses a member
 
@@ -158,7 +168,10 @@ statement reads many values of it.
 A cell request carries any other condition, and so do the segments in the cache,
 whose header has its text. `ConditionWriter` writes it in SQL:
 
-- a list of members is `IN`, and a list of tuples is `OR`;
+- a list of members is `IN`, and a list of tuples is `OR`. On PostgreSQL, the
+  keys of tuples are the rows of `VALUES`, and texts are converted to the type of
+  their column. Other databases read such a table again for each fact, or have
+  not been measured: see `Dialect.looksUpValues`;
 - a manager is a subquery on the closure table, `IN (SELECT ...)`, because a join
   would repeat facts;
 - alternatives on several tables are outer joins, because a fact may meet one

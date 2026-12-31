@@ -755,6 +755,21 @@ public interface Dialect {
     boolean allowsRegularExpressionInWhereClause();
 
     /**
+     * Returns whether the database looks up a row in a table that a statement
+     * gives the values of, {@code (a, b) IN (SELECT ... FROM (VALUES ...))}.
+     * A database that can only read such a table again for each row is much
+     * slower with it than with {@code a = 1 AND b IN (...) OR ...}.
+     *
+     * <p>The default is false. Return true only if long lists have been
+     * measured.
+     *
+     * @return Whether the database looks up a row in a table of values
+     */
+    default boolean looksUpValues() {
+        return false;
+    }
+
+    /**
      * Some databases, like Greenplum, don't include nulls as part
      * of the results of a COUNT sql call. This allows dialects
      * to wrap the count expression in something before it is used

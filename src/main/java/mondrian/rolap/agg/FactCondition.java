@@ -135,7 +135,10 @@ public abstract class FactCondition {
      *
      * <p>It is as short as it can easily be. If the rows are all combinations
      * of some conditions, it tells these conditions of each column only once.
-     * Otherwise, it does so for the column that has most of them.
+     * Otherwise, the values that a row gives to columns make one key if the
+     * database looks up keys, and rows that only differ in their keys make one
+     * list of keys. Other conditions are told only once for the column that
+     * has most of them, unless this takes more comparisons.
      */
     public static FactCondition anyRow(Collection<List<FactCondition>> rows) {
         final Set<List<FactCondition>> distinctRows =
@@ -157,12 +160,8 @@ public abstract class FactCondition {
             return NONE;
         }
         long combinationCount = 1;
-        int longest = 0;
-        for (int i = 0; i < columns.size(); i++) {
-            combinationCount *= columns.get(i).size();
-            if (columns.get(i).size() > columns.get(longest).size()) {
-                longest = i;
-            }
+        for (Set<FactCondition> column : columns) {
+            combinationCount *= column.size();
         }
         if (combinationCount == distinctRows.size()) {
             final List<FactCondition> all = new ArrayList<FactCondition>();
@@ -171,24 +170,112 @@ public abstract class FactCondition {
             }
             return and(all);
         }
+        final FactCondition merged =
+            anyKey(mergeLongest(distinctRows, columns));
+        final FactCondition condition = anyKey(distinctRows);
+        return condition.getComparisonCount() < merged.getComparisonCount()
+            ? condition : merged;
+    }
+
+    /**
+     * Shortens rows of conditions: if several only differ in the column that
+     * has most conditions, among those with other conditions than a key to
+     * look up, they become one row, which is met if any of these conditions
+     * is.
+     */
+    private static Collection<List<FactCondition>> mergeLongest(
+        Collection<List<FactCondition>> rows,
+        List<Set<FactCondition>> columns)
+    {
+        int longest = -1;
+        for (int i = 0; i < columns.size(); i++) {
+            final Set<FactCondition> column = columns.get(i);
+            if (!column.stream().allMatch(FactCondition::isKey)
+                && (longest < 0
+                    || column.size() > columns.get(longest).size()))
+            {
+                longest = i;
+            }
+        }
+        if (longest < 0) {
+            return rows;
+        }
         final Map<List<FactCondition>, List<FactCondition>> groups =
             new LinkedHashMap<List<FactCondition>, List<FactCondition>>();
-        for (List<FactCondition> row : distinctRows) {
+        for (List<FactCondition> row : rows) {
             final List<FactCondition> others =
                 new ArrayList<FactCondition>(row);
             final FactCondition condition = others.remove(longest);
             groups.computeIfAbsent(
                 others, o -> new ArrayList<FactCondition>()).add(condition);
         }
-        final List<FactCondition> any = new ArrayList<FactCondition>();
+        final List<List<FactCondition>> result =
+            new ArrayList<List<FactCondition>>(groups.size());
         groups.forEach(
             (others, conditions) -> {
-                final List<FactCondition> all =
-                    new ArrayList<FactCondition>(others);
-                all.add(or(conditions));
-                any.add(and(all));
+                others.add(or(conditions));
+                result.add(others);
             });
+        return result;
+    }
+
+    /**
+     * Creates a condition that is met if all conditions of any of several rows
+     * are. Rows that only differ in their keys make one list of keys.
+     */
+    private static FactCondition anyKey(Collection<List<FactCondition>> rows) {
+        final Map<FactCondition, List<FactCondition>> keys =
+            new LinkedHashMap<FactCondition, List<FactCondition>>();
+        for (List<FactCondition> row : rows) {
+            // In the order of their texts, so that the order of the
+            // hierarchies does not matter.
+            final Map<RolapStar.Column, Comparable> values =
+                new TreeMap<RolapStar.Column, Comparable>(
+                    Comparator.comparing(
+                        (RolapStar.Column column) -> toText(column)));
+            final List<FactCondition> others = new ArrayList<FactCondition>();
+            boolean possible = true;
+            for (FactCondition condition : row) {
+                if (condition == ALL || !condition.isKey()) {
+                    others.add(condition);
+                    continue;
+                }
+                final Keys k = (Keys) condition;
+                final List<Comparable> key = k.keys.iterator().next();
+                for (int i = 0; i < key.size(); i++) {
+                    final Comparable value =
+                        values.putIfAbsent(k.columns.get(i), key.get(i));
+                    // Two hierarchies may ask for two values of one column.
+                    possible &= value == null || value.equals(key.get(i));
+                }
+            }
+            if (possible) {
+                keys.computeIfAbsent(
+                    and(others), o -> new ArrayList<FactCondition>())
+                    .add(
+                        values.isEmpty()
+                            ? ALL
+                            : ofKey(
+                                new ArrayList<RolapStar.Column>(
+                                    values.keySet()),
+                                new ArrayList<Comparable>(values.values())));
+            }
+        }
+        final List<FactCondition> any = new ArrayList<FactCondition>();
+        keys.forEach(
+            (others, list) -> any.add(and(Arrays.asList(others, or(list)))));
         return or(any);
+    }
+
+    /**
+     * Returns whether this condition gives each of some columns one value, and
+     * the database can look up a fact in a list of such keys.
+     */
+    private boolean isKey() {
+        return this == ALL
+            || this instanceof Keys
+            && ((Keys) this).keys.size() == 1
+            && ((Keys) this).canLookUp();
     }
 
     /** Calls the method of a visitor for this kind of condition. */
@@ -214,8 +301,9 @@ public abstract class FactCondition {
     public abstract Set<RolapStar.Table> getTables(boolean required);
 
     /**
-     * Returns how many comparisons a database makes for each fact, at most. A
-     * list of values of one column is one, however long it is.
+     * Returns how many comparisons the database makes for each fact, at most.
+     * A list of values of one column is one, however long it is, and so is a
+     * list of keys that the database looks up.
      */
     public abstract int getComparisonCount();
 
@@ -290,6 +378,14 @@ public abstract class FactCondition {
             Collection<List<Comparable>> keys);
 
         /**
+         * Visits a condition that several columns have the values of any of
+         * several keys, which the database looks up in a table of values.
+         */
+        T visitKeyTable(
+            List<RolapStar.Column> columns,
+            Collection<List<Comparable>> keys);
+
+        /**
          * Visits a condition that the column's table lists the row of its
          * parent table under any of several values. The table may have several
          * rows for a fact, so the facts must not be joined to it.
@@ -348,7 +444,35 @@ public abstract class FactCondition {
         }
 
         public <T> T accept(Visitor<T> visitor) {
-            return visitor.visitKeys(columns, keys);
+            return keys.size() > 1 && columns.size() > 1 && canLookUp()
+                ? visitor.visitKeyTable(columns, keys)
+                : visitor.visitKeys(columns, keys);
+        }
+
+        /**
+         * Returns whether the database can look up a fact in a table of these
+         * keys. Others need an alternative for each. A text in such a table
+         * must be converted to the type of the column, and the type of an
+         * expression may not be known.
+         */
+        boolean canLookUp() {
+            if (!columns.get(0).getStar().getSqlQueryDialect()
+                .looksUpValues())
+            {
+                return false;
+            }
+            for (int i = 0; i < columns.size(); i++) {
+                if (columns.get(i).getExpression().getDatabaseType() != null) {
+                    continue;
+                }
+                for (List<Comparable> key : keys) {
+                    final Comparable value = key.get(i);
+                    if (value instanceof String || value instanceof UUID) {
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
 
         public FactCondition convert(
@@ -374,6 +498,9 @@ public abstract class FactCondition {
         }
 
         public int getComparisonCount() {
+            if (canLookUp()) {
+                return 1;
+            }
             final Set<List<Comparable>> prefixes =
                 new HashSet<List<Comparable>>();
             for (List<Comparable> key : keys) {

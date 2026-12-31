@@ -1150,7 +1150,8 @@ public class RolapSchema extends OlapElementBase implements Schema {
                         continue;
                     }
                     columnInfoList.add(
-                        new ColumnInfo(columnName, datatype, columnSize));
+                        new ColumnInfo(
+                            columnName, datatype, typeName, columnSize));
                 }
                 if (metaRs != null) {
                     metaRs.close();
@@ -1805,7 +1806,8 @@ public class RolapSchema extends OlapElementBase implements Schema {
                         columnInfo.name,
                         columnInfo.datatype,
                         null,
-                        columnInfo.size));
+                        columnInfo.size,
+                        columnInfo.databaseType));
             }
             final int rowCount = 1; // TODO:
             int rowByteCount = 0;
@@ -1821,11 +1823,18 @@ public class RolapSchema extends OlapElementBase implements Schema {
     static class ColumnInfo {
         String name;
         Dialect.Datatype datatype;
+        String databaseType;
         int size;
 
-        public ColumnInfo(String name, Dialect.Datatype datatype, int size) {
+        public ColumnInfo(
+            String name,
+            Dialect.Datatype datatype,
+            String databaseType,
+            int size)
+        {
             this.name = name;
             this.datatype = datatype;
+            this.databaseType = databaseType;
             this.size = size;
         }
     }
@@ -2057,7 +2066,8 @@ public class RolapSchema extends OlapElementBase implements Schema {
                             jdbcColumn.getName(),
                             jdbcColumn.getDatatype(),
                             null,
-                            jdbcColumn.getColumnSize());
+                            jdbcColumn.getColumnSize(),
+                            jdbcColumn.getTypeName());
                     addColumn(column);
                 }
             }
@@ -2443,6 +2453,15 @@ public class RolapSchema extends OlapElementBase implements Schema {
             return internalType;
         }
 
+        /**
+         * Returns the name of the type that the column has in the database, as
+         * the JDBC driver gives it, or null if it is not known. A value can be
+         * converted to it.
+         */
+        public String getDatabaseType() {
+            return null;
+        }
+
         public void foreachColumn(Util.Function1<PhysColumn, Void> callback) {
             callback.apply(this);
         }
@@ -2474,7 +2493,17 @@ public class RolapSchema extends OlapElementBase implements Schema {
 
     public static final class PhysRealColumn extends PhysColumn {
         private final String sql;
+        /**
+         * Names that the JDBC driver of PostgreSQL gives to an integer column
+         * with a sequence. They are not types that a value converts to.
+         */
+        private static final Set<String> SEQUENCE_TYPES =
+            new HashSet<String>(
+                Arrays.asList("smallserial", "serial", "bigserial"));
 
+        private final String databaseType; // may be null
+
+        /** Creates a column whose type in the database is not known. */
         PhysRealColumn(
             PhysRelation relation,
             String name,
@@ -2482,14 +2511,33 @@ public class RolapSchema extends OlapElementBase implements Schema {
             SqlStatement.Type internalType,
             int columnSize)
         {
+            this(relation, name, datatype, internalType, columnSize, null);
+        }
+
+        PhysRealColumn(
+            PhysRelation relation,
+            String name,
+            Dialect.Datatype datatype,
+            SqlStatement.Type internalType,
+            int columnSize,
+            String databaseType)
+        {
             super(relation, name, columnSize, datatype, internalType);
+            this.databaseType =
+                SEQUENCE_TYPES.contains(databaseType) ? null : databaseType;
             this.sql = deriveSql();
         }
 
         @Override
         PhysColumn cloneWithAlias(PhysRelation newRelation) {
             return new PhysRealColumn(
-                newRelation, name, datatype, internalType, columnSize);
+                newRelation, name, datatype, internalType, columnSize,
+                databaseType);
+        }
+
+        @Override
+        public String getDatabaseType() {
+            return databaseType;
         }
 
         protected String deriveSql() {
