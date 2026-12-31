@@ -36,6 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
  *    4     North      300       3     Bonn   7   Carol
  *    5     South       50       5     Aix    5
  * </pre>
+ *
+ * <p>The goal is 100 in the north and 20 in the south. It has no owners.
  */
 public class SharedFactTest {
     private static java.sql.Connection database;
@@ -66,6 +68,10 @@ public class SharedFactTest {
             + " (4, 'North', 300, 3, 'Bonn', 7),"
             + " (5, 'South', 50, 5, 'Aix', 5))"
             + " v (account_id, region_id, balance, contract_id, city, fee)");
+        execute(
+            "create table goal as select *"
+            + " from (values ('North', 100), ('South', 20))"
+            + " v (region_id, goal)");
         connection = TestPostgres.connect(url, createSchema());
     }
 
@@ -73,7 +79,7 @@ public class SharedFactTest {
         return "<Schema name='Bank' metamodelVersion='4.0'><PhysicalSchema>"
             + "<Table name='account'><Key><Column name='account_id'/></Key>"
             + "</Table><Table name='owner'/><Table name='customer'/>"
-            + "<Table name='region'/></PhysicalSchema>"
+            + "<Table name='region'/><Table name='goal'/></PhysicalSchema>"
             + "<Dimension name='Customer' table='customer' key='Customer'>"
             + "<Attributes><Attribute name='Customer'"
             + " keyColumn='customer_id'/></Attributes></Dimension>"
@@ -104,6 +110,12 @@ public class SharedFactTest {
             + " bridgeFactKeyColumn='account_id'"
             + " bridgeDimensionKeyColumn='customer_id'"
             + " aggregation='weighted' weightColumn='weight'/>"
+            + "</DimensionLinks></MeasureGroup>"
+            + "<MeasureGroup name='Goals' table='goal'><Measures>"
+            + "<Measure name='Goal' column='goal' aggregator='sum'/>"
+            + "</Measures><DimensionLinks>"
+            + "<ForeignKeyLink dimension='Region'"
+            + " foreignKeyColumn='region_id'/><NoLink dimension='Customer'/>"
             + "</DimensionLinks></MeasureGroup></MeasureGroups></Cube>"
             + "</Schema>";
     }
@@ -182,6 +194,31 @@ public class SharedFactTest {
             + " Aggregate(" + tuples + ") " + columns
             + " FROM [Accounts] WHERE [Customer].[Customer].[Group]",
             1200, 4, 4);
+    }
+
+    /**
+     * ValidMeasure leaves out the owners, and keeps the regions of the same
+     * set.
+     */
+    @Test
+    public void validMeasureOfOwners() {
+        final String question =
+            "WITH MEMBER [Measures].[Valid] AS ValidMeasure([Measures].[Goal])"
+            + " SELECT {[Measures].[Valid]} ON 0 FROM [Accounts] WHERE ";
+        assertValues(
+            question
+            + "{[Customer].[Customer].[Alice], [Customer].[Customer].[Bob]}",
+            120);
+        assertValues(
+            question
+            + "{([Customer].[Customer].[Alice], [Region].[Region].[North]),"
+            + " ([Customer].[Customer].[Bob], [Region].[Region].[North])}",
+            100);
+        assertValues(
+            question
+            + "{([Customer].[Customer].[Alice], [Region].[Region].[North]),"
+            + " ([Customer].[Customer].[Bob], [Region].[Region].[South])}",
+            120);
     }
 
     /** Checks the value of each cell, row by row. */

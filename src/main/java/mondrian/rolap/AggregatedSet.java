@@ -89,6 +89,15 @@ public final class AggregatedSet {
     }
 
     /**
+     * Returns whether a member of the context only tells on which hierarchy
+     * there is a set, such as that of a slicer. It has no formula that could
+     * put members of other hierarchies in the context.
+     */
+    public static boolean isPositionOfSet(Member member) {
+        return member instanceof PositionsMember;
+    }
+
+    /**
      * Puts a set in the context, to be aggregated when there are no formulas
      * left.
      *

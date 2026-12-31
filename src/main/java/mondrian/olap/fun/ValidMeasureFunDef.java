@@ -107,13 +107,19 @@ public class ValidMeasureFunDef extends FunDefBase
             }
         }
 
+        /**
+         * Returns the calculated members of the context. Their formulas may
+         * put members of dimensions that the measure has in the context.
+         */
         private List<Member> getCalculatedMembersFromContext(
             Evaluator evaluator)
         {
             Member[] currentMembers = evaluator.getMembers();
             List<Member> calculatedMembers = new ArrayList<Member>();
             for (Member currentMember : currentMembers) {
-                if (currentMember.isCalculated()) {
+                if (currentMember.isCalculated()
+                    && !AggregatedSet.isPositionOfSet(currentMember))
+                {
                     calculatedMembers.add(currentMember);
                 }
             }
