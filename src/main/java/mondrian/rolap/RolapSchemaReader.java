@@ -171,7 +171,8 @@ public class RolapSchemaReader
         final RolapMember member = (RolapMember) _member;
         final RolapEvaluator context = (RolapEvaluator) _context;
         MemberChildrenConstraint constraint =
-            sqlConstraintFactory.getMemberChildrenConstraint(context);
+            sqlConstraintFactory.getMemberChildrenConstraint(
+                context, member.getDimension());
         List<RolapMember> memberList =
             internalGetMemberChildren(member, constraint);
         return Util.cast(memberList);
@@ -318,7 +319,8 @@ public class RolapSchemaReader
         }
         final RolapEvaluator context = (RolapEvaluator) _context;
         MemberChildrenConstraint constraint =
-            sqlConstraintFactory.getMemberChildrenConstraint(context);
+            sqlConstraintFactory.getMemberChildrenConstraint(
+                context, members.get(0).getDimension());
         final MemberReader memberReader =
             getMemberReader(members.get(0).getHierarchy());
         final List<RolapMember> children = new ArrayList<RolapMember>();

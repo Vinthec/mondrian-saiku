@@ -43,6 +43,34 @@ public final class SqlConstraintFactory {
         enabled = MondrianProperties.instance().EnableNativeNonEmpty.get();
     }
 
+    /**
+     * Returns a constraint that restricts the children of members of a
+     * dimension to those that are non-empty in the given context, if SQL is
+     * able to tell; if not, a constraint that keeps them all.
+     *
+     * @param context Context within which members must be non-empty, or null
+     * @param dimension Dimension of the parents
+     * @return Constraint
+     */
+    public MemberChildrenConstraint getMemberChildrenConstraint(
+        RolapEvaluator context,
+        RolapCubeDimension dimension)
+    {
+        final MemberChildrenConstraint constraint =
+            getMemberChildrenConstraint(context);
+        if (constraint instanceof SqlContextConstraint) {
+            for (RolapMeasureGroup measureGroup
+                : ((SqlContextConstraint) constraint).getMeasureGroupList())
+            {
+                if (!measureGroup.existsLink(dimension)) {
+                    // No fact tells anything about a member.
+                    return DefaultMemberChildrenConstraint.instance();
+                }
+            }
+        }
+        return constraint;
+    }
+
     public MemberChildrenConstraint getMemberChildrenConstraint(
         RolapEvaluator context)
     {

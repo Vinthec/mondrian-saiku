@@ -2076,6 +2076,26 @@ public class UndefinedCellTest extends FoodMartTestCase {
         }
     }
 
+    /**
+     * No fact of the target is attached to a gender, therefore SQL is not able
+     * to restrict the children of a member to those that have facts.
+     */
+    public void testNonEmptyChildrenOfUnrelatedDimension() {
+        for (String measures : new String[] {TARGET, TARGET + ", " + SALES}) {
+            final Axis axis = getTestContext().executeQuery(
+                "select {" + measures + "} on 0,\n"
+                + " non empty [Customer].[Gender].[All Gender].Children on 1\n"
+                + "from [Sales and Targets]").getAxes()[1];
+            assertEquals(
+                measures,
+                measures.equals(TARGET)
+                    ? Collections.emptyList()
+                    : Arrays.asList("F", "M"),
+                names(axis));
+            assertFalse(measures, axis.isUncertain());
+        }
+    }
+
     /** An error says nothing about facts; so a row stays if there are any. */
     public void testNonEmptyError() {
         final Result result = getFailTestContext().executeQuery(
