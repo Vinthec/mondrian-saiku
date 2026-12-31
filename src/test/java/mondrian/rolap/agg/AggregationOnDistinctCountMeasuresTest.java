@@ -1536,6 +1536,27 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             true,
             true);
     }
+
+    /**
+     * The year of the group and the one of the axis are the same column, and
+     * no fact has both.
+     */
+    public void testYearsOfTwoHierarchiesExcludeEachOther() {
+        assertQueryReturns(
+            "with member [Time].[Time].[Group] as\n"
+            + "  'Aggregate({[Time].[1997]})'\n"
+            + "select {[Measures].[Customer Count]} on columns,\n"
+            + "  {[Time].[Weekly].[1998]} on rows\n"
+            + "from [Sales]\n"
+            + "where [Time].[Time].[Group]",
+            "Axis #0:\n"
+            + "{[Time].[Time].[Group]}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Customer Count]}\n"
+            + "Axis #2:\n"
+            + "{[Time].[Weekly].[1998]}\n"
+            + "Row #0: \n");
+    }
 }
 
 // End AggregationOnDistinctCountMeasuresTest.java

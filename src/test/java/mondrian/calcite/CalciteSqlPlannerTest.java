@@ -329,6 +329,69 @@ public class CalciteSqlPlannerTest {
                 || lower.contains("1=0"));
     }
 
+    /** A database reads the SQL of a condition that no row meets, whether it
+     *  is given as such or found by a rule. */
+    @Test
+    public void impossibleConditionHasNoRows() throws Exception {
+        for (boolean universalFalse : new boolean[] {false, true}) {
+            assertRows("", impossible(universalFalse)
+                .addProjection(PRODUCT)
+                .distinct(true));
+            assertRows("", impossible(universalFalse)
+                .addGroupBy(PRODUCT)
+                .addMeasure(sales(PlannerRequest.AggFn.SUM, "m0")));
+            // Without a column to group by, there always is a row.
+            assertRows("null 0 ", impossible(universalFalse)
+                .addMeasure(sales(PlannerRequest.AggFn.SUM, "m0"))
+                .addMeasure(sales(PlannerRequest.AggFn.COUNT, "m1")));
+        }
+    }
+
+    private static final PlannerRequest.Column PRODUCT =
+        new PlannerRequest.Column("product", "product_id");
+
+    private static PlannerRequest.Measure sales(
+        PlannerRequest.AggFn fn, String alias)
+    {
+        return new PlannerRequest.Measure(
+            fn, new PlannerRequest.Column("sales_fact_1997", "unit_sales"),
+            alias);
+    }
+
+    private static PlannerRequest.Builder impossible(boolean universalFalse) {
+        final PlannerRequest.Builder builder =
+            PlannerRequest.builder("sales_fact_1997")
+                .addJoin(new PlannerRequest.Join(
+                    "product", "product_id", "product_id"));
+        return universalFalse
+            ? builder.universalFalse(true)
+            : builder.addFilter(new PlannerRequest.Filter(PRODUCT, 1))
+                .addFilter(new PlannerRequest.Filter(PRODUCT, 2));
+    }
+
+    private static void assertRows(
+        String expected, PlannerRequest.Builder request)
+        throws java.sql.SQLException
+    {
+        final javax.sql.DataSource dataSource =
+            FoodMartHsqldbBootstrap.dataSource();
+        final String sql =
+            plannerFor(CalciteDialectMap.forDataSource(dataSource))
+                .plan(request.build());
+        final StringBuilder buf = new StringBuilder();
+        try (java.sql.Connection connection = dataSource.getConnection();
+             java.sql.Statement statement = connection.createStatement();
+             java.sql.ResultSet rows = statement.executeQuery(sql))
+        {
+            while (rows.next()) {
+                for (int i = 1; i <= rows.getMetaData().getColumnCount(); i++) {
+                    buf.append(rows.getString(i)).append(' ');
+                }
+            }
+        }
+        org.junit.Assert.assertEquals(sql, expected, buf.toString());
+    }
+
     @Test
     public void distinctCountMeasureEmitsCountDistinct() {
         CalciteSqlPlanner planner = plannerFor(HsqldbSqlDialect.DEFAULT);

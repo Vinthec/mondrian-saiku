@@ -164,14 +164,13 @@ public final class CalciteSqlPlanner {
      * {@code AGGREGATE_UNION_TRANSPOSE} and similar semantics-changing
      * rewrites.
      */
-    private static final RelOptRule[] CURATED_RULES = {
+    private static final RelOptRule[] CURATED_RULES = SqlRelBuilder.usedBy(
         CoreRules.FILTER_INTO_JOIN,
         CoreRules.JOIN_CONDITION_PUSH,
         CoreRules.FILTER_MERGE,
         CoreRules.PROJECT_MERGE,
         CoreRules.PROJECT_REMOVE,
-        CoreRules.AGGREGATE_PROJECT_MERGE,
-    };
+        CoreRules.AGGREGATE_PROJECT_MERGE);
 
     private static HepProgram buildHepProgram() {
         HepProgramBuilder b = new HepProgramBuilder();
@@ -712,7 +711,7 @@ public final class CalciteSqlPlanner {
             .defaultSchema(schema.schema())
             .typeSystem(RAGGED_UNION_TYPE_SYSTEM)
             .build();
-        RelBuilder b = RelBuilder.create(cfg);
+        RelBuilder b = SqlRelBuilder.create(cfg);
         long tBuild = PROFILE ? System.nanoTime() : 0L;
         RelNode out = build(b, req);
         if (PROFILE) {
