@@ -202,6 +202,15 @@ public interface SegmentCacheIndex {
     public boolean contains(SegmentHeader header);
 
     /**
+     * Tells whether somebody still waits for a load. That is not the case if it
+     * has reported back, or if all executions that needed it were canceled.
+     *
+     * @param header Segment header; the instance that was passed to
+     *     {@link #add}
+     */
+    public boolean isLoading(SegmentHeader header);
+
+    /**
      * Allows to link a {@link Statement} to a segment. This allows
      * the index to cleanup when {@link #cancel(Execution)} is
      * invoked and orphaned segments are left.

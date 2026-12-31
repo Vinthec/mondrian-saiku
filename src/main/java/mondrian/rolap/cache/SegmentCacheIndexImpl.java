@@ -598,6 +598,11 @@ public class SegmentCacheIndexImpl implements SegmentCacheIndex {
         return headerMap.containsKey(header) || loads.containsKey(header);
     }
 
+    public boolean isLoading(SegmentHeader header) {
+        checkThread();
+        return loads.containsKey(header);
+    }
+
     public void cancel(Execution exec) {
         checkThread();
         List<SegmentHeader> toRemove = new ArrayList<SegmentHeader>();

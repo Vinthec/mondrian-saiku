@@ -101,6 +101,8 @@ public class SqlStatement implements DBStatement {
      * @param locus Execution context of this statement
      * @param resultSetType Result set type
      * @param resultSetConcurrency Result set concurrency
+     * @param callback Called just before the statement runs, or null; it
+     *     throws if the statement does not have to run any more
      */
     public SqlStatement(
         DataSource dataSource,
@@ -192,6 +194,16 @@ public class SqlStatement implements DBStatement {
         }
     }
 
+    /**
+     * Checks the state of the execution, unless the statement has a callback,
+     * which knows whether it still has to run.
+     */
+    private void checkCancelOrTimeout() {
+        if (callback == null) {
+            locus.execution.checkCancelOrTimeout();
+        }
+    }
+
     /** Body of the original execute() — extracted so the outer span
      *  wrapper stays small + the existing try/catch/finally is untouched. */
     private void executeImpl() {
@@ -202,8 +214,7 @@ public class SqlStatement implements DBStatement {
         String status = "failed";
         Statement statement = null;
         try {
-            // Check execution state
-            locus.execution.checkCancelOrTimeout();
+            checkCancelOrTimeout();
 
             this.jdbcConnection = dataSource.getConnection();
             querySemaphore.acquire();
@@ -231,8 +242,7 @@ public class SqlStatement implements DBStatement {
                 hook.onExecuteQuery(sql);
             }
 
-            // Check execution state
-            locus.execution.checkCancelOrTimeout();
+            checkCancelOrTimeout();
 
             startTimeNanos = System.nanoTime();
             startTimeMillis = System.currentTimeMillis();

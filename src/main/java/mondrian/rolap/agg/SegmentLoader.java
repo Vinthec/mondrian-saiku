@@ -704,59 +704,10 @@ public class SegmentLoader {
                 SqlStatementEvent.Purpose.CELL_SEGMENT,
                 cellRequestCount);
 
-        // When caching is enabled, we must register the SQL statement
-        // in the index. We don't want to cancel SQL statements that are shared
-        // across threads unless it is safe.
-        final Util.Function1<Statement, Void> callbackWithCaching =
-            new Util.Function1<Statement, Void>() {
-                public Void apply(final Statement stmt) {
-                    cacheMgr.execute(
-                        new SegmentCacheManager.Command<Void>() {
-                            public Void call() throws Exception {
-                                boolean atLeastOneActive = false;
-                                for (Segment seg
-                                    : groupingSetsList.getDefaultSegments())
-                                {
-                                    final SegmentCacheIndex index =
-                                        cacheMgr.getIndexRegistry()
-                                            .getIndex(seg.star);
-                                    // Make sure to check if the segment still
-                                    // exists in the index. It could have been
-                                    // removed by a cancellation request since
-                                    // then.
-                                    if (index.contains(seg.getHeader())) {
-                                        index.linkSqlStatement(
-                                            seg.getHeader(), stmt);
-                                        atLeastOneActive = true;
-                                    }
-                                    if (!atLeastOneActive) {
-                                        // There are no segments to load.
-                                        // Throw this so that the segment thread
-                                        // knows to stop.
-                                        throw new AbortException();
-                                    }
-                                }
-                                return null;
-                            }
-                            public Locus getLocus() {
-                              return locus;
-                            }
-                        });
-                    return null;
-                }
-        };
-
-        // When using no cache, we register the SQL statement directly
-        // with the execution instance for cleanup.
-        final Util.Function1<Statement, Void> callbackNoCaching =
-                new Util.Function1<Statement, Void>() {
-                    public Void apply(final Statement stmt) {
-                        locus.execution.registerStatement(locus, stmt);
-                        return null;
-                    }
-            };
-
         try {
+            // The statement may have waited for a thread for a while. Do not
+            // even connect to the database if nobody needs it any more.
+            registerStatement(groupingSetsList, null, locus);
             return RolapUtil.executeQuery(
                 star.getDataSource(),
                 sql,
@@ -766,11 +717,10 @@ public class SegmentLoader {
                 locus,
                 -1,
                 -1,
-                // Only one of the two callbacks are required, depending if we
-                // cache the segments or not.
-                MondrianProperties.instance().DisableCaching.get()
-                    ? callbackNoCaching
-                    : callbackWithCaching);
+                stmt -> {
+                    registerStatement(groupingSetsList, stmt, locus);
+                    return null;
+                });
         } catch (Throwable t) {
             if (Util.getMatchingCause(t, AbortException.class) != null) {
                 return null;
@@ -780,6 +730,74 @@ public class SegmentLoader {
                     t);
             }
         }
+    }
+
+    /**
+     * Tells those who wait for some segments which statement loads them, so
+     * that they can cancel it.
+     *
+     * @param groupingSetsList Segments
+     * @param stmt Statement, or null if there is none yet
+     * @param locus Locus
+     * @throws RuntimeException if nobody waits for the segments any more
+     */
+    private void registerStatement(
+        GroupingSetsList groupingSetsList,
+        Statement stmt,
+        Locus locus)
+    {
+        cacheMgr.checkRunning();
+        if (!MondrianProperties.instance().DisableCaching.get()) {
+            linkSqlStatement(groupingSetsList, stmt, locus);
+            return;
+        }
+        // Without a cache, only this execution waits for the segments.
+        locus.execution.checkCancelOrTimeout();
+        if (stmt != null) {
+            locus.execution.registerStatement(locus, stmt);
+        }
+    }
+
+    /**
+     * Tells the index which statement loads some segments.
+     *
+     * <p>Several executions may wait for them, and not only the one that asked
+     * first. So it does not matter whether that one has been canceled.
+     *
+     * @param groupingSetsList Segments
+     * @param stmt Statement, or null if there is none yet
+     * @param locus Locus
+     * @throws AbortException if nobody waits for the segments any more
+     */
+    private void linkSqlStatement(
+        final GroupingSetsList groupingSetsList,
+        final Statement stmt,
+        final Locus locus)
+    {
+        cacheMgr.execute(
+            new SegmentCacheManager.Command<Void>() {
+                public Void call() throws Exception {
+                    boolean atLeastOneActive = false;
+                    for (Segment seg : groupingSetsList.getDefaultSegments()) {
+                        final SegmentCacheIndex index =
+                            cacheMgr.getIndexRegistry().getIndex(seg.star);
+                        if (index.isLoading(seg.getHeader())) {
+                            index.linkSqlStatement(seg.getHeader(), stmt);
+                            atLeastOneActive = true;
+                        }
+                    }
+                    if (!atLeastOneActive) {
+                        // There are no segments to load. Throw this so that the
+                        // segment thread knows to stop.
+                        throw new AbortException();
+                    }
+                    return null;
+                }
+
+                public Locus getLocus() {
+                    return locus;
+                }
+            });
     }
 
     RowList processData(

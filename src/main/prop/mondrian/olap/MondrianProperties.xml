@@ -956,7 +956,8 @@ Defaults to 20.</p>
         <Path>mondrian.rolap.maxSqlThreads</Path>
         <Description>
 <p>Maximum number of threads per Mondrian server instance that
-are used to run SQL queries when populating segments.
+are used to run SQL queries when populating segments. If all of them
+are busy, a query waits until one is free.
 Defaults to 100.</p>
         </Description>
         <Type>int</Type>

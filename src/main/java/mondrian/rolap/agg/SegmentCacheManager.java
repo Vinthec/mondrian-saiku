@@ -232,26 +232,18 @@ public class SegmentCacheManager {
             });
 
     /**
-     * Executor with which to execute SQL requests.
+     * Executor with which to execute SQL requests. A request waits if there are
+     * too many.
      *
      * <p>TODO: create using factory and/or configuration parameters. Executor
      * should be shared within MondrianServer or target JDBC database.
      */
     public final ExecutorService sqlExecutor =
-        Util.getExecutorService(
+        Util.getQueuingExecutorService(
             MondrianProperties.instance()
                 .SegmentCacheManagerNumberSqlThreads.get(),
-            0, 1,
-            "mondrian.rolap.agg.SegmentCacheManager$sqlExecutor",
-            new RejectedExecutionHandler() {
-                public void rejectedExecution(
-                    Runnable r,
-                    ThreadPoolExecutor executor)
-                {
-                    throw MondrianResource.instance()
-                        .SqlQueryLimitReached.ex();
-                }
-            });
+            1,
+            "mondrian.rolap.agg.SegmentCacheManager$sqlExecutor");
 
     // NOTE: This list is only mutable for testing purposes. Would rather it
     // were immutable.
@@ -463,6 +455,18 @@ public class SegmentCacheManager {
         execute(new ShutdownCommand());
         cacheExecutor.shutdown();
         sqlExecutor.shutdown();
+    }
+
+    /**
+     * Checks that this cache manager is not shut down. If it is, nobody waits
+     * for a statement any more.
+     *
+     * @throws MondrianException if it is shut down
+     */
+    void checkRunning() {
+        if (sqlExecutor.isShutdown()) {
+            throw shutdownException();
+        }
     }
 
     public SegmentBuilder.SegmentConverter getConverter(

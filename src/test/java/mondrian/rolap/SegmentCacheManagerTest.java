@@ -18,10 +18,12 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Tests how queries wait for the SQL statements that read cells. They may never
- * end because the server is shut down.
+ * Tests how queries wait for the SQL statements that read cells: there may be
+ * more of them than {@code mondrian.rolap.maxSqlThreads}, and they may never
+ * end because the query is canceled or the server is shut down.
  *
- * <p>Each test has a server of its own.
+ * <p>Each test has a server of its own, because a server reads the limit when
+ * it is created.
  */
 public class SegmentCacheManagerTest extends FoodMartTestCase {
     private final ExecutorService clients =
@@ -32,31 +34,131 @@ public class SegmentCacheManagerTest extends FoodMartTestCase {
                 return thread;
             });
     private MondrianServer server;
-    private boolean shutdown;
 
     protected void tearDown() throws Exception {
         RolapUtil.setHook(null);
         clients.shutdownNow();
-        if (server != null && !shutdown) {
+        if (server != null) {
             server.shutdown();
         }
         super.tearDown();
     }
 
+    /** All statements run, whatever the limit is. */
+    public void testStatementsWait() throws Exception {
+        final List<String> expected = values(connect(100), 5);
+        assertEquals(expected, values(connect(1), 5));
+        assertEquals(expected, values(connect(2), 5));
+    }
+
+    /** A query may have more statements than the default limit. */
+    public void testManyStatements() throws Exception {
+        final List<String> values = values(connect(100), 120);
+        assertEquals(120, values.size());
+        assertFalse(values.contains(""));
+        assertEquals(values.subList(0, 5), values(connect(100), 5));
+    }
+
+    /** As many statements run at the same time as the limit allows. */
+    public void testStatementsRunConcurrently() throws Exception {
+        final Connection connection = connect(3);
+        values(connection, 1);
+        final CyclicBarrier barrier = new CyclicBarrier(3);
+        onLoad(() -> barrier.await(30, TimeUnit.SECONDS));
+        assertEquals(7, values(connection, 7).size());
+    }
+
+    /** Statements of a query that is canceled do not run. */
+    public void testCancel() throws Exception {
+        checkCancel();
+        propSaver.set(propSaver.props.DisableCaching, true);
+        checkCancel();
+    }
+
+    private void checkCancel() throws Exception {
+        final Connection connection = connect(1);
+        final List<String> expected = values(connection, 5);
+        flush(connection);
+        final Query query = connection.parseQuery(mdx(5));
+        final Load first = new Load();
+        final Future<List<String>> canceled = submit(query);
+        first.awaitStart();
+        query.getStatement().cancel();
+        first.finish();
+        assertFails(canceled, "canceled");
+        assertEquals(expected, get(submit(connection.parseQuery(mdx(5)))));
+        assertEquals(1 + 5, first.count.get());
+    }
+
+    /** Statements of a query that takes too long do not run. */
+    public void testTimeout() throws Exception {
+        checkTimeout();
+        propSaver.set(propSaver.props.DisableCaching, true);
+        checkTimeout();
+    }
+
+    private void checkTimeout() throws Exception {
+        final Connection connection = connect(1);
+        final List<String> expected = values(connection, 5);
+        flush(connection);
+        final Query query = connection.parseQuery(mdx(5));
+        query.getStatement().setQueryTimeoutMillis(1000);
+        final Load first = new Load();
+        final Future<List<String>> late = submit(query);
+        first.awaitStart();
+        assertFails(late, "timeout");
+        first.finish();
+        assertEquals(expected, get(submit(connection.parseQuery(mdx(5)))));
+        assertEquals(1 + 5, first.count.get());
+    }
+
+    /**
+     * A query that waits for the statement of another one gets its cells if the
+     * other one is canceled.
+     */
+    public void testCancelQueryThatSharesStatements() throws Exception {
+        final Connection connection = connect(1);
+        final List<String> expected = values(connection, 5);
+        flush(connection);
+        final Query query = connection.parseQuery(mdx(5));
+        final Load first = new Load();
+        final Future<List<String>> canceled = submit(query);
+        first.awaitStart();
+        final Future<List<String>> other =
+            submit(connection.parseQuery(mdx(5)));
+        // The other query has asked for its cells.
+        Thread.sleep(1000);
+        query.getStatement().cancel();
+        first.finish();
+        assertFails(canceled, "canceled");
+        assertEquals(expected, get(other));
+    }
+
     /** No query waits for ever if the server is shut down. */
     public void testShutdown() throws Exception {
+        checkShutdown(1);
+    }
+
+    /** Statements that wait do not run if the server is shut down. */
+    public void testShutdownWhileStatementsWait() throws Exception {
+        checkShutdown(5);
+        propSaver.set(propSaver.props.DisableCaching, true);
+        checkShutdown(5);
+    }
+
+    private void checkShutdown(int count) throws Exception {
         final Connection connection = connect(1);
         values(connection, 1);
         flush(connection);
         final Load first = new Load();
         final Future<List<String>> query =
-            submit(connection.parseQuery(mdx(1)));
+            submit(connection.parseQuery(mdx(count)));
         first.awaitStart();
         final Future<List<String>> other =
-            submit(connection.parseQuery(mdx(1)));
+            submit(connection.parseQuery(mdx(count)));
         Thread.sleep(1000);
-        shutdown = true;
         server.shutdown();
+        server = null;
         first.finish();
         assertFails(query, "Server already shutdown.");
         assertFails(other, "Server already shutdown.");

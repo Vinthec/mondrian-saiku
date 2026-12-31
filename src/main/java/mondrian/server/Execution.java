@@ -252,6 +252,9 @@ public class Execution {
                 }
             }
             break;
+        case TIMEOUT:
+            throw MondrianResource.instance().QueryTimeout.ex(
+                timeoutIntervalMillis / 1000);
         case ERROR:
             try {
                 if (Thread.interrupted()) {

@@ -265,7 +265,8 @@ public class Util extends XOMUtil {
     }
 
     /**
-     * Creates an {@link ExecutorService} object backed by a thread pool.
+     * Creates an {@link ExecutorService} object backed by a thread pool. If all
+     * threads are busy, it rejects a task.
      * @param maximumPoolSize Maximum number of concurrent
      * threads.
      * @param corePoolSize Minimum number of concurrent
@@ -290,20 +291,6 @@ public class Util extends XOMUtil {
             corePoolSize = Math.max(corePoolSize, 1);
         }
 
-        // We must create a factory where the threads
-        // have the right name and are marked as daemon threads.
-        final ThreadFactory factory =
-            new ThreadFactory() {
-                private final AtomicInteger counter = new AtomicInteger(0);
-                public Thread newThread(Runnable r) {
-                    final Thread t =
-                        Executors.defaultThreadFactory().newThread(r);
-                    t.setDaemon(true);
-                    t.setName(name + '_' + counter.incrementAndGet());
-                    return t;
-                }
-            };
-
         // Ok, create the executor
         final ThreadPoolExecutor executor =
             new ThreadPoolExecutor(
@@ -313,16 +300,12 @@ public class Util extends XOMUtil {
                     : Integer.MAX_VALUE,
                 keepAliveTime,
                 TimeUnit.SECONDS,
-                // we use a sync queue. any other type of queue
-                // will prevent the tasks from running concurrently
-                // because the executors API requires blocking queues.
+                // An executor starts a thread beyond the core size only if
+                // its queue does not take the task. This queue never does.
                 // Important to pass true here. This makes the
                 // order of tasks deterministic.
-                // TODO Write a non-blocking queue which implements
-                // the blocking queue API so we can pass that to the
-                // executor.
                 new SynchronousQueue<Runnable>(true),
-                factory);
+                createThreadFactory(name));
 
         // Set the rejection policy if required.
         if (rejectionPolicy != null) {
@@ -332,6 +315,58 @@ public class Util extends XOMUtil {
 
         // Done
         return executor;
+    }
+
+    /**
+     * Creates an {@link ExecutorService} object backed by a thread pool. If all
+     * threads are busy, a task waits for one, in the order of arrival.
+     *
+     * <p>A task must not wait for another task of the same executor: that one
+     * might never get a thread.
+     *
+     * @param threadCount Maximum number of concurrent threads; no limit if it
+     * is not positive.
+     * @param keepAliveTime Time, in seconds, for which to
+     * keep alive unused threads.
+     * @param name The name of the threads.
+     * @return An executor service preconfigured.
+     */
+    public static ExecutorService getQueuingExecutorService(
+        int threadCount,
+        long keepAliveTime,
+        String name)
+    {
+        // All threads are core threads, because an executor starts others only
+        // if its queue is full.
+        final int poolSize = threadCount > 0 ? threadCount : Integer.MAX_VALUE;
+        final ThreadPoolExecutor executor =
+            new ThreadPoolExecutor(
+                poolSize,
+                poolSize,
+                keepAliveTime,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>(),
+                createThreadFactory(name));
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    /**
+     * Creates a factory where the threads have the right name and are marked as
+     * daemon threads.
+     */
+    private static ThreadFactory createThreadFactory(final String name) {
+        return new ThreadFactory() {
+            private final AtomicInteger counter = new AtomicInteger(0);
+
+            public Thread newThread(Runnable r) {
+                final Thread thread =
+                    Executors.defaultThreadFactory().newThread(r);
+                thread.setDaemon(true);
+                thread.setName(name + '_' + counter.incrementAndGet());
+                return thread;
+            }
+        };
     }
 
     /**
@@ -348,18 +383,7 @@ public class Util extends XOMUtil {
     {
         return Executors.newScheduledThreadPool(
             maxNbThreads,
-            new ThreadFactory() {
-                final AtomicInteger counter = new AtomicInteger(0);
-
-                public Thread newThread(Runnable r) {
-                    final Thread thread =
-                        Executors.defaultThreadFactory().newThread(r);
-                    thread.setDaemon(true);
-                    thread.setName(name + '_' + counter.incrementAndGet());
-                    return thread;
-                }
-            }
-        );
+            createThreadFactory(name));
     }
 
     /**
