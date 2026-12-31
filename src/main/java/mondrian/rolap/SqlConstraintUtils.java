@@ -122,6 +122,9 @@ public class SqlConstraintUtils {
      * <li>calculated members, for which there is no condition in SQL (except
      * those that are leaves in a parent-child hierarchy);
      *
+     * <li>members of a parent-child hierarchy without a closure table, whose
+     * condition is a list of all members below;
+     *
      * <li>members of a hierarchy that has several positions in the slicer,
      * because the context only holds one of them;
      *
@@ -162,11 +165,15 @@ public class SqlConstraintUtils {
             }
             final boolean calculated =
                 member.isCalculated() && !member.isParentChildLeaf();
-            if (calculated || multiPosition.contains(hierarchy)) {
+            if (calculated
+                || FactGroup.listsMembersBelow(member)
+                || multiPosition.contains(hierarchy))
+            {
                 if (strict) {
                     throw Util.newInternal(
-                        "can not restrict SQL to calculated member, or to one "
-                        + "of several positions in the slicer: " + member);
+                        "can not restrict SQL to calculated member, to member "
+                        + "without closure table, or to one of several "
+                        + "positions in the slicer: " + member);
                 }
                 continue;
             }

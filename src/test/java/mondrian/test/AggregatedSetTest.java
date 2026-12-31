@@ -285,6 +285,35 @@ public class AggregatedSetTest extends FoodMartTestCase {
         }
     }
 
+    /**
+     * A total that the role may not see is not known, alone or in a group. It
+     * is not empty, which would mean that there are no facts.
+     */
+    public void testHiddenTotal() {
+        for (boolean distinguish : new boolean[] {false, true}) {
+            propSaver.set(
+                propSaver.props.DistinguishUndefinedCells, distinguish);
+            final Result result =
+                withoutCalifornia("hidden").executeQuery(
+                    "WITH MEMBER [Store].[Stores].[Group] AS Aggregate({" + USA
+                    + "})\n"
+                    + "SELECT {" + UNITS + ", [Measures].[Customer Count]}"
+                    + " ON 0,\n"
+                    + "{" + USA + ", [Store].[Stores].[Group], " + OR + "}"
+                    + " ON 1\nFROM [Sales]");
+            for (int measure = 0; measure < 2; measure++) {
+                for (int row = 0; row < 2; row++) {
+                    final Cell cell = result.getCell(new int[] {measure, row});
+                    assertTrue(cell.isNull());
+                    assertEquals(
+                        distinguish ? Undefined.UNKNOWN : null,
+                        cell.getUndefined());
+                }
+                assertFalse(result.getCell(new int[] {measure, 2}).isNull());
+            }
+        }
+    }
+
     /** What two elements have in common is what the role sees of it. */
     public void testSlicerWithRole() {
         final String memberAndParent = "{" + USA + ", " + OR + "}";

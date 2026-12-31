@@ -133,10 +133,13 @@ public class SqlContextConstraint
             return false;
         }
 
-        // we can not handle calc members in slicer except calc measure
-        Member[] members = context.getMembers();
+        // we can not handle calc members in slicer except calc measure, nor
+        // members whose condition is a list of members
+        RolapMember[] members = context.getMembers();
         for (int i = 1; i < members.length; i++) {
-            if (members[i].isCalculated()) {
+            if (members[i].isCalculated()
+                || FactGroup.listsMembersBelow(members[i]))
+            {
                 return false;
             }
         }

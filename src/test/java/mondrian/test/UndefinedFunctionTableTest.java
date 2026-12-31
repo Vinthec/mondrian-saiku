@@ -277,7 +277,7 @@ public class UndefinedFunctionTableTest extends FoodMartTestCase {
                 "Parameter(string, symbol, string)",
                 "Parameter(string, symbol, string, string)",
                 // only for a parent-child hierarchy
-                "$AggregateChildren(hierarchy)", "DataMember(member)",
+                "DataMember(member)",
                 // fail whatever the argument is
                 "IS NULL(level)", "LastPeriods(numeric)", "Members(string)",
                 "Dimension(dimension) 0"));

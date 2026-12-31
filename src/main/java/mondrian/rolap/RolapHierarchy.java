@@ -48,8 +48,6 @@ public class RolapHierarchy extends HierarchyBase {
 
     protected RolapMember nullMember;
 
-    private Exp aggregateChildrenExpression;
-
     /**
      * The level that the null member belongs too.
      */
@@ -270,27 +268,6 @@ public class RolapHierarchy extends HierarchyBase {
         return false;
     }
 
-    /**
-     * Returns an expression which will compute a member's value by aggregating
-     * its children.
-     *
-     * <p>It is efficient to share one expression between all calculated members
-     * in a parent-child hierarchy, so we only need need to validate the
-     * expression once.
-     */
-    public synchronized Exp getAggregateChildrenExpression() {
-        if (aggregateChildrenExpression == null) {
-            UnresolvedFunCall fc = new UnresolvedFunCall(
-                "$AggregateChildren",
-                Syntax.Internal,
-                new Exp[] {new HierarchyExpr(this)});
-            Validator validator =
-                    Util.createSimpleValidator(BuiltinFunTable.instance());
-            aggregateChildrenExpression = fc.accept(validator);
-        }
-        return aggregateChildrenExpression;
-    }
-
     public List<? extends RolapLevel> getLevelList() {
         return Util.cast(levelList);
     }
@@ -385,7 +362,7 @@ public class RolapHierarchy extends HierarchyBase {
      * Substitute for a member in a hierarchy whose rollup policy is 'partial'
      * or 'hidden', if the role does not see all of it. If the policy is
      * 'partial', the member is the total of its visible children, as
-     * {@link FactGroup} tells. If it is 'hidden', it is empty.
+     * {@link FactGroup} tells. If it is 'hidden', the total is not known.
      *
      * @see mondrian.olap.Role.RollupPolicy
      */
@@ -405,10 +382,8 @@ public class RolapHierarchy extends HierarchyBase {
         private Exp createExpression() {
             final NumericType type = new NumericType();
             final Calc calc =
-                hidden
-                    ? new ConstantCalc(type, null)
-                    : new AggregateFunDef.AggregateCalc(
-                        new DummyExp(type), new SelfCalc());
+                new AggregateFunDef.AggregateCalc(
+                    new DummyExp(type), new SelfCalc());
             return new ResolvedFunCall(
                 new FunDefBase("$x", "x", "In") {
                     public Calc compileCall(

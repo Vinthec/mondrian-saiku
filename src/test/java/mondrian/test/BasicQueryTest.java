@@ -6995,7 +6995,7 @@ public class BasicQueryTest extends FoodMartTestCase {
             + "\n"
             + "Axis (ROWS):\n"
             + "ImmutableIterCalc(name=ImmutableIterCalc, class=class mondrian.olap.fun.FilterFunDef$ImmutableIterCalc, type=SetType<MemberType<hierarchy=[Product].[Products]>>, resultStyle=ITERABLE)\n"
-            + "    Children(name=Children, class=class mondrian.olap.fun.BuiltinFunTable$22$1, type=SetType<MemberType<hierarchy=[Product].[Products]>>, resultStyle=LIST)\n"
+            + "    Children(name=Children, class=class mondrian.olap.fun.BuiltinFunTable$21$1, type=SetType<MemberType<hierarchy=[Product].[Products]>>, resultStyle=LIST)\n"
             + "        CurrentMemberFixed(hierarchy=[Product].[Products], name=CurrentMemberFixed, class=class mondrian.olap.fun.HierarchyCurrentMemberFunDef$FixedCalcImpl, type=MemberType<hierarchy=[Product].[Products]>, resultStyle=VALUE)\n"
             + "    >(name=>, class=class mondrian.olap.fun.ComparisonFunDef$NumberComparisonCalc, type=BOOLEAN, resultStyle=VALUE)\n"
             + "        MemberValueCalc(name=MemberValueCalc, class=class mondrian.calc.impl.MemberValueCalc, type=SCALAR, resultStyle=VALUE)\n"
@@ -7057,7 +7057,7 @@ public class BasicQueryTest extends FoodMartTestCase {
             + "Axis (ROWS):\n"
             + "CrossJoinIterCalc(name=CrossJoinIterCalc, class=class mondrian.olap.fun.CrossJoinFunDef$CrossJoinIterCalc, type=SetType<TupleType<MemberType<member=[Product].[Products].[Drink]>, MemberType<hierarchy=[Customer].[Marital Status]>>>, resultStyle=ITERABLE)\n"
             + "    1(name=1, class=class mondrian.mdx.NamedSetExpr$1, type=SetType<MemberType<member=[Product].[Products].[Drink]>>, resultStyle=ITERABLE)\n"
-            + "    Members(name=Members, class=class mondrian.olap.fun.BuiltinFunTable$27$1, type=SetType<MemberType<hierarchy=[Customer].[Marital Status]>>, resultStyle=MUTABLE_LIST)\n"
+            + "    Members(name=Members, class=class mondrian.olap.fun.BuiltinFunTable$26$1, type=SetType<MemberType<hierarchy=[Customer].[Marital Status]>>, resultStyle=MUTABLE_LIST)\n"
             + "        Literal(name=Literal, class=class mondrian.calc.impl.ConstantCalc, type=HierarchyType<hierarchy=[Customer].[Marital Status]>, resultStyle=VALUE_NOT_NULL, value=[Customer].[Marital Status])\n"
             + "\n",
             s);
@@ -7099,7 +7099,7 @@ public class BasicQueryTest extends FoodMartTestCase {
             + "Axis (ROWS):\n"
             + "CrossJoinIterCalc(name=CrossJoinIterCalc, class=class mondrian.olap.fun.CrossJoinFunDef$CrossJoinIterCalc, type=SetType<TupleType<MemberType<member=[Product].[Products].[Drink]>, MemberType<hierarchy=[Customer].[Marital Status]>>>, resultStyle=ITERABLE, callCount=2, callMillis=nnn, elementCount=0, elementSquaredCount=0)\n"
             + "    1(name=1, class=class mondrian.mdx.NamedSetExpr$1, type=SetType<MemberType<member=[Product].[Products].[Drink]>>, resultStyle=ITERABLE)\n"
-            + "    Members(name=Members, class=class mondrian.olap.fun.BuiltinFunTable$27$1, type=SetType<MemberType<hierarchy=[Customer].[Marital Status]>>, resultStyle=MUTABLE_LIST)\n"
+            + "    Members(name=Members, class=class mondrian.olap.fun.BuiltinFunTable$26$1, type=SetType<MemberType<hierarchy=[Customer].[Marital Status]>>, resultStyle=MUTABLE_LIST)\n"
             + "        Literal(name=Literal, class=class mondrian.calc.impl.ConstantCalc, type=HierarchyType<hierarchy=[Customer].[Marital Status]>, resultStyle=VALUE_NOT_NULL, value=[Customer].[Marital Status], callCount=2, callMillis=nnn)\n"
             + "\n",
             actual);

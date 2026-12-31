@@ -25,10 +25,12 @@ import static org.junit.jupiter.api.Assertions.*;
  * Asks for the values of random groups of members or tuples, and compares the
  * engine with an SQL statement that this test writes for the group.
  *
- * <p>A group is a slicer, {@code Aggregate}, or a visual total. The facts are
+ * <p>A group is a slicer, {@code Aggregate}, or a visual total. A single member
+ * has the same values as the group of it. The facts are
  * random, too: some have no date or product, or one that is not in the table.
  * Some products have no brand, and one brand has no family, so they are not in
  * the hierarchy that has these levels. All products are in another hierarchy.
+ * Two hierarchies of employees have the same closure table, the third has none.
  * Each question is asked again when the members of all levels have been read.
  * The questions are the same at each run. To ask others, set the system
  * properties {@code mondrian.test.questions.seed} and
@@ -174,9 +176,6 @@ public class RandomGroupTest {
         final List<Element> rows;
         /** Values of the measures for each row; null if they are not told. */
         final List<Double[]> expected = new ArrayList<Double[]>();
-        /** Whether the group has a total that is not told. */
-        boolean hidden;
-
         Question(Rights rights, String mdx, List<Element> rows) {
             this.rights = rights;
             this.mdx = mdx;
@@ -226,6 +225,78 @@ public class RandomGroupTest {
         assertTrue(aggregateRead, "no aggregate table has been read");
     }
 
+    /**
+     * Asks for the values of each member, and of the group of it, together with
+     * a random member of each other hierarchy.
+     */
+    @Test
+    public void testSingleMembers() throws SQLException {
+        for (Rights rights : Rights.values()) {
+            final Connection mondrian = connect(rights, false);
+            try {
+                final List<Axis> axes = createAxes(rights);
+                for (Axis axis : axes) {
+                    for (Axis other : axes) {
+                        if (other == axis) {
+                            continue;
+                        }
+                        check(
+                            mondrian,
+                            createQuestion(rights, axis, false, other), "");
+                        check(
+                            mondrian,
+                            createQuestion(rights, axis, true, other),
+                            "group, ");
+                    }
+                }
+            } finally {
+                mondrian.close();
+            }
+        }
+        assertNoDifferences();
+    }
+
+    /**
+     * Creates a question for the members of a hierarchy, or for the group of
+     * each.
+     */
+    private Question createQuestion(
+        Rights rights, Axis axis, boolean group, Axis slicerAxis)
+        throws SQLException
+    {
+        final Element slicer = draw(slicerAxis.elements);
+        final StringBuilder groups = new StringBuilder();
+        final List<String> names = new ArrayList<String>();
+        for (Element element : axis.elements) {
+            final String name =
+                axis.name + ".[Group " + names.size() + "]";
+            groups.append(names.isEmpty() ? "WITH" : "").append(" MEMBER ")
+                .append(name).append(" AS Aggregate({").append(element.name)
+                .append("})\n");
+            names.add(group ? name : element.name);
+        }
+        final List<String> measures = new ArrayList<String>();
+        for (String measure : MEASURES) {
+            measures.add("[Measures].[" + measure + "]");
+        }
+        final Question question =
+            new Question(
+                rights,
+                (group ? groups : "") + "SELECT {" + String.join(", ", measures)
+                + "} ON 0, {" + String.join(", ", names)
+                + "} ON 1\nFROM [Sales]\nWHERE " + slicer.name,
+                axis.elements);
+        for (Element element : axis.elements) {
+            question.expected.add(
+                once(
+                    Collections.singletonList(
+                        Collections.singletonList(slicer)),
+                    element, rights,
+                    hasAxis(Arrays.asList(axis, slicerAxis), "[Products]")));
+        }
+        return question;
+    }
+
     private void checkGroups(boolean useAggregates) throws SQLException {
         propSaver.set(propSaver.props.UseAggregates, useAggregates);
         propSaver.set(propSaver.props.ReadAggregates, useAggregates);
@@ -262,6 +333,10 @@ public class RandomGroupTest {
         }
         assertTrue(cases.containsKey("hidden total"));
         assertTrue(cases.containsKey("alternatives of different tables"));
+        assertNoDifferences();
+    }
+
+    private void assertNoDifferences() {
         assertTrue(
             differences.isEmpty(),
             differences.size() + " values are wrong, seed "
@@ -294,6 +369,8 @@ public class RandomGroupTest {
     /** Draws a group, and computes its values. */
     private Question drawQuestion(Rights rights) throws SQLException {
         final List<Axis> axes = createAxes(rights);
+        // Two of the three hierarchies of employees, which have equal members.
+        axes.remove(axes.size() - 1 - random.nextInt(3));
         Collections.shuffle(axes, random);
         final int arity = Math.max(1, random.nextInt(5) - 1);
         final List<Axis> groupAxes = axes.subList(0, arity);
@@ -343,14 +420,6 @@ public class RandomGroupTest {
         mdx.append("\nFROM [Sales]\nWHERE ").append(where);
 
         final Question question = new Question(rights, mdx.toString(), rows);
-        // A slicer of one tuple is not a group.
-        final boolean group =
-            !slicer || new HashSet<List<Element>>(tuples).size() > 1;
-        for (List<Element> tuple : tuples) {
-            for (Element element : tuple) {
-                question.hidden |= group && isHidden(element, rights);
-            }
-        }
         final List<Axis> usedAxes = new ArrayList<Axis>(groupAxes);
         if (rowAxis != null) {
             usedAxes.add(rowAxis);
@@ -439,11 +508,7 @@ public class RandomGroupTest {
                         rows.isEmpty() ? new int[] {i} : new int[] {i, row});
                 final String actual = toString(cell);
                 final String wanted = toString(expected, i);
-                // A total that is hidden by itself, not in a group, is empty.
-                final boolean untold =
-                    expected == null && !question.hidden
-                    && actual.equals("null");
-                if (!actual.equals(wanted) && !untold) {
+                if (!actual.equals(wanted)) {
                     differences.add(
                         prefix + MEASURES[i]
                         + (rows.isEmpty() ? "" : " of " + rows.get(row).name)
@@ -749,15 +814,21 @@ public class RandomGroupTest {
         axes.add(createDates("[Ordered].[Dates]", "ordered_on"));
         axes.add(createDates("[Shipped].[Dates]", "shipped_on"));
 
-        final Axis employee = new Axis("[Employee].[Employees]");
+        axes.add(createEmployees("[Employee].[Employees]"));
+        axes.add(createEmployees("[Employee].[Teams]"));
+        axes.add(createEmployees("[Employee].[Chiefs]"));
+        return axes;
+    }
+
+    private static Axis createEmployees(String name) {
+        final Axis employee = new Axis(name);
         final Element everyone = employee.add(null, null, "1 = 1", false);
         final Element ann = addEmployee(employee, everyone, 1);
         final Element bob = addEmployee(employee, ann, 2);
         addEmployee(employee, ann, 3);
         addEmployee(employee, bob, 4);
         addEmployee(employee, everyone, 5);
-        axes.add(employee);
-        return axes;
+        return employee;
     }
 
     private static String inProducts(String condition) {
@@ -995,6 +1066,13 @@ public class RandomGroupTest {
             + "<Attributes>" + attribute("Boss", "boss_id")
             + attribute("Employee", "employee_id") + "</Attributes>"
             + "<Hierarchies><Hierarchy name='Employees' allMemberName='All'>"
+            + "<Level attribute='Employee' parentAttribute='Boss'>"
+            + "<Closure table='employee_closure' parentColumn='boss_id'"
+            + " childColumn='employee_id'/></Level></Hierarchy>"
+            + "<Hierarchy name='Teams' allMemberName='All'>"
+            + "<Level attribute='Employee' parentAttribute='Boss'/>"
+            + "</Hierarchy>"
+            + "<Hierarchy name='Chiefs' allMemberName='All'>"
             + "<Level attribute='Employee' parentAttribute='Boss'>"
             + "<Closure table='employee_closure' parentColumn='boss_id'"
             + " childColumn='employee_id'/></Level></Hierarchy></Hierarchies>"

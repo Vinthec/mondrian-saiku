@@ -1232,19 +1232,14 @@ public class SqlMemberSource
             || childLevel.isParentChild();
         final RolapMemberBase member;
         if (parentChild) {
-            // Create a 'public' and a 'data' member. The public member is
-            // calculated, and its value is the aggregation of the data member
-            // and all of the children. The children and the data member belong
-            // to the public member; the data member does not have any
-            // children.
+            // Create a 'public' and a 'data' member. The public member has the
+            // facts of the data member and of all of the children. The children
+            // and the data member belong to the public member; the data member
+            // does not have any children.
             final RolapParentChildMember publicMember =
-                childLevel.hasClosedPeer()
-                    ? new RolapParentChildMember(
-                        parentMember, childLevel, key, nameValue,
-                        builder.build())
-                    : new RolapParentChildMemberNoClosure(
-                        parentMember, childLevel, key, nameValue,
-                        builder.build());
+                new RolapParentChildMember(
+                    parentMember, childLevel, key, nameValue,
+                    builder.build());
             setOrderKey(orderKey, layout, publicMember.dataMember);
             member = publicMember;
         } else {
@@ -1559,11 +1554,8 @@ public class SqlMemberSource
     // ~ -- Inner classes ------------------------------------------------------
 
     /**
-     * Member of a parent-child dimension which has a closure table.
-     *
-     * <p>When looking up cells, this member will automatically be converted
-     * to a corresponding member of the auxiliary dimension which maps onto
-     * the closure table.
+     * Member of a parent-child dimension. It has the facts of the member and
+     * of all members below it, as {@link FactGroup} tells.
      */
     private static class RolapParentChildMember extends RolapMemberBase {
         private final RolapDataMember dataMember;
@@ -1659,44 +1651,6 @@ public class SqlMemberSource
         @Override
         protected String getResourceName() {
             return getParentMember().getUniqueName();
-        }
-    }
-
-    /**
-     * Member of a parent-child dimension which has no closure table.
-     *
-     * <p>This member is calculated. When you ask for its value, it returns
-     * an expression which aggregates the values of its child members.
-     * This calculation is very inefficient, and we can only support
-     * aggregatable measures ("count distinct" is non-aggregatable).
-     * Unfortunately it's the best we can do without a closure table.
-     */
-    private static class RolapParentChildMemberNoClosure
-        extends RolapParentChildMember
-    {
-        public RolapParentChildMemberNoClosure(
-            RolapMember parentMember,
-            RolapCubeLevel childLevel,
-            Comparable value,
-            String name,
-            Larder dataLarder)
-        {
-            super(parentMember, childLevel, value, name, dataLarder);
-        }
-
-        protected boolean computeCalculated(final MemberType memberType) {
-            // NOTE: Although this member returns a calculation, we do want to
-            // return it from <Level>.Members (which doesn't usually contain
-            // calculated members).
-            return false;
-        }
-
-        public boolean isEvaluated() {
-            return true;
-        }
-
-        public Exp getExpression() {
-            return getHierarchy().getAggregateChildrenExpression();
         }
     }
 

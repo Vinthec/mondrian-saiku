@@ -21,7 +21,6 @@ import mondrian.olap.fun.vba.Vba;
 import mondrian.olap.type.LevelType;
 import mondrian.olap.type.Type;
 
-import java.io.PrintWriter;
 import java.util.*;
 
 /**
@@ -546,86 +545,6 @@ public class BuiltinFunTable extends FunTableImpl {
         //
         // NUMERIC FUNCTIONS
         builder.define(AggregateFunDef.resolver);
-
-        // Obsolete??
-        builder.define(
-            new MultiResolver(
-                "$AggregateChildren",
-                "$AggregateChildren(<Hierarchy>)",
-                "Equivalent to 'Aggregate(<Hierarchy>.CurrentMember.Children); for internal use.",
-                new String[] {"Inh"}) {
-            protected FunDef createFunDef(Exp[] args, FunDef dummyFunDef) {
-                return new FunDefBase(dummyFunDef) {
-                    public void unparse(Exp[] args, PrintWriter pw) {
-                        pw.print(getName());
-                        pw.print("(");
-                        args[0].unparse(pw);
-                        pw.print(")");
-                    }
-
-                    public Calc compileCall(
-                        ResolvedFunCall call, ExpCompiler compiler)
-                    {
-                        final HierarchyCalc hierarchyCalc =
-                            compiler.compileHierarchy(call.getArg(0));
-                        final Calc valueCalc = new ValueCalc(call);
-                        return new GenericCalc(call) {
-                            public Object evaluate(Evaluator evaluator) {
-                                Hierarchy hierarchy =
-                                    hierarchyCalc.evaluateHierarchy(evaluator);
-                                return aggregateChildren(
-                                    evaluator, hierarchy, valueCalc);
-                            }
-
-                            public Calc[] getCalcs() {
-                                return new Calc[] {hierarchyCalc, valueCalc};
-                            }
-                        };
-                    }
-
-                    Object aggregateChildren(
-                        Evaluator evaluator,
-                        Hierarchy hierarchy,
-                        final Calc valueFunCall)
-                    {
-                        Member member =
-                            evaluator.getPreviousContext(hierarchy);
-                        List<Member> members = new ArrayList<Member>();
-                        evaluator.getSchemaReader()
-                            .getParentChildContributingChildren(
-                                member.getDataMember(),
-                                hierarchy,
-                                members);
-                        Aggregator aggregator =
-                            (Aggregator) evaluator.getProperty(
-                                Property.AGGREGATION_TYPE, null);
-                        if (aggregator == null) {
-                            throw FunUtil.newEvalException(
-                                null,
-                                "Could not find an aggregator in the current "
-                                + "evaluation context");
-                        }
-                        Aggregator rollup = aggregator.getRollup();
-                        if (rollup == null) {
-                            throw FunUtil.newEvalException(
-                                null,
-                                "Don't know how to rollup aggregator '"
-                                + aggregator + "'");
-                        }
-                        final int savepoint = evaluator.savepoint();
-                        try {
-                            final Object o = rollup.aggregate(
-                                evaluator,
-                                new UnaryTupleList(members),
-                                valueFunCall);
-                            return o;
-                        } finally {
-                            evaluator.restore(savepoint);
-                        }
-                    }
-                };
-            }
-        });
 
         builder.define(AvgFunDef.Resolver);
 

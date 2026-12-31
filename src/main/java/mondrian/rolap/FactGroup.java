@@ -113,24 +113,29 @@ final class FactGroup {
         return columns;
     }
 
-    /** Returns which facts of a measure group a member has. */
-    private static FactCondition createCondition(
+    /**
+     * Returns which facts of a measure group a member has. The member is not
+     * calculated.
+     */
+    static FactCondition createCondition(
         RolapMember member, RolapMeasureGroup measureGroup)
     {
-        if (member.isAll() || member.getDimension().hanger) {
-            return FactCondition.ALL;
-        }
         if (member.isNull()) {
             return FactCondition.NONE;
+        }
+        if (member.isAll()
+            || member.getDimension().hanger
+            || member
+            instanceof RestrictedMemberReader.MultiCardinalityDefaultMember)
+        {
+            return FactCondition.ALL;
         }
         // A member of a parent-child hierarchy has the facts of all members
         // below it. A closure table lists them, if there is one. A data member
         // has its own.
         final RolapCubeLevel peer = member.getLevel().getClosedPeer();
-        final boolean hasMembersBelow =
-            member.getLevel().isParentChild() && member.getDataMember() != null;
         final RolapCubeLevel level =
-            hasMembersBelow && peer != null ? peer : member.getLevel();
+            hasMembersBelow(member) && peer != null ? peer : member.getLevel();
         final List<RolapStar.Column> columns =
             findKeyColumns(level, measureGroup);
         if (columns == null) {
@@ -148,7 +153,7 @@ final class FactGroup {
         }
         final List<RolapMember> members = new ArrayList<RolapMember>();
         members.add(member);
-        if (hasMembersBelow) {
+        if (hasMembersBelow(member)) {
             final MemberReader reader = member.getHierarchy().getMemberReader();
             for (int i = 0; i < members.size(); i++) {
                 reader.getMemberChildren(members.get(i), members);
@@ -159,6 +164,20 @@ final class FactGroup {
             conditions.add(FactCondition.ofKey(columns, m.getKeyAsList()));
         }
         return FactCondition.or(conditions);
+    }
+
+    private static boolean hasMembersBelow(RolapMember member) {
+        return member.getLevel().isParentChild()
+            && member.getDataMember() != null;
+    }
+
+    /**
+     * Returns whether the condition of a member lists all members below it,
+     * because no closure table does.
+     */
+    static boolean listsMembersBelow(RolapMember member) {
+        return hasMembersBelow(member)
+            && !member.getLevel().hasClosedPeer();
     }
 
     /**

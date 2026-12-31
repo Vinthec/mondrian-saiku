@@ -744,7 +744,7 @@ public abstract class BatchTestCase extends FoodMartTestCase {
                 testContext, cube, measureName, tables, columns, values);
         final RolapStar star = starMeasure.getStar();
 
-        request.setCondition(aggConstraint.toCondition(star));
+        request.addCondition(aggConstraint.toCondition(star));
 
         return request;
     }
@@ -1226,9 +1226,15 @@ public abstract class BatchTestCase extends FoodMartTestCase {
             final List<FactCondition> conditions =
                 new ArrayList<FactCondition>();
             for (List<String> values : valueList) {
-                conditions.add(
-                    FactCondition.ofKey(
-                        starColumns, new ArrayList<Comparable>(values)));
+                final List<Comparable> key = new ArrayList<Comparable>();
+                for (int i = 0; i < values.size(); i++) {
+                    // A cell is found by the value that the database returns.
+                    key.add(
+                        starColumns.get(i).getDatatype().isNumeric()
+                            ? (Comparable) Integer.valueOf(values.get(i))
+                            : values.get(i));
+                }
+                conditions.add(FactCondition.ofKey(starColumns, key));
             }
             return FactCondition.or(conditions);
         }

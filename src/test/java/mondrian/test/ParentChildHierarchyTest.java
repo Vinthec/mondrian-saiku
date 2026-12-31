@@ -21,6 +21,7 @@ import org.olap4j.mdx.IdentifierNode;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -1354,6 +1355,143 @@ public class ParentChildHierarchyTest extends FoodMartTestCase {
                 expected,
                 result.getCell(new int[] {0}).getFormattedValue());
         }
+    }
+
+    /**
+     * A manager has the facts of her team, whether a closure table lists it or
+     * not, and the group of the manager has the same.
+     */
+    public void testFactsOfManager() {
+        final String orgSalary = "<Measure name='Org Salary' ";
+        for (TestContext testContext : getClosureContexts()) {
+            testContext.replace(
+                orgSalary,
+                "<Measure name='Average' column='salary_paid'"
+                + " aggregator='avg' formatString='0.0000'/>"
+                + "<Measure name='Least' column='salary_paid'"
+                + " aggregator='min' formatString='0.0000'/>"
+                + "<Measure name='Most' column='salary_paid'"
+                + " aggregator='max' formatString='0.0000'/>"
+                + "<Measure name='Departments' column='department_id'"
+                + " aggregator='distinct-count'/>" + orgSalary)
+                .assertQueryReturns(
+                    "with member [Employee].[Employees].[Group] as"
+                    + " Aggregate({" + WHELPLY + "})\n"
+                    + "select {[Measures].[Org Salary], [Measures].[Count],"
+                    + " [Measures].[Average], [Measures].[Least],"
+                    + " [Measures].[Most], [Measures].[Departments]} on 0,\n"
+                    + "{" + WHELPLY + ", [Employee].[Employees].[Group], "
+                    + NOWMER + ".[Donna Arnold]} on 1\n"
+                    + "from [HR]",
+                    "Axis #0:\n"
+                    + "{}\n"
+                    + "Axis #1:\n"
+                    + "{[Measures].[Org Salary]}\n"
+                    + "{[Measures].[Count]}\n"
+                    + "{[Measures].[Average]}\n"
+                    + "{[Measures].[Least]}\n"
+                    + "{[Measures].[Most]}\n"
+                    + "{[Measures].[Departments]}\n"
+                    + "Axis #2:\n"
+                    + "{[Employee].[Employees].[Sheri Nowmer].[Derrick Whelply]}\n"
+                    + "{[Employee].[Employees].[Group]}\n"
+                    + "{[Employee].[Employees].[Sheri Nowmer].[Donna Arnold]}\n"
+                    + "Row #0: $36,494.07\n"
+                    + "Row #0: 7,236\n"
+                    + "Row #0: 5.0434\n"
+                    + "Row #0: 3.2003\n"
+                    + "Row #0: 36.0000\n"
+                    + "Row #0: 8\n"
+                    + "Row #1: $36,494.07\n"
+                    + "Row #1: 7,236\n"
+                    + "Row #1: 5.0434\n"
+                    + "Row #1: 3.2003\n"
+                    + "Row #1: 36.0000\n"
+                    + "Row #1: 8\n"
+                    + "Row #2: $577.80\n"
+                    + "Row #2: 24\n"
+                    + "Row #2: 24.0700\n"
+                    + "Row #2: 7.6500\n"
+                    + "Row #2: 40.5000\n"
+                    + "Row #2: 1\n");
+        }
+    }
+
+    /**
+     * Two hierarchies with the same closure table restrict the facts to those
+     * below both managers, whichever of them is in the slicer.
+     */
+    public void testTwoHierarchiesWithSameClosureTable() {
+        final String position =
+            "<Hierarchy name='Position' allMemberName='All Position'>";
+        final TestContext testContext =
+            getClosureContexts().get(0).replace(
+                position,
+                "<Hierarchy name='Chiefs' allMemberName='All Chiefs'>"
+                + "<Level attribute='Employee Id' parentAttribute='Manager Id'"
+                + " nullParentValue='0'>"
+                + "<Closure table='employee_closure'"
+                + " parentColumn='supervisor_id' childColumn='employee_id'/>"
+                + "</Level></Hierarchy>" + position);
+        final String[][] pairs = {
+            {"Employees", "Chiefs"}, {"Chiefs", "Employees"}};
+        for (String[] pair : pairs) {
+            final String nowmer = "[Employee].[" + pair[0] + "].[Sheri Nowmer]";
+            final String whelply =
+                "[Employee].[" + pair[1] + "].[Sheri Nowmer].[Derrick Whelply]";
+            final String group = "[Employee].[" + pair[1] + "].[Group]";
+            for (String slicer : new String[] {whelply, group}) {
+                final Result result =
+                    testContext.executeQuery(
+                        "with member " + group + " as Aggregate({" + whelply
+                        + "})\n"
+                        + "select {[Measures].[Org Salary]} on 0,\n"
+                        + "{" + nowmer + ", " + nowmer + ".[Derrick Whelply], "
+                        + nowmer + ".[Donna Arnold]} on 1\n"
+                        + "from [HR] where " + slicer);
+                final List<String> values = new ArrayList<String>();
+                for (int i = 0; i < 3; i++) {
+                    values.add(
+                        result.getCell(new int[] {0, i}).getFormattedValue());
+                }
+                assertEquals(
+                    slicer,
+                    Arrays.asList("$36,494.07", "$36,494.07", ""), values);
+            }
+        }
+    }
+
+    /**
+     * Without a closure table, each of the 111 managers has an SQL statement.
+     * That is more than may run at the same time.
+     */
+    public void testAllManagers() {
+        final String mdx =
+            "select {[Measures].[Org Salary]} on 0,\n"
+            + "[Employee].[Employees].Members on 1\n"
+            + "from [HR]";
+        final List<TestContext> contexts = getClosureContexts();
+        assertEquals(
+            TestContext.toString(contexts.get(0).executeQuery(mdx)),
+            TestContext.toString(contexts.get(1).executeQuery(mdx)));
+    }
+
+    /** A set that is computed for a manager is that of her team. */
+    public void testSetForManagerWithoutClosureTable() {
+        getClosureContexts().get(1).assertQueryReturns(
+            "select {[Measures].[Org Salary]} on 0,\n"
+            + "Filter([Time].[Time].[1997].Children,"
+            + " [Measures].[Org Salary] > 9124) on 1\n"
+            + "from [HR] where " + WHELPLY,
+            "Axis #0:\n"
+            + "{[Employee].[Employees].[Sheri Nowmer].[Derrick Whelply]}\n"
+            + "Axis #1:\n"
+            + "{[Measures].[Org Salary]}\n"
+            + "Axis #2:\n"
+            + "{[Time].[Time].[1997].[Q2]}\n"
+            + "{[Time].[Time].[1997].[Q4]}\n"
+            + "Row #0: $9,125.81\n"
+            + "Row #1: $9,124.99\n");
     }
 
     /** A data member is an element of its own in a set. */

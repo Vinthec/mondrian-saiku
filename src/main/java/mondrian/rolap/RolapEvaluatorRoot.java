@@ -11,6 +11,7 @@ package mondrian.rolap;
 
 import mondrian.calc.*;
 import mondrian.olap.*;
+import mondrian.rolap.agg.FactCondition;
 import mondrian.server.Execution;
 import mondrian.server.Statement;
 import mondrian.spi.Dialect;
@@ -43,6 +44,10 @@ class RolapEvaluatorRoot {
     /** What makes the value of a list that {@link AggregatedSet} has met. */
     final Map<List<?>, AggregatedSet.Parts> aggregatedParts =
         new HashMap<List<?>, AggregatedSet.Parts>();
+
+    /** Conditions that {@link #getCondition} has met. */
+    private final Map<List<?>, FactCondition> conditions =
+        new HashMap<List<?>, FactCondition>();
 
     /**
      * Default members of each hierarchy, from the schema reader's
@@ -96,6 +101,15 @@ class RolapEvaluatorRoot {
      */
     int recursionCheckCommandCount;
     public final Execution execution;
+
+    /** Returns which facts of a measure group a member has. */
+    FactCondition getCondition(
+        RolapMember member, RolapMeasureGroup measureGroup)
+    {
+        return conditions.computeIfAbsent(
+            Arrays.asList(member, measureGroup),
+            key -> FactGroup.createCondition(member, measureGroup));
+    }
 
     /**
      * Creates a RolapEvaluatorRoot.

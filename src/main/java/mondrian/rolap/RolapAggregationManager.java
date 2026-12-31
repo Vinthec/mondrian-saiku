@@ -99,14 +99,6 @@ public abstract class RolapAggregationManager {
         final RolapStoredMeasure measure =
             (RolapStoredMeasure) currentMembers[0];
 
-        final List<FactCondition> conditions = new ArrayList<FactCondition>();
-        for (FactGroup factGroup : evaluator.getFactGroups()) {
-            conditions.add(factGroup.getCondition(measure.getMeasureGroup()));
-        }
-        final FactCondition condition = FactCondition.and(conditions);
-        if (condition == FactCondition.NONE) {
-            return null;
-        }
         final CellRequest request =
             makeCellRequest(
                 currentMembers,
@@ -115,8 +107,16 @@ public abstract class RolapAggregationManager {
                 null,
                 null,
                 evaluator);
-        if (request != null) {
-            request.setCondition(condition);
+        if (request == null) {
+            return null;
+        }
+        for (FactGroup factGroup : evaluator.getFactGroups()) {
+            final FactCondition condition =
+                factGroup.getCondition(measure.getMeasureGroup());
+            if (condition == FactCondition.NONE) {
+                return null;
+            }
+            request.addCondition(condition);
         }
         return request;
     }
@@ -127,7 +127,7 @@ public abstract class RolapAggregationManager {
         final boolean extendedContext,
         RolapCube cube,
         List<Exp> fieldsList,
-        Evaluator evaluator)
+        RolapEvaluator evaluator)
     {
         final List<RolapMember> rolapMembers =
             new ArrayList<RolapMember>((List) Arrays.asList(members));
@@ -146,7 +146,7 @@ public abstract class RolapAggregationManager {
         final boolean extendedContext,
         RolapCube cube,
         List<Exp> fieldsList,
-        Evaluator evaluator)
+        RolapEvaluator evaluator)
     {
         // Need cube for drill-through requests
         assert drillThrough == (cube != null);
@@ -231,12 +231,19 @@ public abstract class RolapAggregationManager {
                 // Start by constraining the request on the current member.
                 // This will result in a SQL with a WHERE clause which will
                 // limit the rows to those covered by the current cell.
+                // A member of a parent-child hierarchy has its own rows.
                 RolapCubeLevel level = member.getLevel();
-                final boolean needToReturnNull =
-                    level.getLevelReader().constrainRequest(
-                        member, measureGroup, request);
-                if (needToReturnNull) {
-                    return null;
+                if (FactGroup.hasFacts(member)) {
+                    final FactCondition condition =
+                        FactGroup.createCondition(
+                            member.getDataMember() == null
+                                ? member
+                                : member.getDataMember(),
+                            measureGroup);
+                    if (condition == FactCondition.NONE) {
+                        return null;
+                    }
+                    request.addCondition(condition);
                 }
                 if (fieldsList == null
                     || fieldsList.size() == 0)
@@ -276,17 +283,16 @@ public abstract class RolapAggregationManager {
             CellRequest request =
                 new CellRequest(starMeasure, extendedContext, drillThrough);
             for (RolapMember member : Util.subList(memberList, 1)) {
-                if (
-                    member instanceof
-                        RestrictedMemberReader.MultiCardinalityDefaultMember)
-                {
+                if (!FactGroup.hasFacts(member)) {
                     continue;
                 }
-                final RolapCubeLevel level = member.getLevel();
-                final boolean needToReturnNull =
-                    level.getLevelReader().constrainRequest(
-                        member, measureGroup, request);
-                if (needToReturnNull) {
+                final FactCondition condition =
+                    evaluator == null
+                        ? FactGroup.createCondition(member, measureGroup)
+                        : evaluator.root.getCondition(member, measureGroup);
+                if (condition != FactCondition.NONE) {
+                    request.addCondition(condition);
+                } else {
                     // check to see if the current member is part of an ignored
                     // unrelated dimension
                     if (evaluator == null
@@ -475,94 +481,6 @@ public abstract class RolapAggregationManager {
         boolean countOnly,
         mondrian.olap.Role role,
         mondrian.calcite.QueryParameterContext paramContext);
-
-    public static RolapCacheRegion makeCacheRegion(
-        final RolapMeasureGroup measureGroup,
-        final CacheControl.CellRegion region)
-    {
-        Util.deprecated("not used -- remove", true);
-        final List<Member> measureList = CacheControlImpl.findMeasures(region);
-        final List<RolapStar.Measure> starMeasureList =
-            new ArrayList<RolapStar.Measure>();
-        final RolapStar star = measureGroup.getStar();
-        for (Member measure : measureList) {
-            if (!(measure instanceof RolapStoredMeasure)) {
-                continue;
-            }
-            final RolapStoredMeasure storedMeasure =
-                (RolapStoredMeasure) measure;
-            final RolapStar.Measure starMeasure =
-                storedMeasure.getStarMeasure();
-            assert starMeasure != null;
-            if (star != starMeasure.getStar()) {
-                continue;
-            }
-            // TODO: each time this code executes, baseCube is set.
-            // Should there be a 'break' here? Are all of the
-            // storedMeasure cubes the same cube? Is the measureList always
-            // non-empty so that baseCube is always set?
-            assert measureGroup == storedMeasure.getMeasureGroup();
-            starMeasureList.add(starMeasure);
-        }
-        final RolapCacheRegion cacheRegion =
-            new RolapCacheRegion(star, starMeasureList);
-        if (region instanceof CacheControlImpl.CrossjoinCellRegion) {
-            final CacheControlImpl.CrossjoinCellRegion crossjoin =
-                (CacheControlImpl.CrossjoinCellRegion) region;
-            for (CacheControl.CellRegion component
-                : crossjoin.getComponents())
-            {
-                constrainCacheRegion(cacheRegion, measureGroup, component);
-            }
-        } else {
-            constrainCacheRegion(cacheRegion, measureGroup, region);
-        }
-        return cacheRegion;
-    }
-
-    private static void constrainCacheRegion(
-        final RolapCacheRegion cacheRegion,
-        final RolapMeasureGroup measureGroup,
-        final CacheControl.CellRegion region)
-    {
-        if (region instanceof CacheControlImpl.MemberCellRegion) {
-            final CacheControlImpl.MemberCellRegion memberCellRegion =
-                (CacheControlImpl.MemberCellRegion) region;
-            final List<Member> memberList = memberCellRegion.getMemberList();
-            for (Member member : memberList) {
-                if (member.isMeasure()) {
-                    continue;
-                }
-                final RolapMember rolapMember = (RolapMember) member;
-                rolapMember.getLevel().getLevelReader().constrainRegion(
-                    Predicates.memberPredicate(
-                        new RolapSchema.CubeRouter(
-                            measureGroup,
-                            rolapMember.getDimension()),
-                        rolapMember),
-                    measureGroup,
-                    cacheRegion);
-            }
-        } else if (region instanceof CacheControlImpl.MemberRangeCellRegion) {
-            final CacheControlImpl.MemberRangeCellRegion rangeRegion =
-                (CacheControlImpl.MemberRangeCellRegion) region;
-            final RolapCubeLevel level = (RolapCubeLevel)rangeRegion.getLevel();
-
-            level.getLevelReader().constrainRegion(
-                Predicates.rangePredicate(
-                    new RolapSchema.CubeRouter(
-                        measureGroup,
-                        level.cubeDimension),
-                    rangeRegion.getLowerInclusive(),
-                    rangeRegion.getLowerBound(),
-                    rangeRegion.getUpperInclusive(),
-                    rangeRegion.getUpperBound()),
-                measureGroup,
-                cacheRegion);
-        } else {
-            throw new UnsupportedOperationException();
-        }
-    }
 
     /**
      * Returns a {@link mondrian.rolap.CellReader} which reads cells from cache.

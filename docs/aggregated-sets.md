@@ -62,12 +62,19 @@ she alone. `[Sheri Nowmer]` contains `[Sheri Nowmer].DataMember`, so
 39,431.67. A data member has nothing in common with the other members of the team.
 They are two members, with the same name and different unique names.
 
+The cells of the manager have the same values with a closure table and without.
+Without one, Mondrian lists the members of the team, and each manager has an SQL
+statement of her own. With one, a statement reads many managers at once. So a
+closure table is advisable for a large tree. The salaries of all 1,156 employees
+of FoodMart, 111 of whom are managers, take 113 statements and 1.2 seconds
+without it, and 2 statements and 0.1 seconds with it.
+
 A formula makes of an empty total what it makes of it elsewhere: without
 members, `[Unit Sales] + 1000` is 1,000, and the price is null.
 
 If a measure is [not known](undefined-cells.md) for a member of the set, neither
-is its total. The same holds for a member whose total a role does not see
-(`rollupPolicy='hidden'`), even if the set has all members that the role sees. In
+is its total. A total that a role does not see (`rollupPolicy='hidden'`) is not
+known, alone or in a set, even if the set has all members that the role sees. In
 `WHERE`, a member that another one contains makes no difference.
 
 A set of members is made of the facts of these members, and of no others. Even
@@ -120,6 +127,11 @@ If you upgrade, these results change:
   facts.
 - A role with `rollupPolicy='partial'` totals a parent-child hierarchy for all
   members that it sees, not only for the highest ones.
+- Without a closure table, the value of a manager was made of the values of the
+  members below her. An average was that of averages. It is now read from the
+  facts, as for a set.
+- A total that a role does not see (`rollupPolicy='hidden'`) was empty by
+  itself, and not known in a set. Now it is not known in both.
 - `MaxConstraints` does not limit a distinct count any more. See above for the
   limit of tuples.
 - The values of cells are always read with SQL of the Calcite backend. There is no
@@ -139,8 +151,12 @@ turns elements into one `FactCondition`: values of columns, and, or. A slicer is
 one condition, without the elements that another one contains. A sum that counts
 a fact twice has a condition for each time, and adds their values.
 
-A cell request carries the condition, and so do the segments in the cache, whose
-header has its text. `ConditionWriter` writes it in SQL:
+A cell of single members has the condition of a set of one element. If the
+condition gives a column one value, this column is constrained, and one
+statement reads many values of it.
+
+A cell request carries any other condition, and so do the segments in the cache,
+whose header has its text. `ConditionWriter` writes it in SQL:
 
 - a list of members is `IN`, and a list of tuples is `OR`;
 - a manager is a subquery on the closure table, `IN (SELECT ...)`, because a join

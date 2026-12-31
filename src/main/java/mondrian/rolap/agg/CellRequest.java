@@ -193,10 +193,84 @@ public class CellRequest {
     }
 
     /**
-     * Sets which facts count. The constrained columns restrict them further.
+     * Restricts which facts count.
+     *
+     * <p>Columns that must have one value are constrained: an SQL statement
+     * reads the cells of many values at once, and so does a segment. The rest
+     * is a condition, and each condition has its own statement.
+     *
+     * @param condition Condition that the facts meet, too
      */
-    public void setCondition(FactCondition condition) {
-        this.condition = condition;
+    public void addCondition(FactCondition condition) {
+        if (!condition.accept(new ColumnConstrainer())) {
+            this.condition =
+                FactCondition.and(Arrays.asList(this.condition, condition));
+        }
+    }
+
+    /**
+     * Constrains the columns of a condition if each must have one value, and
+     * returns whether it did.
+     */
+    private class ColumnConstrainer implements FactCondition.Visitor<Boolean> {
+        public Boolean visitConstant(boolean value) {
+            return value;
+        }
+
+        public Boolean visitKeys(
+            List<RolapStar.Column> columns,
+            Collection<List<Comparable>> keys)
+        {
+            if (keys.size() > 1) {
+                return false;
+            }
+            final List<Comparable> key = keys.iterator().next();
+            for (int i = 0; i < columns.size(); i++) {
+                final RolapStar.Column column = columns.get(i);
+                addConstrainedColumn(
+                    column, createPredicate(column, key.get(i)));
+            }
+            return true;
+        }
+
+        public Boolean visitListed(
+            RolapStar.Column column, Collection<Comparable> values)
+        {
+            // A table lists a row once under each value, so a join to it does
+            // not repeat facts.
+            if (values.size() > 1) {
+                return false;
+            }
+            // It may list a row under two values, so two of them do not exclude
+            // each other. A join finds one, so the other is a condition.
+            final StarColumnPredicate predicate =
+                createPredicate(column, values.iterator().next());
+            final StarColumnPredicate other =
+                sparseColumnPredicateList[column.getBitPosition()];
+            if (other != null && !predicate.equalConstraint(other)) {
+                return false;
+            }
+            addConstrainedColumn(column, predicate);
+            return true;
+        }
+
+        public Boolean visitAnd(Collection<FactCondition> conditions) {
+            return false;
+        }
+
+        public Boolean visitOr(Collection<FactCondition> conditions) {
+            return false;
+        }
+
+        private StarColumnPredicate createPredicate(
+            RolapStar.Column column, Comparable value)
+        {
+            return new ValueColumnPredicate(
+                new PredicateColumn(
+                    c -> column.getTable().getPath(),
+                    column.getExpression()),
+                value);
+        }
     }
 
     /** Returns which facts count, apart from the constrained columns. */
