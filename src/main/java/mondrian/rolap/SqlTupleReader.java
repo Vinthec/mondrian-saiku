@@ -36,7 +36,6 @@ import mondrian.util.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
 import javax.sql.DataSource;
@@ -107,16 +106,8 @@ public class SqlTupleReader implements TupleReader {
     protected final List<Target> targets = new ArrayList<Target>();
     int maxRows = 0;
 
-    /**
-     * How many members could not be instantiated in this iteration. This
-     * phenomenon occurs in a parent-child hierarchy, where a member cannot be
-     * created before its parent. Populating the hierarchy will take multiple
-     * passes and will terminate in success when missedMemberCount == 0 at the
-     * end of a pass, or failure if a pass generates failures but does not
-     * manage to load any more members.
-     */
-    private int missedMemberCount;
     private int emptySets = 0;
+
     public SqlTupleReader(TupleConstraint constraint) {
         this.constraint = constraint;
     }
@@ -140,6 +131,10 @@ public class SqlTupleReader implements TupleReader {
         boolean parentChild;
         List<RolapMember> members;
         List<List<RolapMember>> siblings;
+
+        /** Members of the level, if it is parent-child and read by SQL. */
+        ParentChildMembers parentChildMembers;
+
         // if set, the rows for this target come from the array rather
         // than native sql
         // current member within the current result set row
@@ -188,10 +183,10 @@ public class SqlTupleReader implements TupleReader {
         /**
          * Adds a row to the collection.
          *
-         * @param stmt Statement
+         * @param stmt Statement at its current row, or a row
          * @throws SQLException On error
          */
-        public final void addRow(SqlStatement stmt) throws SQLException {
+        public final void addRow(DBStatement stmt) throws SQLException {
             synchronized (cacheLock) {
                 internalAddRow(stmt);
             }
@@ -221,7 +216,7 @@ public class SqlTupleReader implements TupleReader {
         }
 
         void internalAddRow(
-            SqlStatement stmt)
+            DBStatement stmt)
             throws SQLException
         {
             RolapMember member = null;
@@ -249,7 +244,7 @@ public class SqlTupleReader implements TupleReader {
             getList().add(member);
         }
 
-        private RolapMember readLevelsForRow(SqlStatement stmt)
+        private RolapMember readLevelsForRow(DBStatement stmt)
             throws SQLException
         {
             RolapMember member = null;
@@ -261,47 +256,9 @@ public class SqlTupleReader implements TupleReader {
                         member = memberBuilder.allMember();
                         continue;
                     }
-                    RolapMember parentMember = member;
+                    final RolapMember parentMember = member;
                     final Map<Object, SqlStatement.Accessor> accessors =
                         stmt.getAccessors();
-                    pc:
-                    if (parentChild) {
-                        Comparable[] parentKeys =
-                            new Comparable[layout.getParentKeys().size()];
-                        for (int j = 0; j < layout.getParentKeys().size();
-                             j++)
-                        {
-                            int parentOrdinal = layout.getParentKeys().get(j);
-                            Comparable value =
-                                accessors.get(parentOrdinal).get();
-                            if (value == null) {
-                                // member is at top of hierarchy; its parent is
-                                // the 'all' member. Convert null to placeholder
-                                // value for uniformity in hashmaps.
-                                break pc;
-                            } else if (value.toString().equals(
-                                    childLevel.getNullParentValue()))
-                            {
-                                // member is at top of hierarchy; its parent is
-                                // the 'all' member
-                                break pc;
-                            } else {
-                                parentKeys[j] = value;
-                            }
-                        }
-                        Object parentKey =
-                            parentKeys.length == 1
-                                ? parentKeys[0]
-                                : Arrays.asList(parentKeys);
-                        parentMember = cache.getMember(level, parentKey);
-                        if (parentMember == null) {
-                            LOGGER.warn(
-                                MondrianResource.instance()
-                                    .LevelTableParentNotFound.str(
-                                        childLevel.getUniqueName(),
-                                        parentKey.toString()));
-                        }
-                    }
                     Comparable[] keyValues =
                         new Comparable[layout.getKeys().size()];
                     for (int j = 0; j < layout.getKeys().size(); j++) {
@@ -310,64 +267,16 @@ public class SqlTupleReader implements TupleReader {
                         keyValues[j] = SqlMemberSource.toComparable(value);
                     }
                     final Object key = RolapMember.Key.quick(keyValues);
-                    member = cache.getMember(childLevel, key);
-                    if (member == null) {
-                        if (constraint instanceof
-                            RolapNativeCrossJoin.NonEmptyCrossJoinConstraint
-                            && childLevel.isParentChild())
-                        {
-                            member =
-                                ((RolapNativeCrossJoin
-                                    .NonEmptyCrossJoinConstraint) constraint)
-                                    .findMember(key);
-                        }
+                    if (childLevel.isParentChild()) {
+                        member =
+                            parentChildMembers.getMember(key, parentMember);
+                    } else {
+                        member = cache.getMember(childLevel, key);
                         if (member == null) {
-                            final Comparable keyClone =
-                                RolapMember.Key.create(keyValues);
-                            final Comparable captionValue;
-                            if (layout.getCaptionKey() >= 0) {
-                                captionValue =
-                                    accessors.get(layout.getCaptionKey()).get();
-                            } else {
-                                captionValue = null;
-                            }
-                            final Comparable nameObject;
-                            final String nameValue;
-                            if (layout.getNameKey() >= 0) {
-                                nameObject =
-                                    accessors.get(layout.getNameKey()).get();
-                                nameValue =
-                                    nameObject == null
-                                        ? RolapUtil.mdxNullLiteral()
-                                        : String.valueOf(nameObject);
-                            } else {
-                                nameObject = null;
-                                nameValue = null;
-                            }
-                            final Comparable orderKey;
-                            switch (layout.getOrderBySource()) {
-                            case NONE:
-                                orderKey = null;
-                                break;
-                            case KEY:
-                                orderKey = keyClone;
-                                break;
-                            case NAME:
-                                orderKey = nameObject;
-                                break;
-                            case MAPPED:
-                                orderKey =
-                                    SqlMemberSource.getCompositeKey(
-                                        accessors, layout.getOrderByKeys());
-                                break;
-                            default:
-                                throw Util.unexpected(
-                                    layout.getOrderBySource());
-                            }
-                            member = memberBuilder.makeMember(
-                                parentMember, childLevel, keyClone,
-                                captionValue, nameValue,
-                                orderKey, parentChild, stmt, layout);
+                            member =
+                                makeMember(
+                                    memberBuilder, parentMember, childLevel,
+                                    keyValues, stmt, layout);
                         }
                     }
 
@@ -417,6 +326,11 @@ public class SqlTupleReader implements TupleReader {
                 }
             setCurrMember(member);
             return member;
+        }
+
+        /** Returns where to find the columns of the level in the rows. */
+        LevelColumnLayout<Integer> getLayout() {
+            return columnLayout.levelLayoutMap.get(level);
         }
 
         public void setColumnLayout(ColumnLayout columnLayout) {
@@ -474,6 +388,75 @@ public class SqlTupleReader implements TupleReader {
             }
             list.add(i + 1, member);
         }
+    }
+
+    /**
+     * Makes a member from a row.
+     *
+     * @param memberBuilder Member builder
+     * @param parentMember Parent, or null
+     * @param level Level of the member
+     * @param keyValues Key of the member
+     * @param row Row
+     * @param layout Where to find the columns of the level in the row
+     * @return new member
+     * @throws SQLException On error
+     */
+    static RolapMember makeMember(
+        MemberBuilder memberBuilder,
+        RolapMember parentMember,
+        RolapCubeLevel level,
+        Comparable[] keyValues,
+        DBStatement row,
+        LevelColumnLayout<Integer> layout)
+        throws SQLException
+    {
+        final Map<Object, SqlStatement.Accessor> accessors =
+            row.getAccessors();
+        final Comparable keyClone = RolapMember.Key.create(keyValues);
+        final Comparable captionValue;
+        if (layout.getCaptionKey() >= 0) {
+            captionValue =
+                accessors.get(layout.getCaptionKey()).get();
+        } else {
+            captionValue = null;
+        }
+        final Comparable nameObject;
+        final String nameValue;
+        if (layout.getNameKey() >= 0) {
+            nameObject =
+                accessors.get(layout.getNameKey()).get();
+            nameValue =
+                nameObject == null
+                    ? RolapUtil.mdxNullLiteral()
+                    : String.valueOf(nameObject);
+        } else {
+            nameObject = null;
+            nameValue = null;
+        }
+        final Comparable orderKey;
+        switch (layout.getOrderBySource()) {
+        case NONE:
+            orderKey = null;
+            break;
+        case KEY:
+            orderKey = keyClone;
+            break;
+        case NAME:
+            orderKey = nameObject;
+            break;
+        case MAPPED:
+            orderKey =
+                SqlMemberSource.getCompositeKey(
+                    accessors, layout.getOrderByKeys());
+            break;
+        default:
+            throw Util.unexpected(
+                layout.getOrderBySource());
+        }
+        return memberBuilder.makeMember(
+            parentMember, level, keyClone, captionValue, nameValue, orderKey,
+            level.isParentChild(), row, layout);
     }
 
     public void incrementEmptySets() {
@@ -610,6 +593,16 @@ public class SqlTupleReader implements TupleReader {
                 }
                 final LevelLayoutBuilder llb = clb.createLayoutFor(cur);
                 final RolapAttribute attr = cur.getAttribute();
+                if (cur.isParentChild()) {
+                    for (RolapSchema.PhysColumn c
+                        : cur.getParentAttribute().getKeyList())
+                    {
+                        final Integer o = projOrd.get(projKey(c));
+                        if (o != null) {
+                            llb.parentOrdinalList.add(o);
+                        }
+                    }
+                }
                 for (RolapSchema.PhysColumn c : attr.getOrderByList()) {
                     final Integer o = projOrd.get(projKey(c));
                     if (o != null) {
@@ -651,6 +644,13 @@ public class SqlTupleReader implements TupleReader {
                 continue;
             }
             final RolapAttribute attr = cur.getAttribute();
+            if (cur.isParentChild()) {
+                for (RolapSchema.PhysColumn c
+                    : cur.getParentAttribute().getKeyList())
+                {
+                    putCol(out, c);
+                }
+            }
             for (RolapSchema.PhysColumn c : attr.getKeyList()) {
                 putCol(out, c);
             }
@@ -671,6 +671,232 @@ public class SqlTupleReader implements TupleReader {
         }
     }
 
+    /**
+     * Executes the SQL that reads the targets without enumerated members, and
+     * tells these targets where to find their columns.
+     *
+     * @param dialect Dialect
+     * @param dataSource Data source
+     * @param message Message to issue on failure
+     * @return statement
+     */
+    private SqlStatement executeQuery(
+        Dialect dialect,
+        DataSource dataSource,
+        String message)
+    {
+        // we're only reading tuples from the targets that are
+        // non-enum targets
+        List<Target> partialTargets = new ArrayList<Target>();
+        for (Target target : targets) {
+            if (target.srcMembers == null) {
+                partialTargets.add(target);
+            }
+        }
+        // #107: a bridge (many-to-many) dimension's join cannot be
+        // built by the legacy SqlQueryBuilder — it routes via the
+        // schema graph, which has no edge through the bridge's
+        // fan-out hop, so path construction asserts. Detect such
+        // reads and fail with a clear message (instead of a cryptic
+        // AssertionError deep in the path builder). Legacy can never
+        // do it; the Calcite bridge read is the next increment.
+        Target bridgeTarget = null;
+        for (Target t : partialTargets) {
+            if (t.level != null && isBridgedLevel(t.level)) {
+                if (!MondrianBackend.current().isCalcite()) {
+                    throw Util.newError(
+                        "Bridge (many-to-many) dimension '"
+                        + t.level.getDimension().getName()
+                        + "' requires the Calcite backend "
+                        + "(set mondrian.backend=calcite).");
+                }
+                bridgeTarget = t;
+                break;
+            }
+        }
+
+        String sql;
+        List<SqlStatement.Type> types;
+        if (bridgeTarget != null) {
+            final Pair<String, List<SqlStatement.Type>> bridge =
+                makeBridgeCalciteSql(dataSource, partialTargets);
+            sql = bridge.left;
+            types = bridge.right;
+        } else {
+        final Pair<String, List<SqlStatement.Type>> pair =
+            makeLevelMembersSql(dialect);
+        sql = pair.left;
+        types = pair.right;
+        assert sql != null && !sql.equals("");
+
+        // Under backend=calcite, the Calcite path owns the SQL
+        // string end-to-end. UnsupportedTranslation propagates to
+        // the caller — no fallback to the legacy SqlQuery-built
+        // string, because once worktree #4 deletes those classes
+        // there is no fallback. Translator coverage gaps surface as
+        // hard failures: that is the worktree-#2 shopping list.
+        if (MondrianBackend.current().isCalcite()) {
+            List<RolapCubeLevel> readLevels =
+                new ArrayList<RolapCubeLevel>(partialTargets.size());
+            for (Target t : partialTargets) {
+                readLevels.add(t.getLevel());
+            }
+            RolapSchema schema =
+                readLevels.isEmpty()
+                    ? null
+                    : readLevels.get(0).getHierarchy()
+                        .getRolapSchema();
+            CalciteSqlPlanner planner =
+                plannerFor(dataSource, schema);
+            if (planner != null) {
+                // Calcite translator coverage gaps used to surface
+                // as hard 500s to the user. For production
+                // robustness, any failure from the Calcite path
+                // falls back to the legacy SQL string already built
+                // above. UnsupportedTranslation is the explicit
+                // fallback signal; the broader RuntimeException
+                // catch also covers Calcite-internal errors like
+                // IllegalArgumentException from RelBuilder.field
+                // on a snowflake mid-chain join.
+                try {
+                    PlannerRequest req =
+                        CalcitePlannerAdapters.fromTupleRead(
+                            readLevels, constraint);
+                    String calciteSql = planner.plan(req);
+                    // #121/#123: the legacy `types` list and the per-target
+                    // ColumnLayout (key/name/order-by ordinals) were
+                    // built against the *legacy* SELECT above and are
+                    // reused to decode this result set. If the Calcite
+                    // SELECT has a different output-column cardinality,
+                    // adopting calciteSql would (a) trip the
+                    // "types cardinality != column count" assertion in
+                    // SqlStatement.guessTypes, and (b) — worse —
+                    // silently decode the wrong columns via stale
+                    // layout ordinals. The SQL string and the
+                    // type/layout metadata must agree, so a count
+                    // divergence means this request shape is not
+                    // safely swappable: fall back to the legacy SQL
+                    // (which is self-consistent) via the existing
+                    // UnsupportedTranslation path below.
+                    //
+                    // The Calcite SELECT output arity mirrors
+                    // CalciteSqlPlanner: an aggregating member read
+                    // (constrained-to-fact, measures present) emits
+                    // {groupBy, measures} — HAVING-only and computed
+                    // measures are re-projected out — while a plain
+                    // tuple/level read emits {projections}.
+                    final int calciteOutputColumns =
+                        req.measures.isEmpty()
+                            ? req.projections.size()
+                            : req.groupBy.size()
+                                + req.measures.size();
+                    if (calciteOutputColumns != types.size()) {
+                        throw new mondrian.calcite
+                            .UnsupportedTranslation(
+                            "Calcite tuple-read output column count "
+                            + calciteOutputColumns
+                            + " does not match legacy column count "
+                            + types.size()
+                            + "; legacy ColumnLayout would misdecode "
+                            + "the result set");
+                    }
+                    if (Boolean.getBoolean("mondrian.calcite.trace")) {
+                        System.err.println(
+                            "[calcite-ok tuple] " + calciteSql);
+                    }
+                    if (LOGGER.isDebugEnabled()) {
+                        LOGGER.debug(
+                            "Calcite backend: tuple-read translated.\n"
+                            + "  legacy:  " + sql + "\n"
+                            + "  calcite: " + calciteSql);
+                    }
+                    sql = calciteSql;
+                } catch (RuntimeException | AssertionError ex) {
+                    // #92: Calcite internals (RelBuilder, type
+                    // binding) can raise AssertionError, not just
+                    // RuntimeException. An Error escaping this catch
+                    // bypasses the fallback and hard-fails the query
+                    // even though legacy could answer it, so we treat
+                    // AssertionError the same as a translator gap.
+                    if (Boolean.getBoolean("mondrian.calcite.trace")) {
+                        System.err.println(
+                            "[calcite-fallback tuple] "
+                            + ex.getClass().getSimpleName()
+                            + ": " + ex.getMessage());
+                    }
+                    // #10: WARN (not DEBUG) so production logs
+                    // surface the fallback without needing debug
+                    // logging enabled. Pairs with the OTel
+                    // mondrian.calcite.fallback counter below.
+                    LOGGER.warn(
+                        "Calcite backend: tuple-read fallback "
+                        + "to legacy SQL ("
+                        + ex.getClass().getSimpleName()
+                        + "): " + ex.getMessage());
+                    // #10: per-fallback counter (composes with
+                    // mondrian.calcite.fallback.site + exception
+                    // attributes for dashboard breakdowns).
+                    mondrian.observability.MondrianMetrics
+                        .recordCalciteFallback("tuple-read", ex);
+                    // Issue #46: differentiate "known translator
+                    // gap" from "unknown Calcite bug". An
+                    // UnsupportedTranslation is the planner's
+                    // explicit signal that we cannot translate
+                    // this request shape (covers the original
+                    // adapter-side gaps AND the wrapped
+                    // RelBuilder.field IAE from #8) — always
+                    // fall back, regardless of strict mode.
+                    // Strict mode still applies to any other
+                    // RuntimeException, which by definition is an
+                    // unknown failure mode worth surfacing.
+                    //
+                    // saiku#809-followup: strict mode is ON by
+                    // default — unknown Calcite failures surface
+                    // as hard errors instead of silently passing
+                    // through to the legacy Mondrian planner
+                    // (which masks bugs). Escape hatch:
+                    // -Dmondrian.calcite.strict=false reverts to
+                    // silent fallback for any RuntimeException.
+                    boolean known =
+                        ex instanceof mondrian.calcite
+                            .UnsupportedTranslation;
+                    if (known
+                        && !mondrian.calcite.CalciteFallbackPolicy
+                            .unsupportedShapeMayFallBack())
+                    {
+                        // strict=full: never serve a Calcite-backed
+                        // read from the legacy generator. On a
+                        // dialect legacy cannot generate for, the
+                        // fallback would fail anyway — and as a
+                        // dialect error rather than as the coverage
+                        // gap it really is.
+                        throw mondrian.calcite.CalciteFallbackPolicy
+                            .noFallback("tuple-read", ex);
+                    }
+                    if (!known
+                        && !mondrian.calcite.CalciteFallbackPolicy
+                            .unknownFailureMayFallBack())
+                    {
+                        throw ex;
+                    }
+                    // sql is already the legacy string built above.
+                }
+            }
+            // planner == null => dialect not in Calcite map; fall
+            // back to the legacy sql string built above.
+        }
+        }
+
+        return RolapUtil.executeQuery(
+            dataSource, sql, types, maxRows, 0,
+            new SqlStatement.StatementLocus(
+                getExecution(),
+                "SqlTupleReader.readTuples " + partialTargets,
+                message,
+                SqlStatementEvent.Purpose.TUPLES, 0),
+            -1, -1, null);
+    }
+
     private void prepareTuples(
         Dialect dialect,
         DataSource dataSource,
@@ -679,227 +905,31 @@ public class SqlTupleReader implements TupleReader {
     {
         String message = "Populating member cache with members for " + targets;
         SqlStatement stmt = null;
-        final ResultSet resultSet;
+        RowReader rows = null;
         boolean execQuery = (partialResult == null);
         try {
-            if (execQuery) {
-                // we're only reading tuples from the targets that are
-                // non-enum targets
-                List<Target> partialTargets = new ArrayList<Target>();
-                for (Target target : targets) {
-                    if (target.srcMembers == null) {
-                        partialTargets.add(target);
-                    }
-                }
-                // #107: a bridge (many-to-many) dimension's join cannot be
-                // built by the legacy SqlQueryBuilder — it routes via the
-                // schema graph, which has no edge through the bridge's
-                // fan-out hop, so path construction asserts. Detect such
-                // reads and fail with a clear message (instead of a cryptic
-                // AssertionError deep in the path builder). Legacy can never
-                // do it; the Calcite bridge read is the next increment.
-                Target bridgeTarget = null;
-                for (Target t : partialTargets) {
-                    if (t.level != null && isBridgedLevel(t.level)) {
-                        if (!MondrianBackend.current().isCalcite()) {
-                            throw Util.newError(
-                                "Bridge (many-to-many) dimension '"
-                                + t.level.getDimension().getName()
-                                + "' requires the Calcite backend "
-                                + "(set mondrian.backend=calcite).");
-                        }
-                        bridgeTarget = t;
-                        break;
-                    }
-                }
-
-                String sql;
-                List<SqlStatement.Type> types;
-                if (bridgeTarget != null) {
-                    final Pair<String, List<SqlStatement.Type>> bridge =
-                        makeBridgeCalciteSql(dataSource, partialTargets);
-                    sql = bridge.left;
-                    types = bridge.right;
-                } else {
-                final Pair<String, List<SqlStatement.Type>> pair =
-                    makeLevelMembersSql(dialect);
-                sql = pair.left;
-                types = pair.right;
-                assert sql != null && !sql.equals("");
-
-                // Under backend=calcite, the Calcite path owns the SQL
-                // string end-to-end. UnsupportedTranslation propagates to
-                // the caller — no fallback to the legacy SqlQuery-built
-                // string, because once worktree #4 deletes those classes
-                // there is no fallback. Translator coverage gaps surface as
-                // hard failures: that is the worktree-#2 shopping list.
-                if (MondrianBackend.current().isCalcite()) {
-                    List<RolapCubeLevel> readLevels =
-                        new ArrayList<RolapCubeLevel>(partialTargets.size());
-                    for (Target t : partialTargets) {
-                        readLevels.add(t.getLevel());
-                    }
-                    RolapSchema schema =
-                        readLevels.isEmpty()
-                            ? null
-                            : readLevels.get(0).getHierarchy()
-                                .getRolapSchema();
-                    CalciteSqlPlanner planner =
-                        plannerFor(dataSource, schema);
-                    if (planner != null) {
-                        // Calcite translator coverage gaps used to surface
-                        // as hard 500s to the user. For production
-                        // robustness, any failure from the Calcite path
-                        // falls back to the legacy SQL string already built
-                        // above. UnsupportedTranslation is the explicit
-                        // fallback signal; the broader RuntimeException
-                        // catch also covers Calcite-internal errors like
-                        // IllegalArgumentException from RelBuilder.field
-                        // on a snowflake mid-chain join.
-                        try {
-                            PlannerRequest req =
-                                CalcitePlannerAdapters.fromTupleRead(
-                                    readLevels, constraint);
-                            String calciteSql = planner.plan(req);
-                            // #121/#123: the legacy `types` list and the per-target
-                            // ColumnLayout (key/name/order-by ordinals) were
-                            // built against the *legacy* SELECT above and are
-                            // reused to decode this result set. If the Calcite
-                            // SELECT has a different output-column cardinality,
-                            // adopting calciteSql would (a) trip the
-                            // "types cardinality != column count" assertion in
-                            // SqlStatement.guessTypes, and (b) — worse —
-                            // silently decode the wrong columns via stale
-                            // layout ordinals. The SQL string and the
-                            // type/layout metadata must agree, so a count
-                            // divergence means this request shape is not
-                            // safely swappable: fall back to the legacy SQL
-                            // (which is self-consistent) via the existing
-                            // UnsupportedTranslation path below.
-                            //
-                            // The Calcite SELECT output arity mirrors
-                            // CalciteSqlPlanner: an aggregating member read
-                            // (constrained-to-fact, measures present) emits
-                            // {groupBy, measures} — HAVING-only and computed
-                            // measures are re-projected out — while a plain
-                            // tuple/level read emits {projections}.
-                            final int calciteOutputColumns =
-                                req.measures.isEmpty()
-                                    ? req.projections.size()
-                                    : req.groupBy.size()
-                                        + req.measures.size();
-                            if (calciteOutputColumns != types.size()) {
-                                throw new mondrian.calcite
-                                    .UnsupportedTranslation(
-                                    "Calcite tuple-read output column count "
-                                    + calciteOutputColumns
-                                    + " does not match legacy column count "
-                                    + types.size()
-                                    + "; legacy ColumnLayout would misdecode "
-                                    + "the result set");
-                            }
-                            if (Boolean.getBoolean("mondrian.calcite.trace")) {
-                                System.err.println(
-                                    "[calcite-ok tuple] " + calciteSql);
-                            }
-                            if (LOGGER.isDebugEnabled()) {
-                                LOGGER.debug(
-                                    "Calcite backend: tuple-read translated.\n"
-                                    + "  legacy:  " + sql + "\n"
-                                    + "  calcite: " + calciteSql);
-                            }
-                            sql = calciteSql;
-                        } catch (RuntimeException | AssertionError ex) {
-                            // #92: Calcite internals (RelBuilder, type
-                            // binding) can raise AssertionError, not just
-                            // RuntimeException. An Error escaping this catch
-                            // bypasses the fallback and hard-fails the query
-                            // even though legacy could answer it, so we treat
-                            // AssertionError the same as a translator gap.
-                            if (Boolean.getBoolean("mondrian.calcite.trace")) {
-                                System.err.println(
-                                    "[calcite-fallback tuple] "
-                                    + ex.getClass().getSimpleName()
-                                    + ": " + ex.getMessage());
-                            }
-                            // #10: WARN (not DEBUG) so production logs
-                            // surface the fallback without needing debug
-                            // logging enabled. Pairs with the OTel
-                            // mondrian.calcite.fallback counter below.
-                            LOGGER.warn(
-                                "Calcite backend: tuple-read fallback "
-                                + "to legacy SQL ("
-                                + ex.getClass().getSimpleName()
-                                + "): " + ex.getMessage());
-                            // #10: per-fallback counter (composes with
-                            // mondrian.calcite.fallback.site + exception
-                            // attributes for dashboard breakdowns).
-                            mondrian.observability.MondrianMetrics
-                                .recordCalciteFallback("tuple-read", ex);
-                            // Issue #46: differentiate "known translator
-                            // gap" from "unknown Calcite bug". An
-                            // UnsupportedTranslation is the planner's
-                            // explicit signal that we cannot translate
-                            // this request shape (covers the original
-                            // adapter-side gaps AND the wrapped
-                            // RelBuilder.field IAE from #8) — always
-                            // fall back, regardless of strict mode.
-                            // Strict mode still applies to any other
-                            // RuntimeException, which by definition is an
-                            // unknown failure mode worth surfacing.
-                            //
-                            // saiku#809-followup: strict mode is ON by
-                            // default — unknown Calcite failures surface
-                            // as hard errors instead of silently passing
-                            // through to the legacy Mondrian planner
-                            // (which masks bugs). Escape hatch:
-                            // -Dmondrian.calcite.strict=false reverts to
-                            // silent fallback for any RuntimeException.
-                            boolean known =
-                                ex instanceof mondrian.calcite
-                                    .UnsupportedTranslation;
-                            if (known
-                                && !mondrian.calcite.CalciteFallbackPolicy
-                                    .unsupportedShapeMayFallBack())
-                            {
-                                // strict=full: never serve a Calcite-backed
-                                // read from the legacy generator. On a
-                                // dialect legacy cannot generate for, the
-                                // fallback would fail anyway — and as a
-                                // dialect error rather than as the coverage
-                                // gap it really is.
-                                throw mondrian.calcite.CalciteFallbackPolicy
-                                    .noFallback("tuple-read", ex);
-                            }
-                            if (!known
-                                && !mondrian.calcite.CalciteFallbackPolicy
-                                    .unknownFailureMayFallBack())
-                            {
-                                throw ex;
-                            }
-                            // sql is already the legacy string built above.
-                        }
-                    }
-                    // planner == null => dialect not in Calcite map; fall
-                    // back to the legacy sql string built above.
-                }
-                }
-
-                stmt = RolapUtil.executeQuery(
-                    dataSource, sql, types, maxRows, 0,
-                    new SqlStatement.StatementLocus(
-                        getExecution(),
-                        "SqlTupleReader.readTuples " + partialTargets,
-                        message,
-                        SqlStatementEvent.Purpose.TUPLES, 0),
-                    -1, -1, null);
-                resultSet = stmt.getResultSet();
-            } else {
-                resultSet = null;
-            }
-
             for (Target target : targets) {
                 target.open();
+            }
+
+            if (execQuery) {
+                stmt = executeQuery(dialect, dataSource, message);
+                rows = new RowReader(stmt);
+                if (readsParentChildLevel()) {
+                    // Close the statement before those that read the parents,
+                    // because the number of statements at a time is limited.
+                    final List<ParentChildMembers.StatementRow> rowList =
+                        rows.readAll();
+                    stmt.close();
+                    for (Target target : targets) {
+                        if (target.srcMembers == null && target.parentChild) {
+                            target.parentChildMembers =
+                                readParentChildMembers(
+                                    dialect, dataSource, target, rowList);
+                        }
+                    }
+                    rows = new RowReader(rowList);
+                }
             }
 
             int limit = MondrianProperties.instance().ResultLimit.get();
@@ -915,10 +945,7 @@ public class SqlTupleReader implements TupleReader {
             boolean moreRows;
             int currPartialResultIdx = 0;
             if (execQuery) {
-                moreRows = resultSet.next();
-                if (moreRows) {
-                    ++stmt.rowCount;
-                }
+                moreRows = rows.next();
             } else {
                 moreRows = currPartialResultIdx < partialResult.size();
             }
@@ -932,11 +959,11 @@ public class SqlTupleReader implements TupleReader {
                 if (enumTargetCount == 0) {
                     for (Target target : targets) {
                         target.setCurrMember(null);
-                        target.addRow(stmt);
+                        target.addRow(rows.getRow());
                     }
                 } else {
                     // find the first enum target, then call addTargets()
-                    // to form the cross product of the row from resultSet
+                    // to form the cross product of the row from SQL
                     // with each of the list of members corresponding to
                     // the enumerated targets
                     int firstEnumTarget = 0;
@@ -957,17 +984,14 @@ public class SqlTupleReader implements TupleReader {
                     resetCurrMembers(partialRow);
                     addTargets(
                         0, firstEnumTarget, enumTargetCount, srcMemberIdxes,
-                        stmt, message);
+                        execQuery ? rows.getRow() : null, message);
                     if (newPartialResult != null) {
                         savePartialResult(newPartialResult);
                     }
                 }
 
                 if (execQuery) {
-                    moreRows = resultSet.next();
-                    if (moreRows) {
-                        ++stmt.rowCount;
-                    }
+                    moreRows = rows.next();
                 } else {
                     currPartialResultIdx++;
                     moreRows = currPartialResultIdx < partialResult.size();
@@ -983,6 +1007,83 @@ public class SqlTupleReader implements TupleReader {
             if (stmt != null) {
                 stmt.close();
             }
+        }
+    }
+
+    /** Returns whether SQL reads the members of a parent-child level. */
+    private boolean readsParentChildLevel() {
+        for (Target target : targets) {
+            if (target.srcMembers == null && target.parentChild) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Collects what the members of a parent-child level need. If the rows do
+     * not contain the parent of a member, reads the row of the parent. This
+     * takes one round for each level of missing ancestors.
+     *
+     * @param dialect Dialect
+     * @param dataSource Data source
+     * @param target Target that reads the level
+     * @param rows Rows of the statement
+     * @return members of the level
+     */
+    private ParentChildMembers readParentChildMembers(
+        Dialect dialect,
+        DataSource dataSource,
+        Target target,
+        List<ParentChildMembers.StatementRow> rows)
+        throws SQLException
+    {
+        final int maxKeys = MondrianProperties.instance().MaxConstraints.get();
+        final ParentChildMembers members =
+            new ParentChildMembers(target.level, target.memberBuilder);
+        members.addRows(rows, target.getLayout());
+        for (List<List<Comparable>> keys = members.missingParents();
+            !keys.isEmpty();
+            keys = members.missingParents())
+        {
+            for (int i = 0; i < keys.size(); i += maxKeys) {
+                final SqlTupleReader reader =
+                    new SqlTupleReader(
+                        new MemberKeysConstraint(
+                            target.level,
+                            keys.subList(
+                                i, Math.min(i + maxKeys, keys.size()))));
+                reader.addLevelMembers(
+                    target.level, target.memberBuilder, null);
+                members.addRows(
+                    reader.readRows(dialect, dataSource),
+                    reader.targets.get(0).getLayout());
+            }
+        }
+        return members;
+    }
+
+    /**
+     * Reads all rows, without their members.
+     *
+     * @param dialect Dialect
+     * @param dataSource Data source
+     * @return rows
+     */
+    private List<ParentChildMembers.StatementRow> readRows(
+        Dialect dialect,
+        DataSource dataSource)
+        throws SQLException
+    {
+        final SqlStatement statement =
+            executeQuery(
+                dialect, dataSource, "Reading parents of members of " + targets);
+        try {
+            return new RowReader(statement).readAll();
+        } catch (SQLException e) {
+            throw statement.handle(e);
+        } finally {
+            statement.close();
         }
     }
 
@@ -1002,25 +1103,7 @@ public class SqlTupleReader implements TupleReader {
         TupleList partialResult,
         List<List<RolapMember>> newPartialResult)
     {
-        int memberCount = countMembers();
-        while (true) {
-            missedMemberCount = 0;
-            int memberCountBefore = memberCount;
-            prepareTuples(dialect, dataSource, partialResult, newPartialResult);
-            memberCount = countMembers();
-            if (missedMemberCount == 0) {
-                // We have successfully read all members. This is always the
-                // case in a regular hierarchy. In a parent-child hierarchy
-                // it may take several passes, because we cannot create a member
-                // before we create its parent.
-                break;
-            }
-            if (memberCount == memberCountBefore) {
-                // This pass made no progress. This must be because of a cycle.
-                throw Util.newError(
-                    "Parent-child hierarchy contains cyclic data");
-            }
-        }
+        prepareTuples(dialect, dataSource, partialResult, newPartialResult);
 
         assert targets.size() == 1;
 
@@ -1038,21 +1121,6 @@ public class SqlTupleReader implements TupleReader {
             members.add(0, removed);
         }
         return members;
-    }
-
-    /**
-     * Returns the number of members that have been read from all targets.
-     *
-     * @return Number of members that have been read from all targets
-     */
-    private int countMembers() {
-        int n = 0;
-        for (Target target : targets) {
-            if (target.getList() != null) {
-                n += target.getList().size();
-            }
-        }
-        return n;
     }
 
     public TupleList readTuples(
@@ -1127,8 +1195,8 @@ public class SqlTupleReader implements TupleReader {
      * @param nEnumTargets number of targets that have enumerated members
      * @param srcMemberIdxes for each enumerated target, the current member
      *     to be retrieved to form the current cross product row
-     * @param stmt Statement containing the result set corresponding to rows
-     *     retrieved through native SQL
+     * @param row Current row retrieved through native SQL, or null if the
+     *     targets have their current member from a previous result
      * @param message Message to issue on failure
      */
     private void addTargets(
@@ -1136,7 +1204,7 @@ public class SqlTupleReader implements TupleReader {
         int currTargetIdx,
         int nEnumTargets,
         int[] srcMemberIdxes,
-        SqlStatement stmt,
+        DBStatement row,
         String message)
     {
         // loop through the list of members for the current enum target
@@ -1154,7 +1222,7 @@ public class SqlTupleReader implements TupleReader {
                 }
                 addTargets(
                     currEnumTargetIdx + 1, nextTargetIdx, nEnumTargets,
-                    srcMemberIdxes, stmt, message);
+                    srcMemberIdxes, row, message);
             } else {
                 // form a cross product using the columns from the current
                 // result set row and the current members that recursion
@@ -1163,7 +1231,7 @@ public class SqlTupleReader implements TupleReader {
                 for (Target target : targets) {
                     if (target.srcMembers == null) {
                         try {
-                            target.addRow(stmt);
+                            target.addRow(row);
                         } catch (Throwable e) {
                             throw Util.newError(e, message);
                         }
@@ -1939,6 +2007,67 @@ public class SqlTupleReader implements TupleReader {
                     : null,
                 propertyOrdinalList,
                 parentOrdinalList);
+        }
+    }
+
+    /**
+     * Goes through the rows of a statement, or through rows that were read
+     * before.
+     */
+    private static class RowReader {
+        private final SqlStatement statement;
+        private final Iterator<ParentChildMembers.StatementRow> iterator;
+        private DBStatement row;
+
+        RowReader(SqlStatement statement) {
+            this.statement = statement;
+            this.iterator = null;
+            this.row = statement;
+        }
+
+        RowReader(List<ParentChildMembers.StatementRow> rows) {
+            this.statement = null;
+            this.iterator = rows.iterator();
+        }
+
+        /**
+         * Goes to the next row.
+         *
+         * @return whether there is a next row
+         */
+        boolean next() throws SQLException {
+            if (iterator != null) {
+                if (!iterator.hasNext()) {
+                    return false;
+                }
+                row = iterator.next();
+                return true;
+            }
+            if (!statement.getResultSet().next()) {
+                return false;
+            }
+            ++statement.rowCount;
+            return true;
+        }
+
+        /** Returns the current row. */
+        DBStatement getRow() {
+            return row;
+        }
+
+        /** Reads all rows, unless there are more than the limit. */
+        List<ParentChildMembers.StatementRow> readAll() throws SQLException {
+            final int limit = MondrianProperties.instance().ResultLimit.get();
+            final List<ParentChildMembers.StatementRow> rows =
+                new ArrayList<ParentChildMembers.StatementRow>();
+            while (next()) {
+                if (limit > 0 && limit < rows.size() + 1) {
+                    throw MondrianResource.instance().MemberFetchLimitExceeded
+                        .ex((long) limit);
+                }
+                rows.add(new ParentChildMembers.StatementRow(row));
+            }
+            return rows;
         }
     }
 

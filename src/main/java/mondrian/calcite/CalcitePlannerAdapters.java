@@ -37,6 +37,7 @@ import mondrian.rolap.agg.Segment;
 import mondrian.rolap.agg.ValueColumnPredicate;
 import mondrian.rolap.sql.CrossJoinArg;
 import mondrian.rolap.sql.DescendantsCrossJoinArg;
+import mondrian.rolap.sql.MemberKeysConstraint;
 import mondrian.rolap.sql.MemberListCrossJoinArg;
 import mondrian.rolap.sql.TupleConstraint;
 
@@ -204,7 +205,7 @@ public final class CalcitePlannerAdapters {
                     return translateSqlContextConstraintTupleRead(
                         levels, sc);
                 }
-            } else {
+            } else if (!(constraint instanceof MemberKeysConstraint)) {
                 throw new UnsupportedTranslation(
                     "fromTupleRead: non-default TupleConstraint not yet "
                     + "supported (got "
@@ -273,10 +274,31 @@ public final class CalcitePlannerAdapters {
             }
             emitTargetProjections(b, seen, t);
         }
+        if (constraint instanceof MemberKeysConstraint) {
+            b.addTupleFilter(
+                keysFilter((MemberKeysConstraint) constraint));
+        }
 
         b.distinct(true);
         attachParamContext(b);
         return b.build();
+    }
+
+    /** The filter that keeps the members with the keys of a constraint. */
+    private static PlannerRequest.TupleFilter keysFilter(
+        MemberKeysConstraint constraint)
+    {
+        final List<PlannerRequest.Column> columns =
+            new java.util.ArrayList<>();
+        for (RolapSchema.PhysColumn column : constraint.getColumnList()) {
+            columns.add(
+                asProjection(column, column.relation.getAlias(), "key"));
+        }
+        final List<List<Object>> rows = new java.util.ArrayList<>();
+        for (List<Comparable> key : constraint.getKeyList()) {
+            rows.add(new java.util.ArrayList<>(key));
+        }
+        return new PlannerRequest.TupleFilter(columns, rows);
     }
 
     /**

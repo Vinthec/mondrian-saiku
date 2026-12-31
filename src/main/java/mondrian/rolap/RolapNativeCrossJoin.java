@@ -82,29 +82,6 @@ public class RolapNativeCrossJoin extends RolapNativeSet {
         }
 
         /**
-         * Finds a member argument that matches given key.
-         *
-         * @param keys Key, compatible with {@link RolapMember#getKeyCompact()}
-         *
-         * @return Member, or null if not found
-         */
-        public RolapMember findMember(Object keys) {
-            for (CrossJoinArg arg : args) {
-                if (arg instanceof MemberListCrossJoinArg) {
-                    final MemberListCrossJoinArg crossJoinArg =
-                        (MemberListCrossJoinArg) arg;
-                    final List<RolapMember> memberList =
-                        crossJoinArg.getMembers();
-                    for (RolapMember rolapMember : memberList) {
-                        if (keys.equals(rolapMember.getKeyCompact())) {
-                            return rolapMember;
-                        }
-                    }
-                }
-            }
-            return null;
-        }
-        /**
          * {@inheritDoc}
          * <p> Always returns <code>true</code> as this is only used
          * in NON EMPTY contexts.
