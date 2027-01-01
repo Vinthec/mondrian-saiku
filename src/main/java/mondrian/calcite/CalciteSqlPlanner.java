@@ -1712,12 +1712,16 @@ public final class CalciteSqlPlanner {
         // whatever its shape — SUM(operand × weight). Applied here so the
         // normal aggregate and the symmetric de-dup path both honour it
         // (the symmetric path is full-count only and never sets a weight).
-        // A weight divides an amount. It does not make another value of it,
-        // so it does not change how many different values there are.
-        if (m.weightColumn != null && !m.distinct) {
+        if (m.weightColumn != null) {
             ref = b.call(
                 org.apache.calcite.sql.fun.SqlStdOperatorTable.MULTIPLY,
                 ref, fieldRef(b, m.weightColumn));
+        }
+        if (m.factKeyColumn != null) {
+            ref = b.call(
+                org.apache.calcite.sql.fun.SqlStdOperatorTable.CASE,
+                b.isNotNull(ref), fieldRef(b, m.factKeyColumn),
+                b.literal(null));
         }
         return ref;
     }

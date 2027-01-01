@@ -28,7 +28,27 @@ import java.util.List;
  */
 public final class PlannerRequest {
 
-    public enum AggFn { SUM, COUNT, MIN, MAX, AVG, PERCENTILE_CONT }
+    /** Aggregate function. */
+    public enum AggFn {
+        SUM(true),
+        COUNT(false),
+        MIN(true),
+        MAX(true),
+        AVG(true),
+        PERCENTILE_CONT(false);
+
+        /**
+         * Whether the function looks at the share that each owner has of a
+         * value, if a bridge table divides the facts among their owners.
+         * Otherwise a fact belongs to each of its owners as a whole.
+         */
+        public final boolean dividesValues;
+
+        AggFn(boolean dividesValues) {
+            this.dividesValues = dividesValues;
+        }
+    }
+
     public enum Order { ASC, DESC }
 
     /** Name of the column that tells the ordinal of a condition. */
@@ -167,9 +187,13 @@ public final class PlannerRequest {
          *  (whatever its shape — column / CASE / arithmetic / literal) is
          *  multiplied by this bridge weight column before aggregating, i.e.
          *  {@code SUM(operand × weight)}. Orthogonal to the other operand
-         *  fields. Only set for weighted bridges. A distinct count has the
-         *  same value with and without it. */
+         *  fields. Only set for weighted bridges, see
+         *  {@link AggFn#dividesValues}, and for currency rates. */
         public final Column weightColumn;
+        /** When non-null, the measure counts the facts that have a value, each
+         *  once, even if it has several rows after the join of a bridge table.
+         *  The column is the key of a fact. */
+        public final Column factKeyColumn;
         /** #104 ordered-set aggregate: the fraction (0..1) for
          *  {@code PERCENTILE_CONT(fraction) WITHIN GROUP (ORDER BY column)}.
          *  Non-null iff {@link #fn} is {@link AggFn#PERCENTILE_CONT}; the
@@ -211,6 +235,14 @@ public final class PlannerRequest {
             Object literal, CaseExpr caseExpr, ArithExpr arithExpr,
             Column weightColumn)
         {
+            this(fn, column, alias, distinct, literal, caseExpr, arithExpr,
+                weightColumn, null);
+        }
+        private Measure(
+            AggFn fn, Column column, String alias, boolean distinct,
+            Object literal, CaseExpr caseExpr, ArithExpr arithExpr,
+            Column weightColumn, Column factKeyColumn)
+        {
             this.fn = fn;
             this.column = column;
             this.alias = alias;
@@ -219,6 +251,7 @@ public final class PlannerRequest {
             this.caseExpr = caseExpr;
             this.arithExpr = arithExpr;
             this.weightColumn = weightColumn;
+            this.factKeyColumn = factKeyColumn;
             this.percentileFraction = null;
         }
 
@@ -235,6 +268,7 @@ public final class PlannerRequest {
             this.caseExpr = null;
             this.arithExpr = null;
             this.weightColumn = null;
+            this.factKeyColumn = null;
             this.percentileFraction = percentileFraction;
         }
 
@@ -253,6 +287,33 @@ public final class PlannerRequest {
             return new Measure(
                 base.fn, base.column, base.alias, base.distinct,
                 base.literal, base.caseExpr, base.arithExpr, weightColumn);
+        }
+
+        /**
+         * Returns this measure for facts that a bridge table divides among
+         * their owners.
+         *
+         * @param weightColumn Share of the owner
+         * @param factKeyColumn Key of a fact
+         * @throws UnsupportedTranslation if the measure can not be read through
+         *     such a table
+         */
+        Measure divide(Column weightColumn, Column factKeyColumn) {
+            if (fn.dividesValues) {
+                return weighted(this, weightColumn);
+            }
+            if (distinct) {
+                // A value is the same for each of the owners.
+                return this;
+            }
+            if (fn == AggFn.COUNT) {
+                return new Measure(
+                    fn, column, alias, true, literal, caseExpr, arithExpr,
+                    null, factKeyColumn);
+            }
+            throw new UnsupportedTranslation(
+                fn + " of facts that a bridge table divides among their owners"
+                + " is not supported");
         }
     }
 
@@ -854,23 +915,16 @@ public final class PlannerRequest {
             }
             return null;
         }
-        /** #107 weighted bridge: multiply every (not-already-weighted) measure
-         *  operand by {@code weightColumn} — {@code SUM(operand × weight)}.
-         *  Used when a weighted-bridge member grant forces the fan-out join
-         *  into scope for a load that does not group by the bridge dimension
-         *  (e.g. a bare {@code [All]}), where the weight was not resolved at
-         *  measure-build time. Idempotent: a measure already carrying a weight
-         *  (the load groups by the bridge dimension) is left unchanged. */
-        public Builder weightMeasures(Column weightColumn) {
-            if (weightColumn == null) {
-                return this;
-            }
+        /** #107 weighted bridge: divides the measures among the owners of the
+         *  facts, see {@link Measure#divide}. A measure that is divided
+         *  already, or multiplied by a currency rate, is left unchanged.
+         *
+         * @throws UnsupportedTranslation if a measure can not be divided */
+        Builder divideMeasures(Column weightColumn, Column factKeyColumn) {
             for (int i = 0; i < measures.size(); i++) {
-                Measure m = measures.get(i);
-                if (m.weightColumn == null
-                    && m.percentileFraction == null)
-                {
-                    measures.set(i, Measure.weighted(m, weightColumn));
+                final Measure m = measures.get(i);
+                if (m.weightColumn == null && m.factKeyColumn == null) {
+                    measures.set(i, m.divide(weightColumn, factKeyColumn));
                 }
             }
             return this;
@@ -879,7 +933,7 @@ public final class PlannerRequest {
          *  groups by a weighted bridge dimension, so weighting is in scope). */
         public boolean hasWeightedMeasure() {
             for (Measure m : measures) {
-                if (m.weightColumn != null) {
+                if (m.weightColumn != null || m.factKeyColumn != null) {
                     return true;
                 }
             }

@@ -3359,14 +3359,13 @@ public final class CalcitePlannerAdapters {
         // same group is double-counted (correct at the leaf today, wrong
         // once rolled up to an intermediate bridge level). Weighted bridges
         // roll up additively and never need this.
-        if (bridgeWeight == null) {
-            RolapSchema.PhysColumn grain = findBridgeFanoutGrain(joinedColumns);
-            if (grain instanceof RolapSchema.PhysRealColumn) {
-                b.symmetricGrainColumn(
-                    new PlannerRequest.Column(
-                        grain.relation.getAlias(),
-                        ((RolapSchema.PhysRealColumn) grain).name));
-            }
+        final RolapSchema.PhysColumn factKey =
+            findBridgeFanoutGrain(joinedColumns);
+        if (bridgeWeight == null
+            && factKey instanceof RolapSchema.PhysRealColumn)
+        {
+            b.symmetricGrainColumn(
+                toColumn(factKey, factKey.relation.getAlias()));
         }
 
         // #119 measure-level distinct grain: a SECOND, bridge-independent way
@@ -3387,11 +3386,10 @@ public final class CalcitePlannerAdapters {
         if (bridgeWeight == null) {
             applyMeasureLevelDistinctGrain(b, segments);
         }
-        // #107 weighted bridge: scale every measure's operand by this
-        // bridge weight column — SUM(operand × weight) — whatever the
-        // measure's shape (real column, CASE, arithmetic, literal). Null for
-        // full-count bridges and non-bridge loads. Resolved once here, then
-        // attached to each base measure below via Measure.weighted(...).
+        // #107 weighted bridge: the share of an owner. Null for full-count
+        // bridges and non-bridge loads. Resolved once here, then each measure
+        // below is divided by it, whatever its shape (real column, CASE,
+        // arithmetic, literal).
         PlannerRequest.Column weightCol = null;
         if (bridgeWeight instanceof RolapSchema.PhysRealColumn) {
             RolapSchema.PhysRealColumn wc =
@@ -3538,19 +3536,19 @@ public final class CalcitePlannerAdapters {
                     alias, op.distinct);
             }
 
-            // #112: a converted measure is multiplied by its rate column;
-            // otherwise a bridge-weighted measure by the bridge weight; else
-            // the base measure unchanged. (A converted measure is never also
-            // bridge-weighted.)
+            // #112: a converted measure is multiplied by its rate column. (It
+            // is never also bridge-weighted.)
             PlannerRequest.Column rateForThis =
                 currencyRateByMeasure.get(m.getName());
-            PlannerRequest.Column weight =
-                rateForThis != null ? rateForThis : weightCol;
             b.addMeasure(
-                weight != null
-                    ? PlannerRequest.Measure.weighted(base, weight)
+                rateForThis != null
+                    ? PlannerRequest.Measure.weighted(base, rateForThis)
                     : base);
             starMeasureAliases.put(m, alias);
+        }
+        if (weightCol != null) {
+            b.divideMeasures(
+                weightCol, toColumn(factKey, factKey.relation.getAlias()));
         }
 
         // 3) Computed (calc) measures from the per-query registry. For
@@ -4265,9 +4263,11 @@ public final class CalcitePlannerAdapters {
             {
                 RolapSchema.PhysRealColumn wc =
                     (RolapSchema.PhysRealColumn) info.weightColumn;
-                b.weightMeasures(
-                    new PlannerRequest.Column(
-                        wc.relation.getAlias(), wc.name));
+                final RolapSchema.PhysColumn factKey =
+                    bridgeFanoutGrainFor(keyStarCol);
+                b.divideMeasures(
+                    toColumn(wc, wc.relation.getAlias()),
+                    toColumn(factKey, factKey.relation.getAlias()));
             } else {
                 // Weighted bridge with an unresolvable weight column → cannot
                 // safely allocate the forced fan-out. Fail closed.

@@ -26,16 +26,19 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
  *
  * <p>The facts are accounts. Alice and Bob share account 1, and Alice and Carol
  * share account 3. Nobody owns account 5. Accounts 3 and 4 repeat the balance
- * of one contract, and all accounts repeat the fee of their city.
+ * of one contract, and all accounts repeat the fee of their city. Some accounts
+ * have a note.
  *
  * <pre>
- * account  region  balance  contract  city  fee  owners
- *    1     North     1000       1     Aix    5   Alice, Bob
- *    2     South      500       2     Aix    5   Bob
- *    3     North      300       3     Bonn   7   Alice, Carol
- *    4     North      300       3     Bonn   7   Carol
- *    5     South       50       5     Aix    5
+ * account  region  balance  contract  city  fee  note  owners
+ *    1     North     1000       1     Aix    5   a    Alice, Bob
+ *    2     South      500       2     Aix    5        Bob
+ *    3     North      300       3     Bonn   7   b    Alice, Carol
+ *    4     North      300       3     Bonn   7        Carol
+ *    5     South       50       5     Aix    5   c
  * </pre>
+ *
+ * <p>In the cube Accounts, two owners have half of an account each.
  *
  * <p>The goal is 100 in the north and 20 in the south. It has no owners.
  */
@@ -62,12 +65,13 @@ public class SharedFactTest {
             + " v (account_id, customer_id, weight)");
         execute(
             "create table account as select * from (values"
-            + " (1, 'North', 1000, 1, 'Aix', 5),"
-            + " (2, 'South', 500, 2, 'Aix', 5),"
-            + " (3, 'North', 300, 3, 'Bonn', 7),"
-            + " (4, 'North', 300, 3, 'Bonn', 7),"
-            + " (5, 'South', 50, 5, 'Aix', 5))"
-            + " v (account_id, region_id, balance, contract_id, city, fee)");
+            + " (1, 'North', 1000, 1, 'Aix', 5, 'a'),"
+            + " (2, 'South', 500, 2, 'Aix', 5, null),"
+            + " (3, 'North', 300, 3, 'Bonn', 7, 'b'),"
+            + " (4, 'North', 300, 3, 'Bonn', 7, null),"
+            + " (5, 'South', 50, 5, 'Aix', 5, 'c'))"
+            + " v (account_id, region_id, balance, contract_id, city, fee,"
+            + " note)");
         execute(
             "create table goal as select *"
             + " from (values ('North', 100), ('South', 20))"
@@ -102,6 +106,7 @@ public class SharedFactTest {
             + "<Measure name='Balances' column='balance'"
             + " aggregator='distinct-count'/>"
             + "<Measure name='Count' aggregator='count'/>"
+            + "<Measure name='Notes' column='note' aggregator='count'/>"
             + "</Measures><DimensionLinks>"
             + "<ForeignKeyLink dimension='Region'"
             + " foreignKeyColumn='region_id'/>"
@@ -174,6 +179,33 @@ public class SharedFactTest {
             + " [Customer].[Customer].[Bob]}) " + columns
             + " FROM [Accounts] WHERE [Customer].[Customer].[Both]",
             2, 3, 1650);
+    }
+
+    /**
+     * An account counts as one for each of its owners, and as one for both of
+     * them, whatever their shares are.
+     */
+    @Test
+    public void countOfOwners() {
+        final String columns =
+            "SELECT {[Measures].[Count], [Measures].[Notes],"
+            + " [Measures].[Balance]} ON 0";
+        assertValues(
+            columns + ", [Customer].[Customer].Members ON 1 FROM [Accounts]",
+            5, 3, 2150,
+            2, 2, 650,
+            2, 1, 1000,
+            2, 1, 450);
+        assertValues(
+            columns + " FROM [Accounts] WHERE"
+            + " {[Customer].[Customer].[Alice], [Customer].[Customer].[Carol]}",
+            3, 2, 1100);
+        assertValues(
+            columns + ", [Region].[Region].[Region].Members ON 1"
+            + " FROM [Accounts] WHERE"
+            + " {[Customer].[Customer].[Alice], [Customer].[Customer].[Bob]}",
+            2, 2, 1150,
+            1, 0, 500);
     }
 
     /** An account that nobody owns counts in full if its region does. */
