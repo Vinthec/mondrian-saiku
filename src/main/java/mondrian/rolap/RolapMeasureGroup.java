@@ -416,7 +416,7 @@ public class RolapMeasureGroup {
 
     /**
      * Returns whether this measure group has at least one level where its
-     * measures are undefined. See {@link #isDefinedAt(RolapCubeLevel)}.
+     * measures might be undefined. See {@link #isDefinedAt(RolapCubeLevel)}.
      */
     boolean hasUndefinedLevel() {
         if (hasUndefinedLevel == null) {
@@ -429,7 +429,7 @@ public class RolapMeasureGroup {
         for (RolapCubeDimension dimension : cube.getDimensionList()) {
             for (RolapCubeHierarchy hierarchy : dimension.getHierarchyList()) {
                 for (RolapCubeLevel level : hierarchy.getLevelList()) {
-                    if (!isDefinedAt(level)) {
+                    if (!belongsToAll(level) && !isKnownAt(level)) {
                         return true;
                     }
                 }
@@ -443,19 +443,42 @@ public class RolapMeasureGroup {
      * members of a given level.
      *
      * <p>They do not if the dimension is not linked to this measure group
-     * (unless this measure group ignores unrelated dimensions), or if the level
-     * cannot be deduced from the attribute at which the facts are known.
+     * (unless this measure group ignores it), or if the level cannot be deduced
+     * from the attribute at which the facts are known.
      *
      * @param level Level
      * @return Whether measures are defined at the level
      */
     boolean isDefinedAt(RolapCubeLevel level) {
+        return belongsToAll(level)
+            || isKnownAt(level)
+            || ignores(level.cubeDimension);
+    }
+
+    /** Returns whether all facts belong to each member of a level. */
+    private static boolean belongsToAll(RolapCubeLevel level) {
+        return level.isAll()
+            || level.cubeDimension.isMeasures()
+            || level.cubeDimension.hanger;
+    }
+
+    /**
+     * Returns whether the measures have the same value at all members of a
+     * dimension, because the dimension is not linked to this measure group, and
+     * the schema and the settings tell to ignore it.
+     */
+    private boolean ignores(RolapCubeDimension dimension) {
+        return ignoreUnrelatedDimensions
+            && !existsLink(dimension)
+            && MondrianProperties.instance()
+                .IgnoreMeasureForNonJoiningDimension.get();
+    }
+
+    /** Returns whether it is known which facts a member of a level has. */
+    private boolean isKnownAt(RolapCubeLevel level) {
         final RolapCubeDimension dimension = level.cubeDimension;
-        if (level.isAll() || dimension.isMeasures() || dimension.hanger) {
-            return true;
-        }
         if (!existsLink(dimension)) {
-            return ignoreUnrelatedDimensions;
+            return false;
         }
         final RolapAttribute granularity = granularityMap.get(dimension);
         if (granularity == null) {
@@ -484,16 +507,26 @@ public class RolapMeasureGroup {
         {
             return true;
         }
-        final RolapCubeLevel level = member.getLevel();
-        if (isDefinedAt(level)) {
-            return true;
-        }
-        // If a hierarchy has no 'all' member, its default member stands for it
-        // as regards measure groups to which the dimension is not linked.
-        final RolapCubeHierarchy hierarchy = level.getHierarchy();
-        return !existsLink(level.cubeDimension)
-            && !hierarchy.hasAll()
-            && member.equals(hierarchy.getDefaultMember());
+        return isDefinedAt(member.getLevel()) || hasAllFacts(member);
+    }
+
+    /**
+     * Returns whether all facts of this measure group belong to a given member
+     * of a dimension that is not linked to it. They belong to the 'all' member,
+     * or if the hierarchy has none, to the default member, which stands for it.
+     * They belong to each member if this measure group ignores the dimension.
+     *
+     * @param member Member
+     * @return Whether the member has all facts, and the dimension is not linked
+     */
+    boolean hasAllFacts(RolapMember member) {
+        final RolapCubeDimension dimension = member.getLevel().cubeDimension;
+        final RolapCubeHierarchy hierarchy = member.getHierarchy();
+        return !existsLink(dimension)
+            && (ignores(dimension)
+                || member.isAll()
+                || !hierarchy.hasAll()
+                && member.equals(hierarchy.getDefaultMember()));
     }
 
     /**

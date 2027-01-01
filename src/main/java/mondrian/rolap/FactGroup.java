@@ -140,11 +140,7 @@ final class FactGroup {
         final List<RolapStar.Column> columns =
             findKeyColumns(level, measureGroup);
         if (columns == null) {
-            // The facts do not have the dimension. They belong to all of it, or
-            // to its default member if it has no 'all' member.
-            final RolapCubeHierarchy hierarchy = member.getHierarchy();
-            return !hierarchy.hasAll()
-                && member.equals(hierarchy.getDefaultMember())
+            return measureGroup.hasAllFacts(member)
                 ? FactCondition.ALL
                 : FactCondition.NONE;
         }
@@ -305,18 +301,6 @@ final class FactGroup {
             }
         }
         return Collections.singletonList(new FactGroup(largest));
-    }
-
-    /**
-     * Creates the group of all of some elements that have facts.
-     *
-     * @param elements Elements
-     * @return Group, or an empty list if there are no elements
-     */
-    static List<FactGroup> all(TupleList elements) {
-        return elements.isEmpty()
-            ? Collections.<FactGroup>emptyList()
-            : Collections.singletonList(new FactGroup(elements));
     }
 
     /**

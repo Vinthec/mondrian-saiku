@@ -3982,8 +3982,11 @@ PARENT&#160;&#160;&#160;&#160;CHILD&#160;&#160;&#160;&#160;DISTANCE<br/>
         </Attribute>
         <Attribute name="ignoreUnrelatedDimensions" type="Boolean" default="false">
             <Doc>
-                If true, dimensions that are not related to measures in this
-                measure group will be pushed to top level member.
+                If true, an aggregate of a measure of this measure group over
+                members of a dimension that is not related to it has the value
+                of the top level member. At such a member itself, the measure is
+                not known, unless the property
+                mondrian.olap.agg.IgnoreMeasureForNonJoiningDimension is true.
             </Doc>
         </Attribute>
         <Attribute name="approxRowCount" required="false">

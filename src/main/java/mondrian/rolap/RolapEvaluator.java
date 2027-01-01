@@ -277,40 +277,6 @@ public class RolapEvaluator implements Evaluator {
         return null;
     }
 
-    public boolean mightReturnNullForUnrelatedDimension() {
-        if (!MondrianProperties.instance()
-            .IgnoreMeasureForNonJoiningDimension.get())
-        {
-            return false;
-        }
-
-        final List<RolapMeasureGroup> measureGroups =
-            getCube().getMeasureGroups();
-        return  measureGroups != null && measureGroups.size() > 1;
-    }
-
-    public boolean needToReturnNullForUnrelatedDimension(Member[] members) {
-        assert mightReturnNullForUnrelatedDimension()
-            : "Should not even call this method if nulls are impossible";
-        RolapMeasureGroup measureGroup = getMeasureGroup();
-        if (measureGroup == null) {
-            return false;
-        }
-        if (measureGroup.ignoreUnrelatedDimensions) {
-            return false;
-        }
-        for (Member member : members) {
-            if (!measureGroup.isDefinedAt((RolapMember) member)) {
-                setUndefined(Undefined.UNKNOWN);
-                return true;
-            }
-        }
-        return measureGroup
-            .nonJoiningDimensions(Arrays.asList(members))
-            .iterator()
-            .hasNext();
-    }
-
     public boolean nativeEnabled() {
         return nativeEnabled;
     }

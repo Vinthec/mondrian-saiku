@@ -75,8 +75,9 @@ members, `[Unit Sales] + 1000` is 1,000, and the price is null.
 
 If a measure is [not known](undefined-cells.md) for a member of the set, neither
 is its total. A total that a role does not see (`rollupPolicy='hidden'`) is not
-known, alone or in a set, even if the set has all members that the role sees. In
-`WHERE`, a member that another one contains makes no difference.
+known, alone or in a set, even if the set has all members that the role sees.
+Where each fact counts once, as in `WHERE` or in a distinct count, a member that
+another one contains makes no difference.
 
 A set of members is made of the facts of these members, and of no others. Even
 all members of a level leave out the facts that have no member of it, for example

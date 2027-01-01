@@ -929,11 +929,17 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertSame(
             "Aggregate(" + months + ", " + TARGET + ")",
             at(TARGET, "[Time].[Calendar].[1997].[Q2]"));
-        // distinct count
-        assertUnknown(
-            "Aggregate(" + mixed + ", [Measures].[Target Products])");
-        assertUnknown(
+        // A distinct count has each fact once. The month includes its day, and
+        // all genders include each of them.
+        assertSame(
+            "Aggregate(" + mixed + ", [Measures].[Target Products])",
+            at("[Measures].[Target Products]", MONTH));
+        assertSame(
             "Aggregate({[Customer].[Gender].Members},"
+            + " [Measures].[Target Products])",
+            "[Measures].[Target Products]");
+        assertUnknown(
+            "Aggregate({[Customer].[Gender].[Gender].Members},"
             + " [Measures].[Target Products])");
         // all days of the month, but not the month
         for (String measure
@@ -2325,9 +2331,9 @@ public class UndefinedCellTest extends FoodMartTestCase {
                 ignoreMeasure);
             final Object target = context.executeExprRaw(TARGET).getValue();
             final Cell ofWomen = context.executeExprRaw(at(TARGET, WOMEN));
-            assertFalse(ofWomen.isUndefined());
             // No fact is attached to a gender, unless the property tells to
             // look at the facts of all customers.
+            assertEquals(!ignoreMeasure, ofWomen.isUndefined());
             assertEquals(ignoreMeasure ? target : null, ofWomen.getValue());
             final Cell ofGenders =
                 context.executeExprRaw(
@@ -2349,14 +2355,10 @@ public class UndefinedCellTest extends FoodMartTestCase {
         assertUnknown("Sum({" + WOMEN + "}, " + TARGET + ")");
         assertUnknown(at(TARGET, DAY));
 
-        // The target is known for all genders. The property leaves out members of
-        // a dimension that it does not depend on, this one included.
-        final Cell cell =
-            getTestContext().executeExprRaw(
-                "Aggregate({[Customer].[Gender].[All Gender]}, " + TARGET
-                + ")");
-        assertFalse(cell.isUndefined());
-        assertNull(cell.getValue());
+        // The target is known for all genders.
+        assertSame(
+            "Aggregate({[Customer].[Gender].[All Gender]}, " + TARGET + ")",
+            TARGET);
     }
 
     /** ValidMeasure moves unrelated dimensions of the context, and no other, to

@@ -14,9 +14,9 @@ import mondrian.olap.MondrianProperties;
 import mondrian.rolap.agg.AggregationManager;
 
 /**
- * Test ignoring of measure when unrelated Dimension is in
- * aggregation list when IgnoreMeasureForNonJoiningDimension property is
- * set to true.
+ * Tests measures when an unrelated dimension is in an aggregation list, and the
+ * property IgnoreMeasureForNonJoiningDimension is true. They are unknown at a
+ * member of the dimension, and known at its 'all' member.
  *
  * @author ajoglekar
  * @since Dec 12, 2007
@@ -79,8 +79,8 @@ public class IgnoreMeasureForNonJoiningDimensionInAggregationTest
             + "Axis #2:\n"
             + "{[Warehouse].[Warehouses].[AggPreSP]}\n"
             + "{[Warehouse].[Warehouses].[AggSP1]}\n"
-            + "Row #0: 196,770.89\n"
-            + "Row #1: 196,770.89\n");
+            + "Row #0: 762,009.02\n"
+            + "Row #1: 762,009.02\n");
         propSaver.set(
             propSaver.props.IgnoreMeasureForNonJoiningDimension, false);
         assertQueryReturns(
@@ -117,7 +117,7 @@ public class IgnoreMeasureForNonJoiningDimensionInAggregationTest
             + "{[Measures].[Total Sales]}\n"
             + "Axis #2:\n"
             + "{[Product].[Products].[AggSP1]}\n"
-            + "Row #0: 196,770.89\n");
+            + "Row #0: 762,009.02\n");
     }
 
     public void testNonJoiningDimWithNumericIif() {
@@ -146,8 +146,8 @@ public class IgnoreMeasureForNonJoiningDimensionInAggregationTest
             + "Axis #2:\n"
             + "{[Warehouse].[Warehouses].[AggSP1_1]}\n"
             + "{[Warehouse].[Warehouses].[AggSP1_2]}\n"
-            + "Row #0: 196,770.89\n"
-            + "Row #1: 196,770.89\n");
+            + "Row #0: 762,009.02\n"
+            + "Row #1: 762,009.02\n");
     }
 
     public void testNonJoiningDimAtMemberValueCalcMultipleScenarios() {
@@ -187,10 +187,10 @@ public class IgnoreMeasureForNonJoiningDimensionInAggregationTest
             + "{[Warehouse].[Warehouses].[AggSP1_2]}\n"
             + "{[Warehouse].[Warehouses].[AggSP1_3]}\n"
             + "{[Warehouse].[Warehouses].[AggSP1_4]}\n"
-            + "Row #0: 196,770.89\n"
-            + "Row #1: 196,770.89\n"
-            + "Row #2: 196,770.89\n"
-            + "Row #3: 196,770.89\n");
+            + "Row #0: 762,009.02\n"
+            + "Row #1: 762,009.02\n"
+            + "Row #2: 762,009.02\n"
+            + "Row #3: 762,009.02\n");
     }
 
     public void testNonJoiningDimAtTupleValueCalcMultipleScenarios() {
@@ -241,12 +241,12 @@ public class IgnoreMeasureForNonJoiningDimensionInAggregationTest
             + "{[Warehouse].[Warehouses].[AggSP1_4]}\n"
             + "{[Warehouse].[Warehouses].[AggSP1_5]}\n"
             + "{[Warehouse].[Warehouses].[AggSP1_6]}\n"
-            + "Row #0: 196,770.89\n"
-            + "Row #1: 196,770.89\n"
-            + "Row #2: 196,770.89\n"
-            + "Row #3: 196,770.89\n"
-            + "Row #4: 196,770.89\n"
-            + "Row #5: 196,770.89\n");
+            + "Row #0: 762,009.02\n"
+            + "Row #1: 762,009.02\n"
+            + "Row #2: 762,009.02\n"
+            + "Row #3: 762,009.02\n"
+            + "Row #4: 762,009.02\n"
+            + "Row #5: 762,009.02\n");
     }
 
     public void testNoTotalsForCompoundMeasureWithNonJoiningDimAtAllLevel() {

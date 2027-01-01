@@ -1167,20 +1167,18 @@ construct yet, and a query that needs it is an error.</p>
         <Name>IgnoreMeasureForNonJoiningDimension</Name>
         <Path>mondrian.olap.agg.IgnoreMeasureForNonJoiningDimension</Path>
         <Description>
-<p>Property that defines whether to ignore a measure when a dimension that it is
-not linked to is in the tuple during aggregation.</p>
+<p>Property that defines the value of a measure at a member of a dimension that
+it is not linked to, if its measure group has
+<code>ignoreUnrelatedDimensions="true"</code>.</p>
 
-<p>For example, Gender is not linked to [Warehouse Sales]. The sales of a gender
-are unknown, and so is any aggregate that contains one, whatever this property
-is; see {@link mondrian.olap.Undefined}. But they are known for the 'all' member
-of Gender. If this property is false,
-<code>Aggregate({[Gender].[All Gender]}, [Warehouse Sales])</code> is the value
-of all facts. If it is true, the measure is ignored, thus the result is
-empty.</p>
+<p>For example, Gender is not linked to [Warehouse Sales]. If this property is
+false, the sales of a gender are unknown; see
+{@link mondrian.olap.Undefined}. If it is true, they are those of all
+facts.</p>
 
-<p>If the measure group has <code>ignoreUnrelatedDimensions="true"</code>, no
-aggregate ignores the measure. Its value at a gender is empty if this property is
-false, and that of all facts if it is true.</p>
+<p>The sales of the 'all' member of Gender are known, whatever this property is.
+Other measure groups do not depend on this property: the sales of a gender are
+unknown.</p>
         </Description>
         <Type>boolean</Type>
         <Default>false</Default>

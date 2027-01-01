@@ -419,32 +419,6 @@ public interface Evaluator {
     RolapMeasureGroup getMeasureGroup();
 
     /**
-     * Returns whether it is necessary to check whether to return null for
-     * an unrelated dimension. If false, we never need to check: we can assume
-     * that {@link #needToReturnNullForUnrelatedDimension(mondrian.olap.Member[])}
-     * will always return false.
-     *
-     * @return whether it is necessary to check whether to return null for
-     * an unrelated dimension
-     */
-    boolean mightReturnNullForUnrelatedDimension();
-
-    /**
-     * If IgnoreMeasureForNonJoiningDimension is set to true and one or more
-     * members are on unrelated dimension for the measure in current context
-     * then returns true.
-     *
-     * <p>You must not call this method unless
-     * {@link #mightReturnNullForUnrelatedDimension()} has returned true.
-     *
-     * @param members Dimensions for the members need to be checked whether
-     *     related or unrelated
-     *
-     * @return boolean
-     */
-    boolean needToReturnNullForUnrelatedDimension(Member[] members);
-
-    /**
      * Returns whether native evaluation is enabled in this context.
      *
      * @return whether native evaluation is enabled in this context

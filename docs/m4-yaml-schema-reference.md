@@ -515,7 +515,7 @@ A list of measure group definitions. Each maps to a `<MeasureGroup>` element.
 | `table` | yes | `table=` | Fact or aggregate table name |
 | `type` | no | `type=` | `"aggregate"` for aggregate measure groups; omit for the default `"fact"` type |
 | `approx_row_count` | no | `approxRowCount=` | Hint to the engine for the approximate row count of the fact table (string, e.g. `"86837"`) |
-| `ignore_unrelated_dimensions` | no | `ignoreUnrelatedDimensions=` | `true` tells Mondrian to treat unrelated dimensions as `[All]` rather than returning null (boolean) |
+| `ignore_unrelated_dimensions` | no | `ignoreUnrelatedDimensions=` | `true` tells Mondrian that an aggregate over members of an unrelated dimension has the value of `[All]`, instead of being [unknown](undefined-cells.md#unrelated-dimensions) (boolean) |
 | `measures` | no | `<Measures>` | List of measure or measure-ref definitions |
 | `dimension_links` | no | `<DimensionLinks>` | List of links from this measure group to its dimensions |
 

@@ -397,8 +397,7 @@ public class AbstractExpCompiler implements ExpCompiler {
             final TupleValueCalc scalarCalc =
                 new TupleValueCalc(
                     new DummyExp(tupleType.getValueType()),
-                    tupleCalc,
-                    getEvaluator().mightReturnNullForUnrelatedDimension());
+                    tupleCalc);
             return scalarCalc.optimize();
         } else if (type instanceof ScalarType) {
             if (specific) {
@@ -428,8 +427,7 @@ public class AbstractExpCompiler implements ExpCompiler {
         MemberType memberType = (MemberType) memberCalc.getType();
         return MemberValueCalc.create(
             new DummyExp(memberType.getValueType()),
-            new MemberCalc[] {memberCalc},
-            getEvaluator().mightReturnNullForUnrelatedDimension());
+            new MemberCalc[] {memberCalc});
     }
 
     public ParameterSlot registerParameter(Parameter parameter) {

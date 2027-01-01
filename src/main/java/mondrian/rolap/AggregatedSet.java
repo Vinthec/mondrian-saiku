@@ -395,9 +395,8 @@ public final class AggregatedSet {
                 (FactGroup.hasFacts(element) ? facts : others).add(element);
             }
             final List<FactGroup> groups =
-                condition ? FactGroup.union(facts)
-                : adds ? FactGroup.split(facts)
-                : FactGroup.all(facts);
+                adds && !condition
+                    ? FactGroup.split(facts) : FactGroup.union(facts);
             if (others.isEmpty() && groups.size() == 1) {
                 group = groups.get(0);
                 values = null;

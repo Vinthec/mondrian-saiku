@@ -137,11 +137,6 @@ public class AbstractAggregateFunDef extends FunDefBase {
      * of tuples if the ignoreUnrelatedDimensions property is set on the base
      * cube usage in the virtual cube.
      *
-     * <p>If IgnoreMeasureForNonJoiningDimension is set to true and
-     * ignoreUnrelatedDimensions on CubeUsage is set to false then if a non
-     * joining dimension exists in the aggregation list then return an empty
-     * list else return the original list.
-     *
      * @param tuplesForAggregation is a list of members or tuples used in
      * computing the aggregate
      * @param evaluator Evaluator
@@ -174,11 +169,6 @@ public class AbstractAggregateFunDef extends FunDefBase {
             }
             if (measureGroup.ignoreUnrelatedDimensions) {
                 return ignoreUnrelatedDimensions(
-                    tuplesForAggregation, measureGroup);
-            } else if (MondrianProperties.instance()
-                .IgnoreMeasureForNonJoiningDimension.get())
-            {
-                return ignoreMeasureForNonJoiningDimension(
                     tuplesForAggregation, measureGroup);
             }
         }
@@ -214,49 +204,6 @@ public class AbstractAggregateFunDef extends FunDefBase {
             }
         }
         return measure;
-    }
-
-    /**
-     * If a non joining dimension exists in the aggregation list then return
-     * an empty list else return the original list.
-     *
-     * <p>If the measure is undefined at a member of the list, return the
-     * original list: evaluating the measure tells that the aggregate is
-     * undefined.
-     *
-     * @param tuplesForAggregation List of members or tuples used in
-     *     computing the aggregate
-     * @param measureGroup Measure group
-     * @return list of members or tuples
-     */
-    private static TupleList ignoreMeasureForNonJoiningDimension(
-        TupleList tuplesForAggregation,
-        RolapMeasureGroup measureGroup)
-    {
-        Iterable<RolapCubeDimension> nonJoiningDimensions =
-            nonJoiningDimensions(measureGroup, tuplesForAggregation);
-        if (nonJoiningDimensions.iterator().hasNext()
-            && !isUndefinedAtAny(measureGroup, tuplesForAggregation))
-        {
-            return TupleCollections.emptyList(tuplesForAggregation.getArity());
-        }
-        return tuplesForAggregation;
-    }
-
-    private static boolean isUndefinedAtAny(
-        RolapMeasureGroup measureGroup,
-        TupleList tuples)
-    {
-        for (List<Member> tuple : tuples) {
-            for (Member member : tuple) {
-                if (!member.isMeasure()
-                    && !measureGroup.isDefinedAt((RolapMember) member))
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     /**

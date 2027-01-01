@@ -30,36 +30,29 @@ import mondrian.olap.type.Type;
  */
 public class MemberArrayValueCalc extends GenericCalc {
     private final MemberCalc[] memberCalcs;
-    private final Member[] members;
-    private final boolean nullCheck;
 
     /**
      * Creates a MemberArrayValueCalc.
      *
      * <p>Clients outside this package should use the
      * {@link MemberValueCalc#create(mondrian.olap.Exp,
-     * mondrian.calc.MemberCalc[], boolean)}
+     * mondrian.calc.MemberCalc[])}
      * factory method.
      *
      * @param exp Expression
      * @param memberCalcs Array of compiled expressions
-     * @param nullCheck Whether to check for null values due to non-joining
-     *     dimensions in a virtual cube
      */
-    MemberArrayValueCalc(Exp exp, MemberCalc[] memberCalcs, boolean nullCheck) {
+    MemberArrayValueCalc(Exp exp, MemberCalc[] memberCalcs) {
         super(exp);
-        this.nullCheck = nullCheck;
         final Type type = exp.getType();
         assert type instanceof ScalarType : exp;
         this.memberCalcs = memberCalcs;
-        this.members = new Member[memberCalcs.length];
     }
 
     public Object evaluate(Evaluator evaluator) {
         final int savepoint = evaluator.savepoint();
         try {
-            for (int i = 0; i < memberCalcs.length; i++) {
-                MemberCalc memberCalc = memberCalcs[i];
+            for (MemberCalc memberCalc : memberCalcs) {
                 final Member member = memberCalc.evaluateMember(evaluator);
                 if (member == null
                         || member.isNull())
@@ -67,12 +60,6 @@ public class MemberArrayValueCalc extends GenericCalc {
                     return null;
                 }
                 evaluator.setContext(member);
-                members[i] = member;
-            }
-            if (nullCheck
-                && evaluator.needToReturnNullForUnrelatedDimension(members))
-            {
-                return null;
             }
             final Object result = evaluator.evaluateCurrent();
             return result;

@@ -82,9 +82,7 @@ class OrderFunDef extends FunDefBase {
                     calcList[1] = MemberValueCalc.create(
                         new DummyExp(expCalc.getType()),
                         variableList.toArray(
-                            new MemberCalc[variableList.size()]),
-                        compiler.getEvaluator()
-                            .mightReturnNullForUnrelatedDimension());
+                            new MemberCalc[variableList.size()]));
                     return new ContextCalc(
                         constantList.toArray(
                             new MemberCalc[constantList.size()]),

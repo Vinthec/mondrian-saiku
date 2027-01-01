@@ -1049,8 +1049,9 @@ public class VirtualCubeTest extends BatchTestCase {
             null,
             null);
 
-        // Customers have nothing to do with warehouses. Their count is known
-        // for all of these, but unknown for each, therefore for the group.
+        // Customers have nothing to do with warehouses. Their count is unknown
+        // for each warehouse, but known for all of them. The list has all of
+        // them, and a distinct count has each customer once.
         testContext.assertQueryReturns(
             "with member [Warehouse].[x] as 'Aggregate([Warehouse].members)'\n"
             + "member [Measures].[foo] AS '([Warehouse].[x],[Measures].[Customer Count])'\n"
@@ -1059,7 +1060,7 @@ public class VirtualCubeTest extends BatchTestCase {
             + "{}\n"
             + "Axis #1:\n"
             + "{[Measures].[foo]}\n"
-            + "Row #0: \n");
+            + "Row #0: 5,581\n");
     }
 
     public void testBugMondrian322a() {

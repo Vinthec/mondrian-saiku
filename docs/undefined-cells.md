@@ -51,6 +51,10 @@ specified only if the foreign key references rows that stand for a coarser
 member. It is also available in YAML, as `granularity_attribute`. It changes no
 join.
 
+Nor is a target known at a gender, if the table of targets has no customers. It
+is known for all genders: at the 'all' member or, in a hierarchy without one, at
+the default member. See [unrelated dimensions](#unrelated-dimensions).
+
 If the table of targets has a month instead of the key of a row, link it with
 `attribute='Month'`, and nothing else is necessary. Each target is then
 [joined to one row for its month](m4-yaml-schema-reference.md#links-to-an-attribute-that-rows-share).
@@ -92,6 +96,22 @@ use:
 
 An axis is uncertain if it might have other positions, or have them in another
 order. The positions that it has are certain.
+
+### Unrelated dimensions
+
+Targets have no customers. At the 'all' member of Gender they are known, in a
+tuple, in an aggregate or alone. Elsewhere it depends on the measure group:
+
+| | At `[F]` | `Aggregate({[F], [M]})` | `Aggregate({[F], [All Gender]})` |
+| --- | --- | --- | --- |
+| by default | unknown | unknown | a sum is unknown; a minimum, maximum, average or distinct count is known |
+| `ignoreUnrelatedDimensions='true'` | unknown | the target of everyone | the target of everyone |
+| and `mondrian.olap.agg.IgnoreMeasureForNonJoiningDimension=true` | the target of everyone | the target of everyone | the target of everyone |
+
+A distinct count has each fact once, so all genders include `[F]`, and its facts
+make no difference. A sum has them twice.
+
+The property makes no difference to other measure groups.
 
 ### Uncertain slicer
 
@@ -156,6 +176,7 @@ difference is one of these:
 | | `[Sales] / 10`, no sales | empty | 0 |
 | What was empty, infinite or `NaN` is undefined | `1 / 0` | infinity | no value |
 | | `[Sales] - [Target]`, at a day | same as `[Sales]` | unknown |
+| The property `IgnoreMeasureForNonJoiningDimension` leaves out no total | `([Target], [All Gender])`, if it is true | empty | the target |
 | Members without facts take part | `NON EMPTY BottomCount(days, 3, [Sales])` | the three days that sold least | none, if three days sold nothing: they are the lowest, and `NON EMPTY` leaves them out |
 
 The property `mondrian.olap.NullDenominatorProducesNull` does not exist any

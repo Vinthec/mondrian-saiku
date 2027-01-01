@@ -27,7 +27,8 @@ import java.util.*;
  *     {@link SmallCube.Kind};
  * <li>a stored measure of a group of elements is computed from the facts of all
  *     of them: a sum or a count takes a fact that is in two elements into
- *     account twice, an average does not;
+ *     account twice. An average, a minimum or a maximum does not, so an element
+ *     that is in another one makes no difference to it, even if it is unknown;
  * <li>the slicer is a condition: a fact that is in two of its elements counts
  *     once, and an element that is in another one makes no difference;
  * <li>a formula for a group is computed from the measures of the group. A
@@ -435,7 +436,13 @@ final class Calculator {
 
     private Value readGoal(Measure measure, Context context) {
         final List<Double> amounts = new ArrayList<Double>();
-        for (List<Context> element : elements(context)) {
+        List<List<Context>> elements = elements(context);
+        if (measure == Measure.HIGHEST_GOAL) {
+            final List<Context> all = new ArrayList<Context>();
+            elements.forEach(all::addAll);
+            elements = Collections.singletonList(Context.withoutContained(all));
+        }
+        for (List<Context> element : elements) {
             for (Context alternative : element) {
                 if (!alternative.hasGoals(cube)) {
                     return Value.UNKNOWN;

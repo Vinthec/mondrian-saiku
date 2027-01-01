@@ -31,24 +31,20 @@ import mondrian.olap.type.Type;
  */
 public class MemberValueCalc extends GenericCalc {
     private final MemberCalc memberCalc;
-    private final boolean nullCheck;
 
     /**
      * Creates a MemberArrayValueCalc.
      *
      * <p>Clients outside this package should use the
      * {@link MemberValueCalc#create(mondrian.olap.Exp,
-     * mondrian.calc.MemberCalc[], boolean)}
+     * mondrian.calc.MemberCalc[])}
      * factory method.
      *
      * @param exp Expression
      * @param memberCalc Compiled expression
-     * @param nullCheck Whether to check for null values due to non-joining
-     *     dimensions in a virtual cube
      */
-    public MemberValueCalc(Exp exp, MemberCalc memberCalc, boolean nullCheck) {
+    public MemberValueCalc(Exp exp, MemberCalc memberCalc) {
         super(exp);
-        this.nullCheck = nullCheck;
         final Type type = exp.getType();
         assert type instanceof ScalarType : exp;
         this.memberCalc = memberCalc;
@@ -60,24 +56,21 @@ public class MemberValueCalc extends GenericCalc {
      *
      * @param exp Expression
      * @param memberCalcs Array of members to evaluate
-     * @param nullCheck Whether to check for null values due to non-joining
-     *     dimensions in a virtual cube
      * @return Compiled expression to evaluate each member expression, set
      *   evaluator context to each resulting member, then evaluate the current
      *   context
      */
     public static GenericCalc create(
         Exp exp,
-        MemberCalc[] memberCalcs,
-        boolean nullCheck)
+        MemberCalc[] memberCalcs)
     {
         switch (memberCalcs.length) {
         case 0:
             return new ValueCalc(exp);
         case 1:
-            return new MemberValueCalc(exp, memberCalcs[0], nullCheck);
+            return new MemberValueCalc(exp, memberCalcs[0]);
         default:
-            return new MemberArrayValueCalc(exp, memberCalcs, nullCheck);
+            return new MemberArrayValueCalc(exp, memberCalcs);
         }
     }
 
@@ -91,12 +84,6 @@ public class MemberValueCalc extends GenericCalc {
                 return null;
             }
             evaluator.setContext(member);
-            if (nullCheck
-                && evaluator.needToReturnNullForUnrelatedDimension(
-                    new Member[] {member}))
-            {
-                return null;
-            }
             final Object result = evaluator.evaluateCurrent();
             return result;
         } finally {

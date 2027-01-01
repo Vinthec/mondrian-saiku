@@ -290,18 +290,10 @@ public abstract class RolapAggregationManager {
                     evaluator == null
                         ? FactGroup.createCondition(member, measureGroup)
                         : evaluator.root.getCondition(member, measureGroup);
-                if (condition != FactCondition.NONE) {
-                    request.addCondition(condition);
-                } else {
-                    // check to see if the current member is part of an ignored
-                    // unrelated dimension
-                    if (evaluator == null
-                        || !evaluator.mightReturnNullForUnrelatedDimension()
-                        || evaluator.needToReturnNullForUnrelatedDimension(
-                            new Member[] {member})) {
-                        return null;
-                    }
+                if (condition == FactCondition.NONE) {
+                    return null;
                 }
+                request.addCondition(condition);
             }
             return request;
         }
@@ -360,9 +352,11 @@ public abstract class RolapAggregationManager {
                     measureGroup.getRolapStarColumn(
                         currentLevel.cubeDimension,
                         column);
-                if (starColumn != null) {
-                    request.addConstrainedColumn(starColumn, null);
+                if (starColumn == null) {
+                    // The facts do not have the dimension.
+                    continue;
                 }
+                request.addConstrainedColumn(starColumn, null);
                 if (request instanceof DrillThroughCellRequest) {
                     ((DrillThroughCellRequest) request)
                         .addDrillThroughColumn(

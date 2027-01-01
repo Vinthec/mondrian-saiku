@@ -360,6 +360,10 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             + "Row #0: \n");
     }
 
+    /**
+     * The number of customers is known for all warehouses, which include the
+     * other members of the list.
+     */
     public void testNonJoiningDimensionWithAllMember() {
         assertQueryReturns(
             "WITH MEMBER WAREHOUSE.X as 'Aggregate({WAREHOUSE.MEMBERS})'"
@@ -372,7 +376,7 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             + "{[Measures].[Customer Count]}\n"
             + "Axis #2:\n"
             + "{[Warehouse].[Warehouse].[X]}\n"
-            + "Row #0: \n");
+            + "Row #0: 5,581\n");
     }
 
     public void testCrossJoinOfJoiningAndNonJoiningDimensionWithAllMember() {
@@ -388,7 +392,7 @@ public class AggregationOnDistinctCountMeasuresTest extends BatchTestCase {
             + "{[Measures].[Customer Count]}\n"
             + "Axis #2:\n"
             + "{[Warehouse].[Warehouse].[X]}\n"
-            + "Row #0: \n");
+            + "Row #0: 5,581\n");
 
         assertQueryReturns(
             "WITH MEMBER WAREHOUSE.X AS "

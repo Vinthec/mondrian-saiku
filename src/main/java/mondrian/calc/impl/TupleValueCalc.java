@@ -31,31 +31,21 @@ import mondrian.olap.type.Type;
  */
 public class TupleValueCalc extends GenericCalc {
     private final TupleCalc tupleCalc;
-    private final boolean nullCheck;
 
     /**
      * Creates a TupleValueCalc.
      *
      * @param exp Expression
      * @param tupleCalc Compiled expression to evaluate the tuple
-     * @param nullCheck Whether to check for null values due to non-joining
-     *     dimensions in a virtual cube
      */
-    public TupleValueCalc(Exp exp, TupleCalc tupleCalc, boolean nullCheck) {
+    public TupleValueCalc(Exp exp, TupleCalc tupleCalc) {
         super(exp);
         this.tupleCalc = tupleCalc;
-        this.nullCheck = nullCheck;
     }
 
     public Object evaluate(Evaluator evaluator) {
         final Member[] members = tupleCalc.evaluateTuple(evaluator);
         if (members == null) {
-            return null;
-        }
-
-        if (nullCheck
-            && evaluator.needToReturnNullForUnrelatedDimension(members))
-        {
             return null;
         }
 
@@ -116,8 +106,7 @@ public class TupleValueCalc extends GenericCalc {
                 tupleCalc.unwrap(TupleFunDef.CalcImpl.class);
             return MemberValueCalc.create(
                 new DummyExp(type),
-                calc.getMemberCalcs(),
-                nullCheck);
+                calc.getMemberCalcs());
         }
         return this;
     }
