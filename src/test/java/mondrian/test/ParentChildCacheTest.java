@@ -166,6 +166,26 @@ public class ParentChildCacheTest {
             "[Employee].[Employees].[Eve].[Bob]");
     }
 
+    /**
+     * Even if a statement may not have a list of keys, the bosses of all
+     * sellers are read.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 1000})
+    public void bossesWithLimit(int maxConstraints) {
+        final PropertySaver properties = new PropertySaver();
+        properties.set(properties.props.MaxConstraints, maxConstraints);
+        try {
+            executeQuery(
+                "SELECT NON EMPTY [Employee].[Employees].[Employee].Members"
+                + " ON 0, NON EMPTY [Region].[Region].[Region].Members ON 1"
+                + " FROM [Sales]");
+        } finally {
+            properties.reset();
+        }
+        assertEveryonesPlace();
+    }
+
     /** Carl and Dan come before their boss, because of their numbers. */
     @ParameterizedTest
     @ValueSource(strings = {"Sales", "Bridge"})
@@ -211,9 +231,27 @@ public class ParentChildCacheTest {
             "[Region].[Region].[West], [Employee].[Employees].[Hal].[Gus]");
     }
 
+    private Result executeQuery(String query) {
+        return connection.execute(connection.parseQuery(query));
+    }
+
+    /** Checks where the cache has each employee. */
+    private void assertEveryonesPlace() {
+        assertRows(
+            "SELECT Hierarchize([Employee].[Employees].[Employee].Members)"
+            + " ON 0 FROM [Sales]",
+            "[Employee].[Employees].[Eve]",
+            "[Employee].[Employees].[Eve].[Dan]",
+            "[Employee].[Employees].[Eve].[Dan].[Carl]",
+            "[Employee].[Employees].[Eve].[Bob]",
+            "[Employee].[Employees].[Fay]",
+            "[Employee].[Employees].[Hal]",
+            "[Employee].[Employees].[Hal].[Gus]");
+    }
+
     /** Checks the members of each position of the axis. */
     private void assertRows(String query, String... expected) {
-        final Result result = connection.execute(connection.parseQuery(query));
+        final Result result = executeQuery(query);
         final List<String> rows = new ArrayList<>();
         for (Position position : result.getAxes()[0].getPositions()) {
             final StringJoiner row = new StringJoiner(", ");

@@ -1038,7 +1038,9 @@ public class SqlTupleReader implements TupleReader {
         List<ParentChildMembers.StatementRow> rows)
         throws SQLException
     {
-        final int maxKeys = MondrianProperties.instance().MaxConstraints.get();
+        // A limit of 0 forbids lists of keys, and one key is not a list.
+        final int maxKeys =
+            Math.max(1, MondrianProperties.instance().MaxConstraints.get());
         final ParentChildMembers members =
             new ParentChildMembers(target.level, target.memberBuilder);
         members.addRows(rows, target.getLayout());
