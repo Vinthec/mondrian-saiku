@@ -3352,22 +3352,6 @@ public final class CalcitePlannerAdapters {
         RolapSchema.PhysColumn bridgeWeight =
             findBridgeWeightColumn(joinedColumns, segments, star);
 
-        // #103 symmetric aggregate: a full-count bridge (no weight) fans out
-        // over the bridge join, so when this load reads a bridge-reached
-        // column the renderer must de-duplicate on the fact grain before
-        // summing — otherwise a fact row shared by several owners in the
-        // same group is double-counted (correct at the leaf today, wrong
-        // once rolled up to an intermediate bridge level). Weighted bridges
-        // roll up additively and never need this.
-        final RolapSchema.PhysColumn factKey =
-            findBridgeFanoutGrain(joinedColumns);
-        if (bridgeWeight == null
-            && factKey instanceof RolapSchema.PhysRealColumn)
-        {
-            b.symmetricGrainColumn(
-                toColumn(factKey, factKey.relation.getAlias()));
-        }
-
         // #119 measure-level distinct grain: a SECOND, bridge-independent way
         // to pin PlannerRequest.symmetricGrainColumn. When a measure declares
         // its own de-dup key (distinctKeyColumn — the native form of LookML
@@ -3383,8 +3367,24 @@ public final class CalcitePlannerAdapters {
         // measure in it declares the SAME distinct key, and no plain measure
         // is mixed in (de-duping a plain SUM on someone else's key would be
         // silently wrong). BatchLoader loads the measures of each key apart.
-        if (bridgeWeight == null) {
-            applyMeasureLevelDistinctGrain(b, segments);
+        applyMeasureLevelDistinctGrain(b, segments);
+
+        // #103 symmetric aggregate: a full-count bridge (no weight) fans out
+        // over the bridge join, so when this load reads a bridge-reached
+        // column the renderer must de-duplicate on the fact grain before
+        // summing — otherwise a fact row shared by several owners in the
+        // same group is double-counted (correct at the leaf today, wrong
+        // once rolled up to an intermediate bridge level). Weighted bridges
+        // roll up additively and never need this. Nor does a measure with a
+        // key of its own, because all rows of a fact have the same key.
+        final RolapSchema.PhysColumn factKey =
+            findBridgeFanoutGrain(joinedColumns);
+        if (bridgeWeight == null
+            && !b.hasSymmetricGrainColumn()
+            && factKey instanceof RolapSchema.PhysRealColumn)
+        {
+            b.symmetricGrainColumn(
+                toColumn(factKey, factKey.relation.getAlias()));
         }
         // #107 weighted bridge: the share of an owner. Null for full-count
         // bridges and non-bridge loads. Resolved once here, then each measure
@@ -4475,10 +4475,7 @@ public final class CalcitePlannerAdapters {
      * measure (de-duping a plain SUM would be silently wrong) or mixing two
      * different distinct keys (the request-wide grain cannot satisfy both) is
      * refused with {@link UnsupportedTranslation}. {@code BatchLoader} loads
-     * the measures of each key apart. A bridge grain already pinned by
-     * the #103 path takes precedence and is left untouched (a bridge load
-     * never carries a measure-level distinct key in the corpus, but the guard
-     * keeps the two grains from clobbering each other).
+     * the measures of each key apart.
      */
     private static void applyMeasureLevelDistinctGrain(
         PlannerRequest.Builder b,
@@ -4510,10 +4507,6 @@ public final class CalcitePlannerAdapters {
                 "fromSegmentLoad: a distinct-grain measure cannot share a load "
                 + "with a plain measure (the request-wide DISTINCT would "
                 + "mis-aggregate the plain one)");
-        }
-        if (b.hasSymmetricGrainColumn()) {
-            // A bridge fan-out grain is already pinned; do not clobber it.
-            return;
         }
         if (!(distinctKey instanceof RolapSchema.PhysRealColumn)) {
             throw new UnsupportedTranslation(

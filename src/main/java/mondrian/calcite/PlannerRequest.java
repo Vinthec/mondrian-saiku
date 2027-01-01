@@ -804,9 +804,9 @@ public final class PlannerRequest {
      *  on the fact grain before aggregating — {@code SUM} over a
      *  {@code SELECT DISTINCT groupKeys, grain, measureCols} subquery —
      *  instead of a naive {@code SUM} that would double-count fanned rows.
-     *  The column is the fact-grain key (the fact table's primary key). Only
-     *  set for full-count bridges with plain real-column measures; weighted
-     *  bridges roll up additively and never set this. */
+     *  The column is the fact-grain key (the fact table's primary key), or
+     *  the key that the measures count each value of once. Weighted bridges
+     *  roll up additively and never set this. */
     public final Column symmetricGrainColumn;
 
     /** #105: per-request resolved query-parameter context. Carries the
@@ -919,8 +919,19 @@ public final class PlannerRequest {
          *  facts, see {@link Measure#divide}. A measure that is divided
          *  already, or multiplied by a currency rate, is left unchanged.
          *
-         * @throws UnsupportedTranslation if a measure can not be divided */
+         * @throws UnsupportedTranslation if a measure can not be divided. A
+         *     value that several facts repeat, and that counts once for all of
+         *     them, can not: these facts may have different owners, or other
+         *     shares */
         Builder divideMeasures(Column weightColumn, Column factKeyColumn) {
+            if (symmetricGrainColumn != null) {
+                throw new UnsupportedTranslation(
+                    "a measure that counts each value of '"
+                    + symmetricGrainColumn.name + "' once has no meaning for"
+                    + " the members of a dimension whose bridge table '"
+                    + weightColumn.table + "' divides each fact among its"
+                    + " owners");
+            }
             for (int i = 0; i < measures.size(); i++) {
                 final Measure m = measures.get(i);
                 if (m.weightColumn == null && m.factKeyColumn == null) {

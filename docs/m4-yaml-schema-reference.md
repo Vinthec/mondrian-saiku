@@ -793,6 +793,8 @@ Each entry in `column_refs` has:
   weight_column: "weight"
 ```
 
+With a weight, `sum`, `avg`, `min` and `max` aggregate the share that each owner has of a value. A count does not: a fact counts as one for each of its owners, and as one for several owners together. A measure with a distinct key counts each value of the key once for the members of a full-count dimension. It can not be read at a member of a weighted dimension, because the facts that share the key may have different owners and shares.
+
 **Full measure group example** (from the Sales cube):
 
 ```yaml
