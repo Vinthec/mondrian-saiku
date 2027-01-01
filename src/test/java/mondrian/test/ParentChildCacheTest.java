@@ -10,10 +10,12 @@
 package mondrian.test;
 
 import mondrian.olap.*;
+import mondrian.rolap.RolapConnection;
 import mondrian.rolap.RolapUtil;
 
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.sql.SQLException;
@@ -267,6 +269,81 @@ public class ParentChildCacheTest {
             + " [Employee].[Employees].[Eve].[Dan].[Carl]",
             "[Region].[Region].[West], [Employee].[Employees].[Hal]",
             "[Region].[Region].[West], [Employee].[Employees].[Hal].[Gus]");
+    }
+
+    /**
+     * A question of someone who may see only Bob reads the boss of Gus. It
+     * shows neither of them, and everyone else still sees all employees.
+     *
+     * @param policy What the total of Eve contains
+     * @param total Total of Eve
+     */
+    @ParameterizedTest
+    @CsvSource({"PARTIAL, 20", "FULL, 30", "HIDDEN, "})
+    public void bossThatRoleHides(Role.RollupPolicy policy, Double total) {
+        final Member bob =
+            executeQuery(
+                "SELECT {[Employee].[Employees].[Eve].[Bob]} ON 0 FROM [Sales]")
+                .getAxes()[0].getPositions().get(0).get(0);
+        final RoleImpl role = new RoleImpl();
+        role.grant(connection.getSchema(), Access.ALL);
+        role.grant(
+            bob.getHierarchy(), Access.CUSTOM, null, null, policy);
+        role.grant(bob, Access.ALL);
+        role.makeImmutable();
+        final RolapConnection ofRole =
+            (RolapConnection) TestPostgres.connect(url, createSchema());
+        ofRole.setRole(role);
+        final Connection ofEveryone = connection;
+        STATEMENTS.clear();
+        for (int i = 0; i < 2; i++) {
+            connection = ofRole;
+            final List<String> rows =
+                rows(
+                    "SELECT NON EMPTY"
+                    + " [Employee].[Employees].[Employee].Members ON 0"
+                    + " FROM [Sales] WHERE {[Region].[Region].[North],"
+                    + " [Region].[Region].[West]}");
+            rows.remove("[Employee].[Employees].[Eve]");
+            assertEquals(Collections.emptyList(), rows);
+            // The other policies read everyone first, by no key but 77.
+            assertEquals(
+                policy == Role.RollupPolicy.FULL,
+                isRead("IN (7, 77)"), STATEMENTS.toString());
+            assertUnits(
+                "[Employee].[Employees].[Eve]", total,
+                "[Employee].[Employees].[Eve].[Bob]", 20.0);
+            connection = ofEveryone;
+            assertUnits(
+                "[Employee].[Employees].[Eve]", 30.0,
+                "[Employee].[Employees].[Eve].[Dan]", 10.0,
+                "[Employee].[Employees].[Eve].[Dan].[Carl]", 10.0,
+                "[Employee].[Employees].[Eve].[Bob]", 20.0,
+                "[Employee].[Employees].[Fay]", 5.0,
+                "[Employee].[Employees].[Hal]", 7.0,
+                "[Employee].[Employees].[Hal].[Gus]", 7.0);
+        }
+        ofRole.close();
+    }
+
+    /**
+     * Checks which employees there are, and the units of each, or null if they
+     * are not known.
+     */
+    private void assertUnits(Object... expected) {
+        final Result result =
+            executeQuery(
+                "SELECT Hierarchize([Employee].[Employees].[Employee].Members)"
+                + " ON 0 FROM [Sales]");
+        final List<Object> units = new ArrayList<>();
+        for (Position position : result.getAxes()[0].getPositions()) {
+            final Cell cell = result.getCell(new int[] {units.size() / 2});
+            units.add(position.get(0).getUniqueName());
+            units.add(
+                cell.isNull() || cell.getUndefined() != null
+                    ? null : ((Number) cell.getValue()).doubleValue());
+        }
+        assertEquals(Arrays.asList(expected), units);
     }
 
     /** Returns whether a statement read employees by these numbers. */
